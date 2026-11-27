@@ -29,6 +29,7 @@ from PyObjCTools.AppHelper import callAfter, callLater
 
 from snoozy_scribe import identity, paths
 from snoozy_scribe.config import load_config
+from snoozy_scribe.dictation import updater
 from snoozy_scribe.dictation.context import context_line, frontmost_context
 from snoozy_scribe.dictation.clipboard import copy_selection, paste_text, secure_input_active, set_clipboard_text
 from snoozy_scribe.dictation.hotkeys import (
@@ -254,6 +255,7 @@ class DictateApp(rumps.App):
             rumps.MenuItem("Permissions…", callback=lambda _s: self._permissions.show()),
             self._login_item,
             None,
+            *self._update_items(),
         ]
         self._refresh_vocab_menu()
         self._rebuild_history()
@@ -484,6 +486,16 @@ class DictateApp(rumps.App):
         notify("Hotkeys reset to config.yaml.")
 
     # --- vocabulary capture (main thread) -------------------------------------
+
+    def _update_items(self) -> list:
+        """"Check for Updates…" and a separator; release build only, since
+        Sparkle ships in the release bundle and not the dev app."""
+        self._updater = updater.start()
+        if self._updater is None:
+            return []
+        # After the menu closes, so Sparkle's window comes to the front.
+        check = lambda _s: self._after_menu(lambda: updater.check_for_updates(self._updater))  # noqa: E731
+        return [rumps.MenuItem("Check for Updates…", callback=check), None]
 
     def _after_menu(self, action) -> None:
         def fire(timer) -> None:
