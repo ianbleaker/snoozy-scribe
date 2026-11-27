@@ -1,0 +1,172 @@
+#!/bin/sh
+# Build the release app bundle: dist/snoozy-scribe.app.
+# Usage: packaging/build-release-app.sh <version> [signing identity name]
+#
+# The bundle carries the launcher (snoozy_scribe/launcher/snoozy-scribe.c,
+# built with -DRELEASE_BUILD), python-build-standalone, uv, Sparkle and the
+# app code. The libraries aren't shipped: on first launch bootstrap.py syncs
+# Contents/Resources/app/requirements.runtime.lock into Application Support.
+# Only the two PyObjC packages the setup window needs before then ship, in
+# Contents/Resources/bootstrap.
+#
+# The app code comes from `git archive HEAD`: commit before building.
+# Signing is inside-out with the release certificate, never --deep. The
+# certificate is never trusted anywhere, so it's looked up without -v.
+set -eu
+
+PACKAGING_DIR=$(cd "$(dirname "$0")" && pwd)
+REPO_DIR=$(dirname "$PACKAGING_DIR")
+. "$PACKAGING_DIR/fetch.sh"
+
+VERSION="${1:?usage: packaging/build-release-app.sh <version> [signing identity]}"
+VERSION="${VERSION#v}"
+eval "$(cd "$REPO_DIR" && python3 -m snoozy_scribe.identity --shell --release)"
+IDENTITY="${2:-$SIGNING_IDENTITY}"
+
+DIST="$REPO_DIR/dist"
+APP="$DIST/$APP_NAME.app"
+CONTENTS="$APP/Contents"
+RES="$CONTENTS/Resources"
+PY_HOME="$RES/python"
+PYTHON="$PY_HOME/bin/python3"
+WORK="$DIST/work"
+
+# Check the inputs that can't be fixed mid-build first.
+PUBLIC_KEY_FILE="$PACKAGING_DIR/sparkle-public-key.txt"
+if [ ! -s "$PUBLIC_KEY_FILE" ]; then
+    echo "error: $PUBLIC_KEY_FILE is missing; run packaging/make-release-keys.sh once (docs/releasing.md)." >&2
+    exit 1
+fi
+SPARKLE_PUBLIC_KEY=$(tr -d '[:space:]' < "$PUBLIC_KEY_FILE")
+
+CERT_HASHES=$(security find-identity -p codesigning 2>/dev/null \
+    | grep -F "\"$IDENTITY\"" | awk '{print $2}' | sort -u)
+case "$(printf '%s\n' "$CERT_HASHES" | grep -c .)" in
+    0) echo "error: no \"$IDENTITY\" code-signing identity in your keychains." >&2; exit 1 ;;
+    1) CERT_HASH=$CERT_HASHES ;;
+    *) echo "error: several \"$IDENTITY\" identities; remove the extras:" >&2
+       printf '%s\n' "$CERT_HASHES" >&2; exit 1 ;;
+esac
+
+BUILD_NUMBER=$(git -C "$REPO_DIR" rev-list --count HEAD)
+FEED_URL=https://github.com/ianbleaker/snoozy-scribe/releases/latest/download/appcast.xml
+
+rm -rf "$APP" "$WORK"
+mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Frameworks" "$RES/app" "$RES/bootstrap" "$WORK"
+
+# 1. Python, minus Tcl/Tk (the release path never uses Tk) and the test,
+# IDLE and turtle demos. This build ships Tcl/Tk 9 with its extensions
+# (itcl, thread) and dylibs beside the script folders.
+echo "Unpacking Python $PYTHON_VERSION"
+tar -xzf "$(fetch_input PYTHON)" -C "$RES"
+rm -rf "$PY_HOME"/lib/tcl* "$PY_HOME"/lib/tk* "$PY_HOME"/lib/itcl* "$PY_HOME"/lib/thread* \
+    "$PY_HOME"/lib/libtcl* "$PY_HOME"/lib/libtk* \
+    "$PY_HOME"/lib/python3.14/tkinter "$PY_HOME"/lib/python3.14/idlelib \
+    "$PY_HOME"/lib/python3.14/turtledemo "$PY_HOME"/lib/python3.14/test \
+    "$PY_HOME"/lib/python3.14/lib-dynload/_tkinter.*
+if find "$PY_HOME" -type f \( -name '*.so' -o -name '*.dylib' \) -exec otool -L {} + | grep -q 'libtcl\|libtk'; then
+    echo "error: a bundled library still links Tcl/Tk" >&2
+    exit 1
+fi
+
+# 2. uv and Sparkle.framework (ditto keeps the framework's symlinks).
+echo "Adding uv $UV_VERSION and Sparkle $SPARKLE_VERSION"
+tar -xzf "$(fetch_input UV)" -C "$WORK"
+cp "$WORK"/uv-*/uv "$RES/uv"
+mkdir -p "$WORK/sparkle"
+tar -xJf "$(fetch_input SPARKLE)" -C "$WORK/sparkle"
+ditto "$WORK/sparkle/Sparkle.framework" "$CONTENTS/Frameworks/Sparkle.framework"
+
+# 3. The lock, split: the two PyObjC packages go in the bundle, the rest is
+# requirements.runtime.lock for the first-launch sync. Each entry is its
+# "name==version \" line plus its indented --hash continuation lines.
+LOCK="$REPO_DIR/requirements.lock"
+split_lock() {  # split_lock <keep|drop>
+    awk -v mode="$1" '
+        /^[^ #]/ { pyobjc = ($0 ~ /^pyobjc-core==/ || $0 ~ /^pyobjc-framework-cocoa==/) }
+        /^#/ { if (mode == "drop") print; next }
+        (mode == "keep") == pyobjc { print }
+    ' "$LOCK"
+}
+split_lock keep > "$WORK/bootstrap.lock"
+split_lock drop > "$RES/app/requirements.runtime.lock"
+[ "$(grep -c '^pyobjc' "$WORK/bootstrap.lock")" -eq 2 ] \
+    || { echo "error: pyobjc-core / pyobjc-framework-cocoa not found in $LOCK" >&2; exit 1; }
+echo "Installing the bootstrap PyObjC"
+"$RES/uv" pip install --require-hashes --no-deps --quiet \
+    --python "$PYTHON" --target "$RES/bootstrap" -r "$WORK/bootstrap.lock"
+rm -rf "$RES/bootstrap/PyObjCTest"  # pyobjc-core's test suite, with dSYMs
+
+# 4. The app code, from the committed tree (gui.py is dev-only and stays out).
+git -C "$REPO_DIR" archive HEAD dictate.py transcribe.py clean_transcript.py snoozy_scribe \
+    | tar -x -C "$RES/app"
+
+# 5. Bytecode, compiled now: otherwise Python writes __pycache__ into the
+# signed bundle on first import and breaks its seal. unchecked-hash .pyc
+# files are used as they are, never rewritten.
+echo "Compiling bytecode"
+"$PYTHON" -m compileall -q -j 0 --invalidation-mode unchecked-hash \
+    "$PY_HOME/lib/python3.14" "$RES/app" "$RES/bootstrap" >/dev/null
+
+# 6. Info.plist. SUEnableAutomaticChecks is off here; the setup window
+# turns automatic updates on at runtime when the user opts in.
+cat > "$CONTENTS/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>$APP_NAME</string>
+    <key>CFBundleIdentifier</key>
+    <string>$BUNDLE_ID</string>
+    <key>CFBundleExecutable</key>
+    <string>$APP_NAME</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>$VERSION</string>
+    <key>CFBundleVersion</key>
+    <string>$BUILD_NUMBER</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>$APP_NAME records your voice for dictation.</string>
+    <key>SUFeedURL</key>
+    <string>$FEED_URL</string>
+    <key>SUPublicEDKey</key>
+    <string>$SPARKLE_PUBLIC_KEY</string>
+    <key>SUEnableAutomaticChecks</key>
+    <false/>
+</dict>
+</plist>
+EOF
+plutil -lint "$CONTENTS/Info.plist" >/dev/null
+
+# 7. The launcher, against the bundled Python (not its python3-config, which
+# carries the build machine's paths).
+echo "Compiling the launcher"
+clang -arch arm64 -O2 -o "$CONTENTS/MacOS/$APP_NAME" "$REPO_DIR/snoozy_scribe/launcher/snoozy-scribe.c" \
+    -DRELEASE_BUILD -DLOG_PATH_SUFFIX="\"$LOG_PATH_SUFFIX\"" \
+    -I "$PY_HOME/include/python3.14" -L "$PY_HOME/lib" -lpython3.14 \
+    -Wl,-rpath,@executable_path/../Resources/python/lib
+
+rm -rf "$WORK"
+
+# 8. Sign inside-out, by SHA-1, never --deep, no hardened runtime: every
+# Mach-O file under Resources (found by content, not extension), Sparkle's
+# nested helpers, the framework, the launcher, then the app.
+echo "Signing with \"$IDENTITY\" ($CERT_HASH)"
+xattr -cr "$APP"
+sign() { codesign --force --timestamp=none -s "$CERT_HASH" "$@"; }
+# A universal file adds "(for architecture ...)" lines without the separator.
+find "$RES" -type f -print0 | xargs -0 file -F '|' | grep '^[^|]*| *Mach-O' | cut -d'|' -f1 \
+    | tr '\n' '\0' | xargs -0 codesign --force --timestamp=none -s "$CERT_HASH"
+SPARKLE_B="$CONTENTS/Frameworks/Sparkle.framework/Versions/B"
+for nested in "$SPARKLE_B"/XPCServices/*.xpc "$SPARKLE_B/Autoupdate" "$SPARKLE_B/Updater.app"; do
+    [ -e "$nested" ] && sign "$nested"
+done
+sign "$CONTENTS/Frameworks/Sparkle.framework"
+sign "$CONTENTS/MacOS/$APP_NAME"
+sign "$APP"
+
+echo "Built $APP ($VERSION, build $BUILD_NUMBER)"

@@ -4,3 +4,4 @@ docs/craig-test-files/
 __pycache__/
 snoozy-scribe.app/
 snoozy-scribe Dev.app/
+dist/
