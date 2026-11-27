@@ -1,6 +1,6 @@
 #!/bin/sh
 # Build the release app bundle: dist/snoozy-scribe.app.
-# Usage: packaging/build-release-app.sh <version> [signing identity name]
+# Usage: [FEED_URL=…] packaging/build-release-app.sh <version> [signing identity name]
 #
 # The bundle carries the launcher (snoozy_scribe/launcher/snoozy-scribe.c,
 # built with -DRELEASE_BUILD), python-build-standalone, uv, Sparkle and the
@@ -49,7 +49,9 @@ case "$(printf '%s\n' "$CERT_HASHES" | grep -c .)" in
 esac
 
 BUILD_NUMBER=$(git -C "$REPO_DIR" rev-list --count HEAD)
-FEED_URL=https://github.com/ianbleaker/snoozy-scribe/releases/latest/download/appcast.xml
+# FEED_URL overrides the feed for a local update test, e.g.
+# FEED_URL=http://localhost:8000/appcast.xml (ATS exempts localhost).
+FEED_URL="${FEED_URL:-https://github.com/ianbleaker/snoozy-scribe/releases/latest/download/appcast.xml}"
 
 rm -rf "$APP" "$WORK"
 mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Frameworks" "$RES/app" "$RES/bootstrap" "$WORK"
