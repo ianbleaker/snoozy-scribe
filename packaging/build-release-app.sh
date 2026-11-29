@@ -70,6 +70,26 @@ if find "$PY_HOME" -type f \( -name '*.so' -o -name '*.dylib' \) -exec otool -L 
     echo "error: a bundled library still links Tcl/Tk" >&2
     exit 1
 fi
+# pip and ensurepip (uv installs everything), and the bin scripts that point
+# at the build machine or at removed modules.
+rm -rf "$PY_HOME"/lib/python3.14/site-packages/pip "$PY_HOME"/lib/python3.14/site-packages/pip-* \
+    "$PY_HOME"/lib/python3.14/ensurepip \
+    "$PY_HOME"/bin/pip* "$PY_HOME"/bin/idle* "$PY_HOME"/bin/pydoc* "$PY_HOME"/bin/*-config
+
+# The shipped bin/python3.14 is a full static interpreter (about 18 MB) that
+# duplicates libpython3.14.dylib. Replace it with CPython's own main() linked
+# to that dylib; getpath still finds lib/python3.14 from bin/../lib. uv and
+# the transcribe.py child process run it.
+cat > "$WORK/python.c" <<'EOF'
+#include <Python.h>
+int main(int argc, char **argv) { return Py_BytesMain(argc, argv); }
+EOF
+rm -f "$PY_HOME/bin/python3.14"
+clang -arch arm64 -O2 -o "$PY_HOME/bin/python3.14" "$WORK/python.c" \
+    -I "$PY_HOME/include/python3.14" -L "$PY_HOME/lib" -lpython3.14 \
+    -Wl,-rpath,@executable_path/../lib
+"$PYTHON" -c 'import ssl, ctypes, sqlite3' \
+    || { echo "error: the python3 stub can't import the stdlib" >&2; exit 1; }
 
 # 2. uv and Sparkle.framework (ditto keeps the framework's symlinks).
 echo "Adding uv $UV_VERSION and Sparkle $SPARKLE_VERSION"
@@ -154,15 +174,26 @@ clang -arch arm64 -O2 -o "$CONTENTS/MacOS/$APP_NAME" "$REPO_DIR/snoozy_scribe/la
 
 rm -rf "$WORK"
 
-# 8. Sign inside-out, by SHA-1, never --deep, no hardened runtime: every
+# machos <dir> <file(1) description prefix>: the matching files under <dir>.
+# A universal file adds "(for architecture ...)" lines without the separator.
+machos() {
+    find "$1" -type f -print0 | xargs -0 file -F '|' | grep "^[^|]*| *$2" | cut -d'|' -f1
+}
+
+# 8. arm64 only: drop the x86_64 half of the universal binaries (Sparkle,
+# PyObjC); the app can't run on Intel anyway (MLX).
+echo "Thinning universal binaries to arm64"
+machos "$CONTENTS" 'Mach-O universal' | while IFS= read -r f; do
+    lipo "$f" -thin arm64 -output "$f.thin" && mv -f "$f.thin" "$f"
+done
+
+# 9. Sign inside-out, by SHA-1, never --deep, no hardened runtime: every
 # Mach-O file under Resources (found by content, not extension), Sparkle's
 # nested helpers, the framework, the launcher, then the app.
 echo "Signing with \"$IDENTITY\" ($CERT_HASH)"
 xattr -cr "$APP"
 sign() { codesign --force --timestamp=none -s "$CERT_HASH" "$@"; }
-# A universal file adds "(for architecture ...)" lines without the separator.
-find "$RES" -type f -print0 | xargs -0 file -F '|' | grep '^[^|]*| *Mach-O' | cut -d'|' -f1 \
-    | tr '\n' '\0' | xargs -0 codesign --force --timestamp=none -s "$CERT_HASH"
+machos "$RES" 'Mach-O' | tr '\n' '\0' | xargs -0 codesign --force --timestamp=none -s "$CERT_HASH"
 SPARKLE_B="$CONTENTS/Frameworks/Sparkle.framework/Versions/B"
 for nested in "$SPARKLE_B"/XPCServices/*.xpc "$SPARKLE_B/Autoupdate" "$SPARKLE_B/Updater.app"; do
     [ -e "$nested" ] && sign "$nested"
