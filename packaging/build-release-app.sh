@@ -17,6 +17,7 @@ set -eu
 PACKAGING_DIR=$(cd "$(dirname "$0")" && pwd)
 REPO_DIR=$(dirname "$PACKAGING_DIR")
 . "$PACKAGING_DIR/fetch.sh"
+. "$PACKAGING_DIR/codesign-cert.sh"
 
 VERSION="${1:?usage: packaging/build-release-app.sh <version> [signing identity]}"
 VERSION="${VERSION#v}"
@@ -39,14 +40,7 @@ if [ ! -s "$PUBLIC_KEY_FILE" ]; then
 fi
 SPARKLE_PUBLIC_KEY=$(tr -d '[:space:]' < "$PUBLIC_KEY_FILE")
 
-CERT_HASHES=$(security find-identity -p codesigning 2>/dev/null \
-    | grep -F "\"$IDENTITY\"" | awk '{print $2}' | sort -u)
-case "$(printf '%s\n' "$CERT_HASHES" | grep -c .)" in
-    0) echo "error: no \"$IDENTITY\" code-signing identity in your keychains." >&2; exit 1 ;;
-    1) CERT_HASH=$CERT_HASHES ;;
-    *) echo "error: several \"$IDENTITY\" identities; remove the extras:" >&2
-       printf '%s\n' "$CERT_HASHES" >&2; exit 1 ;;
-esac
+CERT_HASH=$(signing_identity_hash "$IDENTITY")
 
 BUILD_NUMBER=$(git -C "$REPO_DIR" rev-list --count HEAD)
 # FEED_URL overrides the feed for a local update test, e.g.
