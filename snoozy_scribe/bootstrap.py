@@ -145,16 +145,35 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
+def _partial_in_use(partial: Path) -> bool:
+    """True for another live launch's unfinished install (`<hash>.<pid>.partial`)."""
+    pid = partial.name.removesuffix(".partial").rpartition(".")[2]
+    return pid.isdigit() and int(pid) != os.getpid() and _pid_alive(int(pid))
+
+
 def remove_stale_partials(lock: str) -> None:
     """Delete this lock's unfinished installs whose launch is gone."""
     if not RUNTIME_ROOT.is_dir():
         return
     for partial in RUNTIME_ROOT.glob(f"{lock}*.partial"):
-        middle = partial.name[len(lock) : -len(".partial")].strip(".")
-        if middle.isdigit() and _pid_alive(int(middle)) and int(middle) != os.getpid():
+        if _partial_in_use(partial):
             continue
         log(f"removing an interrupted install at {partial}")
         shutil.rmtree(partial, ignore_errors=True)
+
+
+def remove_old_runtimes(current: Path) -> None:
+    """After a swap to `current`, delete every other runtime folder (from
+    earlier locks) and any unfinished install, except another live
+    launch's."""
+    for entry in RUNTIME_ROOT.iterdir():
+        if entry == current or (entry.name.endswith(".partial") and _partial_in_use(entry)):
+            continue
+        log(f"removing old runtime folder {entry.name}")
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.rmtree(entry, ignore_errors=True)
+        else:
+            entry.unlink(missing_ok=True)
 
 
 class Installer:
@@ -210,6 +229,7 @@ class Installer:
             raise SetupFailed(failure_message(detail, RUNTIME_SPACE, RUNTIME_ROOT))
         os.replace(partial, self.target)
         log(f"libraries installed in {time.monotonic() - started:.0f}s")
+        remove_old_runtimes(self.target)
 
     def cancel(self) -> None:
         self._cancelled = True
