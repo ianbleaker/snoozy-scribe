@@ -22,7 +22,7 @@ To test a fresh install without touching your own settings, point `SNOOZY_SCRIBE
 1. Check for Apple Silicon, Homebrew and the Xcode command-line tools.
 2. Create `.venv` with Homebrew's `python3.14` (`brew install python@3.14`; the lock's wheels are built for 3.14, and Apple's `/usr/bin/python3` lacks the `python3-config --embed` that `make-app.sh` needs), or recreate it if it no longer starts, isn't on 3.14, or was created at another path (its scripts, `pip` included, hold the venv's absolute path): `"$(brew --prefix)/bin/python3.14" -m venv .venv`
 3. `.venv/bin/pip install --require-hashes --no-deps -r requirements.lock`
-4. Warn if `ffmpeg` is missing (`brew install ffmpeg`; only session transcription needs it).
+4. Note if `ffmpeg` is missing (`brew install ffmpeg`; only `.ogg` transcription and `dictate.py --once` need it, since AVFoundation decodes every other format).
 5. Create the `snoozy-scribe Code Signing` certificate in the login keychain if `security find-identity -v -p codesigning` doesn't list it (see [Code signing](#code-signing)). If that fails, warn and carry on; the app is then signed ad-hoc.
 6. If `~/Applications/snoozy-scribe Dev.app` is missing, the venv was recreated, `--rebuild-app` was passed, or the installed copy is ad-hoc signed while the certificate exists: refuse while the app is running, run `./make-app.sh`, and copy the bundle with `ditto "snoozy-scribe Dev.app" ~/Applications/"snoozy-scribe Dev.app"`. An old `~/Applications/snoozy-scribe.app` with the dev bundle ID (the name before the dev/release split) is removed after the copy; its designated requirement counts as the old one, so the grants carry over. If Launch at login was on, toggle it off and on once: the login item records the bundle's path. If the designated requirement changed (`codesign -d -r-`), or the build is ad-hoc, clear the old grants with `tccutil reset <service> local.snoozy-scribe.gui` for Microphone, ListenEvent, Accessibility and PostEvent.
 7. Warn about a stale copy in `/Applications`.
@@ -74,4 +74,4 @@ Then rebuild `.venv` from the lock: `rm -rf .venv && python3.14 -m venv .venv &&
 
 ## Testing dictation without the app
 
-Test the pipeline without the app: `.venv/bin/python dictate.py --once clip.wav` prints the `RAW:` and `CLEAN:` text. `--print-context` prints the frontmost app and window after 3 s.
+Test the pipeline without the app: `.venv/bin/python dictate.py --once clip.wav` (needs ffmpeg, through mlx-whisper's `load_audio`) prints the `RAW:` and `CLEAN:` text. `--print-context` prints the frontmost app and window after 3 s.

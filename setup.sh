@@ -73,9 +73,10 @@ fi
 echo "Installing dependencies from requirements.lock"
 .venv/bin/pip install --quiet --disable-pip-version-check --require-hashes --no-deps -r requirements.lock
 
-# 7. ffmpeg is only needed for session transcription.
+# 7. ffmpeg is only needed to transcribe .ogg recordings; macOS decodes
+# every other format.
 if ! command -v ffmpeg >/dev/null 2>&1; then
-    echo "warning: ffmpeg not found; needed only for session transcription: brew install ffmpeg" >&2
+    echo "note: ffmpeg not found; it's only needed to transcribe .ogg recordings: brew install ffmpeg" >&2
 fi
 
 # 8. App name, bundle ID and log path (-m finds the package from the repo).

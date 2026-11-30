@@ -8,11 +8,7 @@ The dictation app is covered in the [README](../README.md).
 
 ## Setup
 
-The pipeline decodes audio with ffmpeg, so install it first:
-
-```sh
-brew install ffmpeg
-```
+Audio is decoded by macOS (AVFoundation), so FLAC, WAV, MP3, M4A and AAC need nothing extra. `.ogg` recordings are the exception: they need ffmpeg (`brew install ffmpeg`), or convert them to FLAC first.
 
 Settings and data live in `~/Library/Application Support/snoozy-scribe/`, created on first run (see the README, "Where things live"); the paths below are relative to it unless they start with `~`. Edit `settings/config.yaml` there with your Discord usernames → display name mapping (`speaker_map`).
 

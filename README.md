@@ -7,7 +7,7 @@ A menu-bar app for local push-to-talk dictation on the Mac: hold a key, speak, r
 - A Mac with Apple Silicon.
 - [Homebrew](https://brew.sh).
 - Xcode's command-line tools: `xcode-select --install`.
-- ffmpeg, only for session transcription: `brew install ffmpeg`.
+- ffmpeg, only to transcribe `.ogg` recordings: `brew install ffmpeg`. Other formats are decoded by macOS.
 
 ## Install
 
