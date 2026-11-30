@@ -348,7 +348,7 @@ def run_setup(runtime: Path) -> None:
             defaults.synchronize()
             log(f"automatic updates {'on' if auto_update else 'off'}")
         log("setup finished; relaunching")
-        setup_window.relaunch()
+        cocoa_ui.relaunch()
 
     def on_quit() -> None:
         log("setup window closed; quitting")

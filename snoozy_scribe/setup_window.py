@@ -13,8 +13,6 @@ when this runs.
 
 from __future__ import annotations
 
-import os
-import subprocess
 import threading
 from collections.abc import Callable
 
@@ -53,22 +51,6 @@ class Progress:
     def snapshot(self) -> tuple[str, float | None]:
         with self._lock:
             return self._status, self._fraction
-
-
-def relaunch() -> None:
-    """Start a fresh copy of this app and quit this one.
-
-    `open` passes no environment to the new process, so a SNOOZY_SCRIBE_HOME
-    override is forwarded with `--env`. The short sleep lets this process
-    exit first.
-    """
-    bundle_path = AppKit.NSBundle.mainBundle().bundlePath()
-    command = ["open", "-n"]
-    if os.environ.get("SNOOZY_SCRIBE_HOME"):
-        command += ["--env", f"SNOOZY_SCRIBE_HOME={os.environ['SNOOZY_SCRIBE_HOME']}"]
-    command.append(bundle_path)
-    subprocess.Popen(["/bin/sh", "-c", 'sleep 1; exec "$@"', "sh", *command], start_new_session=True)
-    AppKit.NSApp.terminate_(None)
 
 
 def _wrapping_label(width: float):

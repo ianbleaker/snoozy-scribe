@@ -11,6 +11,8 @@ clicks and delegate calls silently do nothing.
 
 from __future__ import annotations
 
+import os
+import subprocess
 from collections.abc import Callable
 
 import AppKit
@@ -210,3 +212,20 @@ def set_regular(on: bool) -> None:
     """Regular (Dock icon, Cmd-Tab, app menu) or accessory (menu bar only)."""
     policy = AppKit.NSApplicationActivationPolicyRegular if on else AppKit.NSApplicationActivationPolicyAccessory
     AppKit.NSApplication.sharedApplication().setActivationPolicy_(policy)
+
+
+def relaunch() -> None:
+    """Start a fresh copy of this app bundle and quit this one.
+
+    `open` passes no environment to the new process, so a SNOOZY_SCRIBE_HOME
+    override is forwarded with `--env`. The short sleep lets this process
+    exit first.
+    """
+    bundle_path = AppKit.NSBundle.mainBundle().bundlePath()
+    command = ["open", "-n"]
+    home = os.environ.get("SNOOZY_SCRIBE_HOME")
+    if home:
+        command += ["--env", f"SNOOZY_SCRIBE_HOME={home}"]
+    command.append(bundle_path)
+    subprocess.Popen(["/bin/sh", "-c", 'sleep 1; exec "$@"', "sh", *command], start_new_session=True)
+    AppKit.NSApp.terminate_(None)
