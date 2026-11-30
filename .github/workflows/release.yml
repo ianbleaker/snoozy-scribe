@@ -1,0 +1,110 @@
+# Build, sign and publish a release when a v* tag is pushed (docs/releasing.md).
+#
+# A tag containing "-" (v0.1.0-beta.1) makes a pre-release. GitHub's
+# releases/latest skips pre-releases, so pre-release builds read their update
+# feed from the standing "prerelease-feed" release instead, which this
+# workflow refreshes with each pre-release's appcast.xml.
+#
+# Secrets (created once with packaging/make-release-keys.sh):
+#   RELEASE_CERT_P12_BASE64  base64 of the release certificate's .p12
+#   RELEASE_CERT_PASSWORD    the .p12's password
+#   SPARKLE_PRIVATE_KEY      the exported Sparkle EdDSA private key
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-15 # arm64
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PRERELEASE_FEED_TAG: prerelease-feed
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # CFBundleVersion is `git rev-list --count HEAD`.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve version
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          case "$VERSION" in
+            [0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "error: tag $GITHUB_REF_NAME isn't v<major>.<minor>.<patch>[-suffix]" >&2; exit 1 ;;
+          esac
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          case "$GITHUB_REF_NAME" in
+            *-*)
+              echo "PRERELEASE=1" >> "$GITHUB_ENV"
+              echo "FEED_URL=https://github.com/$GITHUB_REPOSITORY/releases/download/$PRERELEASE_FEED_TAG/appcast.xml" >> "$GITHUB_ENV"
+              ;;
+            *) echo "PRERELEASE=0" >> "$GITHUB_ENV" ;;
+          esac
+
+      - name: Import the release certificate into a temporary keychain
+        env:
+          CERT_P12_BASE64: ${{ secrets.RELEASE_CERT_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.RELEASE_CERT_PASSWORD }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/release.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 20)"
+          P12="$RUNNER_TEMP/release.p12"
+          printf '%s' "$CERT_P12_BASE64" | base64 --decode > "$P12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$P12" -k "$KEYCHAIN" -f pkcs12 -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          rm -f "$P12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+          # Add it to the search list. The certificate stays untrusted, as it
+          # is everywhere; the build looks it up without -v.
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          echo "KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
+
+      - name: Write the Sparkle key
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          KEY_FILE="$RUNNER_TEMP/sparkle-key"
+          (umask 077 && printf '%s\n' "$SPARKLE_PRIVATE_KEY" > "$KEY_FILE")
+          echo "SPARKLE_KEY_FILE=$KEY_FILE" >> "$GITHUB_ENV"
+
+      - name: Build the app
+        run: packaging/build-release-app.sh "$VERSION"
+
+      - name: Build the update zip and appcast
+        run: packaging/make-update.sh
+
+      - name: Build the DMG
+        run: packaging/make-dmg.sh
+
+      - name: Publish the GitHub Release
+        run: |
+          flags=""
+          [ "$PRERELEASE" = 1 ] && flags="--prerelease"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes $flags \
+            "dist/snoozy-scribe-$VERSION.dmg" \
+            "dist/snoozy-scribe-$VERSION.zip" \
+            dist/appcast.xml
+
+      - name: Refresh the pre-release feed
+        if: env.PRERELEASE == '1'
+        run: |
+          if ! gh release view "$PRERELEASE_FEED_TAG" >/dev/null 2>&1; then
+            gh release create "$PRERELEASE_FEED_TAG" --prerelease --target "$GITHUB_SHA" \
+              --title "Pre-release update feed" \
+              --notes "Holds appcast.xml for pre-release builds. Not a release: install from the versioned pre-releases."
+          fi
+          gh release upload "$PRERELEASE_FEED_TAG" dist/appcast.xml --clobber
+
+      - name: Remove the keychain and the Sparkle key
+        if: always()
+        run: |
+          [ -n "${KEYCHAIN:-}" ] && security delete-keychain "$KEYCHAIN" || true
+          rm -f "$RUNNER_TEMP/sparkle-key" "$RUNNER_TEMP/release.p12"
