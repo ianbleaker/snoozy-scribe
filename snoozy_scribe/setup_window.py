@@ -219,6 +219,8 @@ class SetupWindow:
         self._timer.stop()
         kind, message = outcome
         if kind == "ok":
+            # Quitting to relaunch closes the window; that isn't the user quitting.
+            self._window.setDelegate_(None)
             auto_update = self._checkbox.state() == AppKit.NSControlStateValueOn if self._ask_auto_update else None
             self._on_success(auto_update)
             return

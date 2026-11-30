@@ -331,10 +331,14 @@ def run_setup(runtime: Path) -> None:
     installer = Installer(runtime)
 
     def work(progress) -> None:
-        if not runtime.is_dir():
-            installer.install(progress)
-        activate_runtime(runtime)
-        download_models(progress)
+        try:
+            if not runtime.is_dir():
+                installer.install(progress)
+            activate_runtime(runtime)
+            download_models(progress)
+        except Exception as e:
+            log(f"setup failed: {e}")
+            raise
         progress.update("Starting snoozy-scribe…", 1.0)
 
     def on_success(auto_update: bool | None) -> None:

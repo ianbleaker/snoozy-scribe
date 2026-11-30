@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import threading
 from collections.abc import Callable
 from pathlib import Path
 
@@ -86,6 +87,10 @@ def _progress_tqdm(on_progress: Callable[[int, int], None]) -> type[tqdm]:
             if sink is not None and not sink.closed:
                 sink.close()
 
+    # tqdm's default lock includes a multiprocessing RLock whose semaphore
+    # leaks when an AppKit app quits (no Python finalization); downloads only
+    # use threads.
+    ProgressTqdm.set_lock(threading.RLock())
     return ProgressTqdm
 
 
