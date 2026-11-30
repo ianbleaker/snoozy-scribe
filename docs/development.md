@@ -41,6 +41,8 @@ The app bundle's executable is a small compiled launcher that runs `dictate.py` 
 
 **Rerun `./setup.sh --rebuild-app` after moving the repo or upgrading Homebrew's Python.** With the certificate, the permission grants survive the rebuild.
 
+This is the dev build. The downloadable release build (its own bundle ID, certificate, bundled Python and Sparkle updates) is built by `packaging/` and published by CI: see [releasing.md](releasing.md).
+
 ### Code signing
 
 `make-app.sh` signs with the `snoozy-scribe Code Signing` certificate when `security find-identity -v -p codesigning` lists it, and ad-hoc otherwise. macOS keys the permission grants to the signature's designated requirement. For a certificate signature that names the certificate, so grants survive rebuilds. For an ad-hoc one it's the build's code hash, so every rebuild loses them. Switching an install from ad-hoc to the certificate means granting once more.
