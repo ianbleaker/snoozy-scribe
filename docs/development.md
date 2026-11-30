@@ -20,7 +20,7 @@ To test a fresh install without touching your own settings, point `SNOOZY_SCRIBE
 `./setup.sh` is the supported install. If it can't run, these are the steps it takes, in order, from the repo root:
 
 1. Check for Apple Silicon, Homebrew and the Xcode command-line tools.
-2. Create `.venv` with Homebrew's `python3` (Apple's `/usr/bin/python3` lacks the `python3-config --embed` that `make-app.sh` needs), or recreate it if it no longer starts or was created at another path (its scripts, `pip` included, hold the venv's absolute path): `"$(brew --prefix)/bin/python3" -m venv .venv`
+2. Create `.venv` with Homebrew's `python3.14` (`brew install python@3.14`; the lock's wheels are built for 3.14, and Apple's `/usr/bin/python3` lacks the `python3-config --embed` that `make-app.sh` needs), or recreate it if it no longer starts, isn't on 3.14, or was created at another path (its scripts, `pip` included, hold the venv's absolute path): `"$(brew --prefix)/bin/python3.14" -m venv .venv`
 3. `.venv/bin/pip install --require-hashes --no-deps -r requirements.lock`
 4. Warn if `ffmpeg` is missing (`brew install ffmpeg`; only session transcription needs it).
 5. Create the `snoozy-scribe Code Signing` certificate in the login keychain if `security find-identity -v -p codesigning` doesn't list it (see [Code signing](#code-signing)). If that fails, warn and carry on; the app is then signed ad-hoc.
@@ -54,7 +54,7 @@ If scripting it fails, create it by hand: Keychain Access → Certificate Assist
 `requirements.lock` pins the exact tested set. `requirements.txt` lists the direct dependencies with version ranges. If you change it, regenerate the lock in a throwaway venv, removing torch and the packages only it pulls in. Passing the current lock's pins as a constraint (`-c`; just the `name==version` lines, since hashes in a constraints file switch pip into require-hashes mode) keeps already-pinned packages at their tested versions and only adds what's new:
 
 ```sh
-python3 -m venv /tmp/lockvenv
+python3.14 -m venv /tmp/lockvenv
 grep -o '^[^ #][^ ]*==[^ ]*' requirements.lock > /tmp/lockvenv/pins.txt
 /tmp/lockvenv/bin/pip install -r requirements.txt -c /tmp/lockvenv/pins.txt
 /tmp/lockvenv/bin/pip uninstall -y torch sympy mpmath networkx setuptools numba llvmlite scipy
@@ -70,7 +70,7 @@ numba, llvmlite and scipy come out too: mlx-whisper only uses them for word time
 
 Jinja2 and MarkupSafe stay in the lock: transformers (pulled in by mlx-lm) needs jinja2 to render the dictation cleanup model's chat template.
 
-Then rebuild `.venv` from the lock: `rm -rf .venv && python3 -m venv .venv && .venv/bin/pip install --require-hashes --no-deps -r requirements.lock`. `pip check` will report that mlx-whisper requires torch, numba and scipy, which are not installed — that's expected.
+Then rebuild `.venv` from the lock: `rm -rf .venv && python3.14 -m venv .venv && .venv/bin/pip install --require-hashes --no-deps -r requirements.lock`. `pip check` will report that mlx-whisper requires torch, numba and scipy, which are not installed — that's expected.
 
 ## Testing dictation without the app
 

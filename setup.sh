@@ -37,12 +37,15 @@ command -v brew >/dev/null 2>&1 || die "Homebrew not found. Install it from http
 xcode-select -p >/dev/null 2>&1 || die "Xcode command-line tools not found. Run: xcode-select --install"
 
 # 4. Homebrew's Python: make-app.sh needs python3-config --embed from a
-# framework build, which Apple's /usr/bin/python3 doesn't provide.
-PY="$(brew --prefix)/bin/python3"
-[ -x "$PY" ] || die "Homebrew Python not found. Run: brew install python"
+# framework build, which Apple's /usr/bin/python3 doesn't provide. Pinned to
+# the minor version the lock's cp314 wheels are built for, since Homebrew's
+# plain `python3` moves on to newer releases.
+PY_VERSION=3.14
+PY="$(brew --prefix)/bin/python$PY_VERSION"
+[ -x "$PY" ] || die "Homebrew Python $PY_VERSION not found. Run: brew install python@$PY_VERSION"
 
 # 5. The venv. A Homebrew Python upgrade can leave it pointing at a removed
-# interpreter, so recreate it when it can't start. Its scripts (pip
+# interpreter, so recreate it when it can't start or isn't on $PY_VERSION. Its scripts (pip
 # included) hold the venv's absolute path, so also recreate it when the repo
 # has moved. The comparison ignores case, like the default macOS filesystem.
 venv_moved() {
@@ -54,7 +57,10 @@ venv_moved() {
     return 0
 }
 VENV_RECREATED=0
-if [ ! -x .venv/bin/python ] || ! .venv/bin/python -c 'import sys' >/dev/null 2>&1 || venv_moved; then
+venv_wrong_python() {
+    ! .venv/bin/python -c "import sys; sys.exit(f'{sys.version_info[0]}.{sys.version_info[1]}' != '$PY_VERSION')" >/dev/null 2>&1
+}
+if [ ! -x .venv/bin/python ] || venv_wrong_python || venv_moved; then
     echo "Creating .venv with $PY"
     rm -rf .venv
     "$PY" -m venv .venv
