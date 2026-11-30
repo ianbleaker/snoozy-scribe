@@ -129,6 +129,12 @@ def exception_text(e: BaseException) -> str:
     return "\n".join(lines)
 
 
+def uv_error_text(lines: list[str]) -> str:
+    """uv's error and its causes: from the first `error:` line, without hints."""
+    start = next((i for i, line in enumerate(lines) if line.startswith("error:")), 0)
+    return "\n".join(line for line in lines[start:] if not line.startswith("hint:"))
+
+
 def _pid_alive(pid: int) -> bool:
     try:
         os.kill(pid, 0)
@@ -199,7 +205,7 @@ class Installer:
             raise SetupFailed("Setup was cancelled.")
         if returncode != 0:
             shutil.rmtree(partial, ignore_errors=True)
-            detail = "\n".join(tail) or f"uv exited with code {returncode}"
+            detail = uv_error_text(list(tail)) or f"uv exited with code {returncode}"
             log(f"uv pip sync failed with exit code {returncode}")
             raise SetupFailed(failure_message(detail, RUNTIME_SPACE, RUNTIME_ROOT))
         os.replace(partial, self.target)
