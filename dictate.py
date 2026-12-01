@@ -321,7 +321,12 @@ class DictateApp(rumps.App):
             self._server_terminate_observer, "perform:", AppKit.NSApplicationWillTerminateNotification, None
         )
         if server_models.enabled():
-            self._start_gateway()
+            self._start_gateway()  # clears a crashed run's leftovers first
+        else:
+            # A crashed run may have left an engine and server.json behind.
+            from snoozy_scribe.server import discovery
+
+            discovery.clear_stale()
         self._refresh_server_menu()
 
     # --- UI (main thread) --------------------------------------------------

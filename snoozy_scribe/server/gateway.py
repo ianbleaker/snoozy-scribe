@@ -16,7 +16,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 import socket
 import threading
 from collections.abc import Callable
@@ -28,16 +27,14 @@ import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from snoozy_scribe import paths
-from snoozy_scribe.server import models
-from snoozy_scribe.server.engine import Engine, EngineStartError, MemoryGuardError, kill_stale
+from snoozy_scribe.server import discovery, models
+from snoozy_scribe.server.engine import Engine, EngineStartError, MemoryGuardError
 
 log = logging.getLogger(__name__)
 # httpx logs every proxied request at INFO, which would flood the app log.
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
-DISCOVERY_PATH = paths.USER_DIR / "server.json"
-DISCOVERY_VERSION = 1
+DISCOVERY_PATH = discovery.DISCOVERY_PATH
 # Request headers not forwarded: httpx sets host and length itself, and
 # without accept-encoding the engine answers uncompressed, so bytes pass
 # through untouched.
@@ -238,26 +235,13 @@ class Gateway:
         raise AssertionError("unreachable")
 
     def _write_discovery(self) -> None:
-        info = {"version": DISCOVERY_VERSION, "url": self.url, "pid": os.getpid(), "engine_pid": self.engine.pid}
-        DISCOVERY_PATH.parent.mkdir(parents=True, exist_ok=True)
-        tmp = DISCOVERY_PATH.with_name(f".{DISCOVERY_PATH.name}.{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(info, indent=2) + "\n")
-        tmp.replace(DISCOVERY_PATH)
-
-    def _kill_stale_engine(self) -> None:
-        try:
-            info = json.loads(DISCOVERY_PATH.read_text())
-        except (OSError, ValueError):
-            return
-        pid = info.get("engine_pid") if isinstance(info, dict) else None
-        if isinstance(pid, int) and pid != self.engine.pid:
-            kill_stale(pid)
+        discovery.write(self.url, self.engine.pid)
 
     def start(self) -> str:
         """Start serving on a background thread; returns the base URL."""
         if self.running:
             return self.url
-        self._kill_stale_engine()
+        discovery.clear_stale()
         sock = self._bind()
         self.port = sock.getsockname()[1]
         config = uvicorn.Config(
@@ -291,10 +275,7 @@ class Gateway:
         if thread is not None:
             thread.join(timeout=5)
         self.engine.shutdown()
-        try:
-            DISCOVERY_PATH.unlink()
-        except FileNotFoundError:
-            pass
+        discovery.remove()
         if server is not None:
             log.info("model server: gateway stopped")
         self.port = None
