@@ -1,10 +1,22 @@
 {
+  "onboardSchema": 2,
   "verify": {
     "edit": [
-      { "pattern": "\\.py$", "command": "python3 -m py_compile \"$FILE\"", "timeout": 30 },
-      { "pattern": "\\.sh$", "command": "sh -n \"$FILE\"", "timeout": 30 }
+      {
+        "pattern": "\\.py$",
+        "command": "python3 -m py_compile \"$FILE\"",
+        "timeout": 30
+      },
+      {
+        "pattern": "\\.sh$",
+        "command": "sh -n \"$FILE\"",
+        "timeout": 30
+      }
     ],
-    "stop": { "command": "git ls-files -z '*.py' | xargs -0 python3 -m py_compile && git ls-files -z '*.sh' | xargs -0 -n1 sh -n", "timeout": 120 },
+    "stop": {
+      "command": "git ls-files -z '*.py' | xargs -0 python3 -m py_compile && git ls-files -z '*.sh' | xargs -0 -n1 sh -n",
+      "timeout": 120
+    },
     "gate": "git ls-files -z '*.py' | xargs -0 python3 -m py_compile && git ls-files -z '*.sh' | xargs -0 -n1 sh -n"
   }
 }
