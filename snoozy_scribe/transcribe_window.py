@@ -1,8 +1,8 @@
 """Session transcription window (AppKit).
 
-Runs transcribe.py as a subprocess with `--progress-events`, streaming its
-stdout into a log pane and its `@@PROGRESS@@` JSON events into a progress
-bar. Exposes only a subset of the CLI's flags; see
+Runs transcribe.py as a subprocess (snoozy_scribe.transcribe_runner),
+streaming its stdout into a log pane and its `@@PROGRESS@@` JSON events into
+a progress bar. Exposes only a subset of the CLI's flags; see
 docs/session-transcription.md.
 
 Hosted in-process by the menu-bar app (dictate.py), or standalone by gui.py.
@@ -12,12 +12,8 @@ main thread with `callAfter`.
 
 from __future__ import annotations
 
-import json
 import subprocess
-import sys
-import threading
 import time
-from collections import deque
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -28,12 +24,8 @@ from PyObjCTools.AppHelper import callAfter
 
 from snoozy_scribe import cocoa_ui, identity, paths
 from snoozy_scribe.audio_input import AUDIO_EXTENSIONS, InputError, InputKind, detect_input
+from snoozy_scribe.transcribe_runner import TranscribeRun, build_argv, traceback_from
 
-CODE_DIR = paths.CODE_DIR
-PROGRESS_EVENT_PREFIX = "@@PROGRESS@@ "
-# Tail of the child's stderr kept for a failure dump; tqdm redraws land
-# there too, so an uncapped buffer would grow for the whole run.
-STDERR_TAIL_LINES = 500
 
 # (label, --model repo).
 MODELS = [
@@ -104,7 +96,7 @@ class TranscribeWindow:
     def __init__(self, standalone: bool) -> None:
         self._standalone = standalone
         self._window = None
-        self._proc: subprocess.Popen | None = None
+        self._proc: TranscribeRun | None = None
         # Set when the window is closed mid-run, so reopening shows that
         # run's progress, or its result if it finished while hidden.
         self._closed_mid_run = False
@@ -471,41 +463,26 @@ class TranscribeWindow:
     # --- run --------------------------------------------------------------
 
     def _build_argv(self) -> list[str]:
-        argv = [sys.executable, "-u", str(CODE_DIR / "transcribe.py")]
-        input_path = self._input_path()
-        if input_path is not None:
-            argv.append(str(input_path))
-        argv.append("--progress-events")
-        output_dir = self.output_dir_entry.stringValue().strip()
-        if output_dir:
-            argv += ["--output-dir", output_dir]
         separate = self._separate()
-        if separate:
-            argv.append("--separate")
         speaker = self.speaker_entry.stringValue().strip()
-        if speaker and (separate or self._input_kind is InputKind.SINGLE_FILE):
-            argv += ["--speaker", speaker]
-        if not separate:
-            # --separate rejects these; their entries are disabled meanwhile.
-            output_name = self.output_entry.stringValue().strip()
-            if output_name:
-                argv += ["--output-name", output_name]
-            # Validation (format, start < end, within the recording) is left to
-            # transcribe.py, whose errors come back as an `error` event.
-            window_start = self.start_entry.stringValue().strip()
-            if window_start:
-                argv += ["--start", window_start]
-            window_end = self.end_entry.stringValue().strip()
-            if window_end:
-                argv += ["--end", window_end]
-            for shared_mic in self.shared_mic_entry.stringValue().split(";"):
-                if shared_mic.strip():
-                    argv += ["--shared-mic", shared_mic.strip()]
-        argv += ["--model", self._model]
-        argv.append("--elapsed-timestamps" if self._checked(self.elapsed_check) else "--clock-timestamps")
-        argv.append("--show-inaudible" if self._checked(self.inaudible_check) else "--hide-inaudible")
-        argv.append("--show-bleed-markers" if self._checked(self.bleed_check) else "--hide-bleed-markers")
-        return argv
+        # --separate rejects output name, window and shared mic; their entries
+        # are disabled meanwhile. Validation (format, start < end, within the
+        # recording) is left to transcribe.py, whose errors come back as an
+        # `error` event.
+        return build_argv(
+            self._input_path(),
+            output_dir=self.output_dir_entry.stringValue().strip() or None,
+            separate=separate,
+            speaker=speaker if speaker and (separate or self._input_kind is InputKind.SINGLE_FILE) else None,
+            output_name=None if separate else self.output_entry.stringValue().strip() or None,
+            start=None if separate else self.start_entry.stringValue().strip() or None,
+            end=None if separate else self.end_entry.stringValue().strip() or None,
+            shared_mic=None if separate else self.shared_mic_entry.stringValue(),
+            model=self._model,
+            timestamps="elapsed" if self._checked(self.elapsed_check) else "clock",
+            inaudible="show" if self._checked(self.inaudible_check) else "hide",
+            bleed_markers="show" if self._checked(self.bleed_check) else "hide",
+        )
 
     def _start(self) -> None:
         if self._proc is not None:
@@ -522,48 +499,18 @@ class TranscribeWindow:
         )
         argv = self._build_argv()
         self._set_running()
-        # stdin=DEVNULL keeps transcribe.py's _CancelWatcher off (it only arms
-        # on a TTY stdin); otherwise launching the app or gui.py from a
-        # terminal would put that terminal into cbreak mode. Config paths
-        # resolve against the Application Support folder and the input path
-        # is absolute, so the cwd doesn't matter.
-        self._proc = subprocess.Popen(
+        # The runner reports from its reader thread; everything reaches the UI
+        # via callAfter, in order, so the exit always lands after the last line.
+        self._proc = TranscribeRun(
             argv,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            bufsize=1,
+            on_line=lambda line: callAfter(self._log_append, line),
+            on_event=lambda event: callAfter(self._on_event, event),
+            on_exit=lambda code, tail: callAfter(self._on_exit, code, tail),
         )
-        threading.Thread(target=self._read_output, args=(self._proc,), daemon=True).start()
+        self._proc.start()
         self._run_start = time.monotonic()
         self._tick_elapsed()
         self._elapsed_timer.start()
-
-    def _read_output(self, proc: subprocess.Popen) -> None:
-        # Runs on a worker thread; everything reaches the UI via callAfter,
-        # in order, so the exit always lands after the last line.
-        assert proc.stdout is not None and proc.stderr is not None
-        # stderr is drained on its own thread so a chatty tqdm can't fill the
-        # pipe and stall the child. Text mode splits tqdm's `\r` redraws into
-        # separate lines, which the bounded tail then ages out.
-        stderr_tail: deque[str] = deque(maxlen=STDERR_TAIL_LINES)
-        stderr_reader = threading.Thread(
-            target=lambda: stderr_tail.extend(line.rstrip("\n") for line in proc.stderr),
-            daemon=True,
-        )
-        stderr_reader.start()
-        for line in proc.stdout:
-            callAfter(self._on_line, line.rstrip("\n"))
-        returncode = proc.wait()
-        stderr_reader.join()
-        callAfter(self._on_exit, returncode, list(stderr_tail))
-
-    def _on_line(self, line: str) -> None:
-        if line.startswith(PROGRESS_EVENT_PREFIX):
-            self._on_event(json.loads(line[len(PROGRESS_EVENT_PREFIX):]))
-        else:
-            self._log_append(line)
 
     def _on_event(self, event: dict) -> None:
         phase = event.get("phase")
@@ -607,18 +554,9 @@ class TranscribeWindow:
             self._set_idle()
 
     def _log_traceback(self, stderr_tail: list[str]) -> None:
-        # The error event only carries `Type: message`; the traceback itself
-        # is on stderr, after any tqdm noise. sys.exit("error: ...") failures
-        # have no traceback and are already explained by their error event.
-        # The header can share a line with an unterminated bar redraw, so it's
-        # matched mid-line rather than with startswith.
-        header = "Traceback (most recent call last):"
-        for i, line in enumerate(stderr_tail):
-            start = line.find(header)
-            if start != -1:
-                lines = [line[start:], *stderr_tail[i + 1:]]
-                self._log_append("\n".join(lines).rstrip(), "error")
-                return
+        traceback = traceback_from(stderr_tail)
+        if traceback is not None:
+            self._log_append(traceback, "error")
 
     def _tick_elapsed(self) -> None:
         elapsed = timedelta(seconds=round(time.monotonic() - self._run_start))
