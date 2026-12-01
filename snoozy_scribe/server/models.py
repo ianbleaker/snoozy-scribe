@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 import os
 import subprocess
+import threading
 from pathlib import Path
 
 from snoozy_scribe import paths
@@ -99,7 +100,61 @@ def idle_minutes() -> float:
 
 
 def allow_over_memory() -> bool:
+    """Whether to load models over MEMORY_LIMIT: Settings choice > config.yaml > no."""
+    state = server_state()
+    if "allow_over_memory" in state:
+        return bool(state["allow_over_memory"])
     return server_config().get("allow_over_memory") is True
+
+
+def added(role: str) -> list[str]:
+    """Repo ids the user added to `role`'s choices with "Other repo id…"."""
+    section = server_state().get("added")
+    repos = section.get(role) if isinstance(section, dict) else None
+    return [r for r in repos if isinstance(r, str) and r] if isinstance(repos, list) else []
+
+
+def guess_role(repo: str) -> str | None:
+    """The role a cached repo probably serves, from its cached config.json.
+
+    Lowercase substring match on model_type and architectures (and NeMo's
+    `target`, the only type field Parakeet's config has): whisper,
+    parakeet or asr is stt; tts, voxtral_tts or kokoro is tts; any other
+    config with a model_type is chat. No cached config: None.
+    """
+    import json
+
+    from huggingface_hub import try_to_load_from_cache
+
+    found = try_to_load_from_cache(repo, "config.json", cache_dir=cache_dir()[0])
+    if not isinstance(found, str):
+        return None
+    try:
+        config = json.loads(Path(found).read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(config, dict):
+        return None
+    model_type = config.get("model_type")
+    architectures = config.get("architectures")
+    names = [str(model_type or ""), str(config.get("target") or "")]
+    if isinstance(architectures, list):
+        names += [str(a) for a in architectures]
+    text = " ".join(names).lower()
+    if any(word in text for word in ("whisper", "parakeet", "asr")):
+        return "stt"
+    if any(word in text for word in ("tts", "voxtral_tts", "kokoro")):
+        return "tts"
+    return "chat" if model_type else None
+
+
+def role_choices(role: str, cached_repos) -> list[str]:
+    """`role`'s popup entries, before None and Other: the default, cached
+    repos guessed to serve it, then the user's added ids. No duplicates."""
+    choices = [default_model(role)]
+    choices += [repo for repo in cached_repos if guess_role(repo) == role]
+    choices += added(role)
+    return list(dict.fromkeys(choices))
 
 
 def ram_bytes() -> int:
@@ -146,22 +201,106 @@ def cache_dir() -> tuple[Path, str]:
     return Path.home() / ".cache/huggingface/hub", "default"
 
 
+# Repos the app is downloading right now (Settings › Models).
+_downloading: set[str] = set()
+_downloading_lock = threading.Lock()
+
+
+def mark_downloading(repo: str) -> None:
+    with _downloading_lock:
+        _downloading.add(repo)
+
+
+def unmark_downloading(repo: str) -> None:
+    with _downloading_lock:
+        _downloading.discard(repo)
+
+
+def is_downloading(repo: str) -> bool:
+    with _downloading_lock:
+        return repo in _downloading
+
+
+def repo_folder(repo: str) -> Path:
+    """The repo's folder in the hub cache (it may not exist)."""
+    return cache_dir()[0] / ("models--" + repo.replace("/", "--"))
+
+
 def is_downloaded(repo: str) -> bool:
+    """Whether the repo is fully in the cache.
+
+    config.json lands early, so a download in progress, or a cancelled one
+    (its blobs/*.incomplete files are left to resume from), doesn't count.
+    """
     from huggingface_hub import try_to_load_from_cache
 
+    if is_downloading(repo):
+        return False
     found = try_to_load_from_cache(repo, "config.json", cache_dir=cache_dir()[0])
-    return isinstance(found, str)
+    if not isinstance(found, str):
+        return False
+    return not any((repo_folder(repo) / "blobs").glob("*.incomplete"))
 
 
-def downloaded_size(repo: str) -> int:
-    """Bytes the repo takes in the cache; 0 if not cached."""
+# Remote sizes by repo, for this session; only successes are kept.
+_remote_sizes: dict[str, int] = {}
+
+
+def remote_size(repo: str) -> int | None:
+    """The repo's total size on the Hub, or None on any error (offline, not
+    found). Asks the network: never call it on the main thread."""
+    if repo in _remote_sizes:
+        return _remote_sizes[repo]
+    from huggingface_hub import snapshot_download
+
+    try:
+        files = snapshot_download(repo, cache_dir=cache_dir()[0], dry_run=True)
+        size = sum(f.file_size or 0 for f in files)
+    except Exception as e:
+        log.info("model server: no remote size for %s: %s", repo, e)
+        return None
+    _remote_sizes[repo] = size
+    return size
+
+
+def cached_repos() -> list:
+    """Every model repo in the hub cache (huggingface_hub CachedRepoInfo)."""
     from huggingface_hub import scan_cache_dir
 
     directory = cache_dir()[0]
     if not directory.is_dir():
-        return 0
-    for cached in scan_cache_dir(directory).repos:
-        if cached.repo_type == "model" and cached.repo_id == repo:
+        return []
+    return sorted(
+        (repo for repo in scan_cache_dir(directory).repos if repo.repo_type == "model"),
+        key=lambda repo: repo.repo_id.lower(),
+    )
+
+
+def delete_repo(repo: str) -> None:
+    """Remove every cached revision of `repo`, and any partial download."""
+    import shutil
+
+    from huggingface_hub import scan_cache_dir
+
+    directory = cache_dir()[0]
+    if directory.is_dir():
+        info = scan_cache_dir(directory)
+        hashes = [
+            revision.commit_hash
+            for cached in info.repos
+            if cached.repo_type == "model" and cached.repo_id == repo
+            for revision in cached.revisions
+        ]
+        if hashes:
+            info.delete_revisions(*hashes).execute()
+    # Blobs of a cancelled download belong to no revision.
+    shutil.rmtree(repo_folder(repo), ignore_errors=True)
+
+
+def downloaded_size(repo: str) -> int:
+    """Bytes the repo takes in the cache; 0 if not cached."""
+    for cached in cached_repos():
+        if cached.repo_id == repo:
             return cached.size_on_disk
     return 0
 
