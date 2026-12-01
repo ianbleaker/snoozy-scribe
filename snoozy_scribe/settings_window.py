@@ -6,11 +6,12 @@ child process, a half-typed field) while another one is shown. `did_show()`
 and `did_hide()` bracket the time a section is on screen, including the
 window closing and reopening.
 
-The shell is an NSSplitViewController whose sidebar item comes from
-`NSSplitViewItem.sidebarWithViewController_`, in a full-size-content window
-with a transparent titlebar: the system draws the sidebar in its own material
-(full-height glass on macOS 26+, matching Finder; the standard translucent
-sidebar before that). Main thread only.
+On macOS 26+ the whole window is regular Liquid Glass, like Quick Look: the
+sidebar (the app's icon and name under the traffic lights, then the sections)
+sits on the glass, and the section content is a full-height panel inset from
+its edge. Before that, the shell is an NSSplitViewController with a system
+sidebar (`NSSplitViewItem.sidebarWithViewController_`) in a full-size-content
+window with a transparent titlebar. Main thread only.
 """
 
 from __future__ import annotations
@@ -25,6 +26,18 @@ from snoozy_scribe import cocoa_ui, identity
 SIDEBAR_WIDTH = 200
 SECTION_MARGIN = 20
 ROW_HEIGHT = 28
+
+# Glass shell (macOS 26+).
+GLASS_STYLE = 0  # NSGlassEffectViewStyleRegular (1 = Clear: too see-through behind text)
+WINDOW_RADIUS = 16
+PANEL_INSET = 8  # glass band around the content panel
+PANEL_RADIUS = WINDOW_RADIUS - PANEL_INSET  # concentric with the window corner
+PANEL_ALPHA = 0.92  # windowBackgroundColor over the glass
+GLASS_TINT = 0.0  # alpha of a windowBackgroundColor tint on the glass (0 = none)
+TITLEBAR_HEIGHT = 40  # clears the traffic lights
+SIDEBAR_PADDING = 10  # sidebar content from the glass edge
+HEADER_HEIGHT = 36  # app icon and name above the sections
+SELECTION_ALPHA = 0.1  # labelColor wash behind the selected row
 
 
 class Section(Protocol):
@@ -44,6 +57,33 @@ class _FlippedView(AppKit.NSView):
 
     def isFlipped(self):
         return True
+
+
+def _panel():
+    """The inset content panel over the glass."""
+    box = AppKit.NSBox.alloc().init()
+    box.setBoxType_(AppKit.NSBoxCustom)
+    box.setTitlePosition_(AppKit.NSNoTitle)
+    box.setBorderWidth_(0)
+    box.setCornerRadius_(PANEL_RADIUS)
+    box.setContentViewMargins_((0, 0))
+    box.setFillColor_(AppKit.NSColor.windowBackgroundColor().colorWithAlphaComponent_(PANEL_ALPHA))
+    return box
+
+
+class _RowView(AppKit.NSTableRowView):
+    """A quiet selection for the glass sidebar: a labelColor wash, not the
+    emphasized accent pill, so row text keeps its normal colours."""
+
+    def isEmphasized(self):
+        return False
+
+    def drawSelectionInRect_(self, _rect):
+        path = AppKit.NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
+            AppKit.NSInsetRect(self.bounds(), 2, 1), 6, 6
+        )
+        AppKit.NSColor.labelColor().colorWithAlphaComponent_(SELECTION_ALPHA).setFill()
+        path.fill()
 
 
 class _Sidebar(AppKit.NSObject):
@@ -84,6 +124,11 @@ class _Sidebar(AppKit.NSObject):
         cell.imageView().setContentTintColor_(AppKit.NSColor.controlAccentColor())
         cell.textField().setStringValue_(section.title)
         return cell
+
+    def tableView_rowViewForRow_(self, _table, _row):
+        if not cocoa_ui.has_glass():
+            return None  # the system sidebar's own selection
+        return _RowView.alloc().init()
 
     def tableViewSelectionDidChange_(self, _notification):
         self._owner._selection_changed()
@@ -157,6 +202,18 @@ class SettingsWindow:
         scroll.setDrawsBackground_(False)
         scroll.setHasVerticalScroller_(True)
         scroll.setAutohidesScrollers_(True)
+        if cocoa_ui.has_glass():
+            self._build_glass(window, scroll)
+        else:
+            self._build_split(window, scroll)
+        window.center()
+
+        self._delegate = cocoa_ui.Delegate(will_close=self._will_close)
+        window.setDelegate_(self._delegate)
+        self._window = window
+        table.reloadData()
+
+    def _build_split(self, window, scroll) -> None:
         # The system draws the sidebar's material; nothing is layered over it.
         sidebar_vc = AppKit.NSViewController.alloc().init()
         sidebar_vc.setView_(scroll)
@@ -181,12 +238,64 @@ class SettingsWindow:
         window.setToolbar_(toolbar)
         window.setToolbarStyle_(AppKit.NSWindowToolbarStyleUnified)
         window.setContentSize_((780, 560))
-        window.center()
 
-        self._delegate = cocoa_ui.Delegate(will_close=self._will_close)
-        window.setDelegate_(self._delegate)
-        self._window = window
-        table.reloadData()
+    def _build_glass(self, window, scroll) -> None:
+        """The whole window is Liquid Glass (like Quick Look). The sidebar sits
+        on it: the app's icon and name under the traffic lights, then the
+        sections. The section content is a full-height panel inset from the
+        glass edge."""
+        window.setOpaque_(False)
+        window.setBackgroundColor_(AppKit.NSColor.clearColor())
+        window.setHasShadow_(True)
+        # The header names the app; the title stays for the Window menu.
+        window.setTitleVisibility_(AppKit.NSWindowTitleHidden)
+        self._table.setBackgroundColor_(AppKit.NSColor.clearColor())
+
+        glass = objc.lookUpClass("NSGlassEffectView").alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, 780, 560))
+        glass.setStyle_(GLASS_STYLE)
+        glass.setCornerRadius_(WINDOW_RADIUS)
+        if GLASS_TINT:
+            glass.setTintColor_(AppKit.NSColor.windowBackgroundColor().colorWithAlphaComponent_(GLASS_TINT))
+        root = AppKit.NSView.alloc().init()
+        glass.setContentView_(root)
+
+        header = self._sidebar_header()
+        panel = _panel()
+        self._content = panel.contentView()
+        for view in (header, scroll, panel):
+            view.setTranslatesAutoresizingMaskIntoConstraints_(False)
+            root.addSubview_(view)
+        for a, b, k in (
+            (header.leadingAnchor(), root.leadingAnchor(), SIDEBAR_PADDING + 6),
+            (header.topAnchor(), root.topAnchor(), TITLEBAR_HEIGHT),
+            (scroll.leadingAnchor(), root.leadingAnchor(), SIDEBAR_PADDING),
+            (scroll.topAnchor(), header.bottomAnchor(), 0),
+            (root.bottomAnchor(), scroll.bottomAnchor(), PANEL_INSET),
+            (panel.leadingAnchor(), scroll.trailingAnchor(), SIDEBAR_PADDING),
+            (panel.topAnchor(), root.topAnchor(), PANEL_INSET),
+            (root.trailingAnchor(), panel.trailingAnchor(), PANEL_INSET),
+            (root.bottomAnchor(), panel.bottomAnchor(), PANEL_INSET),
+        ):
+            a.constraintEqualToAnchor_constant_(b, k).setActive_(True)
+        header.heightAnchor().constraintEqualToConstant_(HEADER_HEIGHT).setActive_(True)
+        header.trailingAnchor().constraintLessThanOrEqualToAnchor_(scroll.trailingAnchor()).setActive_(True)
+        scroll.widthAnchor().constraintEqualToConstant_(SIDEBAR_WIDTH - 2 * SIDEBAR_PADDING).setActive_(True)
+        window.setContentView_(glass)
+        window.setContentSize_((780, 560))
+
+    def _sidebar_header(self):
+        """The app's mark and name, under the traffic lights."""
+        icon = AppKit.NSImageView.alloc().init()
+        icon.setImage_(cocoa_ui.symbol("pencil.and.scribble", 17, identity.APP_NAME))
+        icon.setContentTintColor_(AppKit.NSColor.controlAccentColor())
+        name = AppKit.NSTextField.labelWithString_(identity.APP_NAME)
+        name.setFont_(AppKit.NSFont.systemFontOfSize_weight_(15, AppKit.NSFontWeightSemibold))
+        name.setLineBreakMode_(AppKit.NSLineBreakByTruncatingTail)
+        header = AppKit.NSStackView.stackViewWithViews_([icon, name])
+        header.setOrientation_(AppKit.NSUserInterfaceLayoutOrientationHorizontal)
+        header.setSpacing_(8)
+        header.setAlignment_(AppKit.NSLayoutAttributeCenterY)
+        return header
 
     def _section_view(self, index: int):
         """The section's view in a top-aligned, vertically scrolling container."""

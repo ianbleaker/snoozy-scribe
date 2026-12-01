@@ -1,7 +1,8 @@
 """The dictation pill: a glass capsule near the bottom of the screen.
 
-Recording shows a glowing level bar with edge glows that follow the voice;
-transcribing shows a slow centre glow; neither has text. The same panel
+The glass is the clear style. Recording shows a glowing level bar with a
+tight centre glow behind it that follows the voice, leaving the rest of the
+glass plain; transcribing shows a slow centre glow; neither has text. The same panel
 shows toasts and prompts at the top right, under the menu bar, where the
 user is looking after using the menu. Styled per the snoozy design
 language's snoozy-scribe section; colours come from AppearanceSettings.
@@ -36,6 +37,8 @@ MESSAGE_SECONDS = 2.5
 MAX_MESSAGE_WIDTH = 560
 # RMS of normal speech sits around 0.02-0.15; this maps it onto the bar.
 LEVEL_GAIN = 8.0
+# Recording's centre glow: an ellipse this far past the bar's ends.
+LEVEL_GLOW_OVERHANG = 14
 # The centre glow's pulse: half a ~1.6 s cycle each way.
 PULSE_SECONDS = 0.8
 HINT_MARKER = "Esc cancels"
@@ -64,7 +67,7 @@ class Pill:
 
     def __init__(self, settings) -> None:
         self._settings = settings
-        self.view = cocoa_ui.glass_view(HEIGHT / 2)
+        self.view = cocoa_ui.glass_view(HEIGHT / 2, clear=True)
         self.view.setFrame_(AppKit.NSMakeRect(0, 0, RECORDING_WIDTH, HEIGHT))
         self.view.setAutoresizingMask_(AppKit.NSViewWidthSizable | AppKit.NSViewHeightSizable)
         content = cocoa_ui.glass_content(self.view)
@@ -74,8 +77,6 @@ class Pill:
         root.setCornerRadius_(HEIGHT / 2)
         root.setMasksToBounds_(True)
 
-        self._left = _radial(HEIGHT * 2)
-        self._right = _radial(HEIGHT * 2)
         self._centre = _radial(HEIGHT * 2.4)
         self._track = Quartz.CALayer.layer()
         self._track.setCornerRadius_(BAR_HEIGHT / 2)
@@ -85,7 +86,7 @@ class Pill:
         self._bar.setShadowOffset_((0, 0))
         self._bar.setShadowRadius_(4)
         self._bar.setShadowOpacity_(0.9)
-        for layer in (self._left, self._right, self._centre, self._track):
+        for layer in (self._centre, self._track):
             root.addSublayer_(layer)
         self._track.addSublayer_(self._bar)
 
@@ -122,14 +123,16 @@ class Pill:
         self._track.setBackgroundColor_(self._cg(AppKit.NSColor.tertiaryLabelColor()))
         self._bar.setBackgroundColor_(self._cg(recording))
         self._bar.setShadowColor_(self._cg(recording))
-        self._left.setColors_(self._glow_colors(s.recording_color))
-        self._right.setColors_(self._glow_colors(s.recording_color))
-        centre_id = s.transcribing_color if self.mode == "transcribing" else s.message_glow_color
+        centre_id = {"recording": s.recording_color, "transcribing": s.transcribing_color}.get(
+            self.mode, s.message_glow_color
+        )
         self._centre.setColors_(self._glow_colors(centre_id))
         Quartz.CATransaction.commit()
         if self.mode == "text":
             self._set_text(self._text)
         self._show_centre(self.mode == "transcribing" or (self.mode == "text" and s.message_glow))
+        if self.mode == "recording":
+            self.set_level(self._level)
 
     # --- modes ---------------------------------------------------------------
 
@@ -139,15 +142,12 @@ class Pill:
         self._label.setHidden_(True)
         self._track.setHidden_(False)
         self.restyle()
-        self.set_level(self._level)
         return RECORDING_WIDTH
 
     def show_transcribing(self) -> float:
         self.mode = "transcribing"
         self._label.setHidden_(True)
         self._track.setHidden_(True)
-        self._left.setOpacity_(0)
-        self._right.setOpacity_(0)
         self.restyle()
         return TRANSCRIBING_WIDTH
 
@@ -156,8 +156,6 @@ class Pill:
         self._text = text
         self._label.setHidden_(False)
         self._track.setHidden_(True)
-        self._left.setOpacity_(0)
-        self._right.setOpacity_(0)
         self.restyle()
         width = min(self._label.intrinsicContentSize().width + 4, MAX_MESSAGE_WIDTH - 2 * TEXT_PADDING)
         return width + 2 * TEXT_PADDING
@@ -207,16 +205,14 @@ class Pill:
             self._centre.addAnimation_forKey_(animation, "pulse")
 
     def set_level(self, level: float) -> None:
-        """The voice level, 0..1 after gain: bar length and edge glow brightness."""
+        """The voice level, 0..1 after gain: bar length and centre glow brightness."""
         self._level = max(0.0, min(1.0, level))
         if self.mode != "recording":
             return
         Quartz.CATransaction.begin()
         Quartz.CATransaction.setDisableActions_(True)
         self._bar.setBounds_(((0, 0), (self._level * BAR_WIDTH, BAR_HEIGHT)))
-        glow = 0.15 + 0.85 * self._level
-        self._left.setOpacity_(glow)
-        self._right.setOpacity_(glow)
+        self._centre.setOpacity_(self._level)
         Quartz.CATransaction.commit()
 
     def layout(self, width: float) -> None:
@@ -224,8 +220,11 @@ class Pill:
         Quartz.CATransaction.begin()
         Quartz.CATransaction.setDisableActions_(True)
         mid_y = HEIGHT / 2
-        self._left.setPosition_((0, mid_y))
-        self._right.setPosition_((width, mid_y))
+        if self.mode == "recording":
+            # Tight around the bar, so the glass past it stays plain.
+            self._centre.setBounds_(((0, 0), (BAR_WIDTH + 2 * LEVEL_GLOW_OVERHANG, HEIGHT)))
+        else:
+            self._centre.setBounds_(((0, 0), (HEIGHT * 2.4, HEIGHT * 2.4)))
         self._centre.setPosition_((width / 2, mid_y))
         self._track.setFrame_((((width - BAR_WIDTH) / 2, (HEIGHT - BAR_HEIGHT) / 2), (BAR_WIDTH, BAR_HEIGHT)))
         self._bar.setPosition_((0, BAR_HEIGHT / 2))
