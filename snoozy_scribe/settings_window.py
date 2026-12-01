@@ -8,8 +8,9 @@ window closing and reopening.
 
 The shell is an NSSplitViewController whose sidebar item comes from
 `NSSplitViewItem.sidebarWithViewController_`, in a full-size-content window
-with a transparent titlebar: macOS 26+ draws the sidebar as floating Liquid
-Glass, earlier releases as the standard translucent sidebar. Main thread only.
+with a transparent titlebar: the system draws the sidebar in its own material
+(full-height glass on macOS 26+, matching Finder; the standard translucent
+sidebar before that). Main thread only.
 """
 
 from __future__ import annotations
@@ -174,7 +175,7 @@ class SettingsWindow:
         self._split = split
         window.setContentViewController_(split)
         # An empty unified toolbar puts the title over the content and lets
-        # the system draw the sidebar full height (floating glass on 26+).
+        # the system draw the sidebar full height.
         toolbar = AppKit.NSToolbar.alloc().initWithIdentifier_("settings")
         toolbar.setDisplayMode_(AppKit.NSToolbarDisplayModeIconOnly)
         window.setToolbar_(toolbar)
