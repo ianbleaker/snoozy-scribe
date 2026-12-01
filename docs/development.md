@@ -5,7 +5,9 @@
 ```
 transcribe.py  gui.py  dictate.py               entry points
 snoozy_scribe/transcribe_window.py               the transcription window (dictate.py and gui.py)
-snoozy_scribe/cocoa_ui.py                        AppKit helpers (stdlib + PyObjC only)
+snoozy_scribe/cocoa_ui.py                        AppKit helpers (stdlib + PyObjC only): glass, form groups
+snoozy_scribe/settings_window.py                 the Settings window shell; sections in snoozy_scribe/settings_sections/
+snoozy_scribe/defaults/Assets.xcassets           accent and pill colours, compiled into the app by make-app.sh
 setup.sh       make-app.sh                       install, app bundle build
 snoozy_scribe/    internal Python
 snoozy_scribe/defaults/  config.example.yaml, vocabulary.example.md, prompts/   built-in defaults
@@ -38,6 +40,8 @@ Upgrading an existing install from before torch was dropped: delete `.venv` and 
 ## The app bundle
 
 The app bundle's executable is a small compiled launcher that runs `dictate.py` on this repo's `.venv`, with the repo path baked in. It needs Xcode's command-line tools (`xcode-select --install`) for clang. Output goes to `~/Library/Logs/snoozy-scribe Dev.log`.
+
+`make-app.sh` also compiles `snoozy_scribe/defaults/Assets.xcassets` (the lilac `AccentColor`, named by `NSAccentColorName` in Info.plist, and the `Pill<Colour>` sets the dictation pill uses) into `Contents/Resources/Assets.car` with `xcrun actool`. actool comes with Xcode, not the command-line tools: with Xcode installed, point the tools at it once (`sudo xcode-select -s /Applications/Xcode.app` and `sudo xcodebuild -license accept`). Without it the build warns and skips the catalog; the app then uses the system accent and system colours. macOS applies the app's accent only while the user's accent is Multicolor.
 
 **Rerun `./setup.sh --rebuild-app` after moving the repo or upgrading Homebrew's Python.** With the certificate, the permission grants survive the rebuild.
 

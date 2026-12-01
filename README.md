@@ -45,7 +45,7 @@ settings/prompts/<name>.md     optional prompt overrides (see Config)
 data/models/                   downloaded model weights
 data/input/                    drop folder for Craig exports
 data/cache/partial/            per-track segment cache for session transcription
-data/dictation-state.json      menu choices (vocabularies, hotkeys, model server)
+data/dictation-state.json      menu and Settings choices (vocabularies, hotkeys, model server, appearance)
 server.json                    the model server's address, while it's on
 ```
 
@@ -74,19 +74,22 @@ The models load in the background at launch (about 30 s); ✎… shows while the
 - **ctrl+Option+D** (`dictation.toggle_hotkey`) starts a hands-free recording; press it again to stop. The hold key does nothing meanwhile.
 - **Add selected text** can also get a hotkey (`dictation.add_selection_hotkey`).
 
-Rebind any of them from **Hotkeys ▸** in the menu: choose one, then press the key or mouse button you want (Esc cancels). The hold key can be any modifier, an F-key or mouse button 3 and up; the others take optional modifiers plus a key or button. Foot pedals and macro pads that send F13–F19 or extra mouse buttons work too; controllers that only show up as gamepads don't. Keys that type need a modifier, and left/right click can't be bound.
+Rebind any of them in **Settings… › Hotkeys**: click **Change…**, then press the key or mouse button you want (Esc cancels, ⌫ clears Add selected text). The hold key can be any modifier, an F-key or mouse button 3 and up; the others take optional modifiers plus a key or button. Foot pedals and macro pads that send F13–F19 or extra mouse buttons work too; controllers that only show up as gamepads don't. Keys that type need a modifier, and left/right click can't be bound.
 
-A pill near the bottom of the screen shows "● Recording" with a level meter, then "Transcribing…". It never takes focus, so the paste lands where you were typing. Confirmations ("Added X to my-vocabulary.md") and prompts show in the same pill at the top right, under the menu bar. If the focused field is a password field, the text is left on the clipboard instead.
+A glass pill near the bottom of the screen shows a glowing level meter while recording, then a soft pulsing glow while transcribing. It never takes focus, so the paste lands where you were typing. Confirmations ("Added X to my-vocabulary.md") and prompts show in the same pill at the top right, under the menu bar. If the focused field is a password field, the text is left on the clipboard instead.
 
 ### Menu
 
 - **Vocabulary ▸**: one checkmark per vocabulary file; tick any number to apply them to dictation. The selection is saved in `data/dictation-state.json` (under Application Support).
-- **Hotkeys ▸**: the current bindings; choose one to rebind it (see Hotkeys above), ⌫ clears the Add selected text one. Bindings set here are saved in `data/dictation-state.json` and override `config.yaml` until **Reset to config defaults**.
 - **History ▸**: the last `dictation.history_size` results (memory only; dictated text is never written to disk). Each has "Copy cleaned" and "Copy raw", and "(fallback used)" when the cleanup model's output was rejected and the raw text was pasted instead.
 - **Fix last dictation…**: enter `wrong -> right`. Adds `wrong` as a `Misheard as` variant of `right`, then copies the corrected last dictation to the clipboard.
 - **Add term…**: `Term`, or `Term | misheard1, misheard2`.
 - **Add selected text**: copies the selection from the frontmost app and opens Add term with it.
-- **Model server**: lets other apps on this Mac use local chat, speech-to-text and text-to-speech models through Scribe (off by default; the choice is saved in `data/dictation-state.json`). The line below it shows its state, and **Unload models** frees their memory at once. See [docs/model-server.md](docs/model-server.md).
+- **Model server**: lets other apps on this Mac use local chat, speech-to-text and text-to-speech models through Scribe (off by default; the choice is saved in `data/dictation-state.json`). The line below it shows its state, and **Unload models** frees their memory at once. Pick, download and delete its models in **Settings… › Models**. See [docs/model-server.md](docs/model-server.md).
+- **Settings…** (⌘, while the menu is open) opens the Settings window:
+  - **Models**: the model server switch, the model behind each role (with Download, progress and Cancel, and **Other repo id…** for any Hugging Face model), the memory check with **Allow loading anyway**, the model folder, and every model in the cache with a Delete button.
+  - **Hotkeys**: the current bindings; **Change…** rebinds one (see Hotkeys above), **Clear** empties Add selected text. Bindings set here are saved in `data/dictation-state.json` and override `config.yaml` until **Reset to config defaults**.
+  - **Appearance**: Theme (System, Light or Dark), Glass (how see-through the pill and the window's sidebar are), and the pill's recording and transcribing colours, with an optional glow on messages, shown in a live preview.
 - **Transcribe audio…** opens the transcription GUI. **Open settings folder** opens `~/Library/Application Support/snoozy-scribe/settings`. **Edit cleanup prompt…** opens your copy of the cleanup model's instructions, `settings/prompts/dictation-cleanup.md`, creating it from the built-in prompt the first time; edits apply on the next dictation. **Permissions…** opens the permissions window. **Launch at login** adds the app to System Settings → General → Login Items → Open at Login; if macOS asks for approval there, turn it on.
 
 ## Config
@@ -115,7 +118,7 @@ Scribe can serve local models to other apps over an OpenAI-compatible API on `12
 
 ## Development
 
-To run from a clone instead of the download, you also need [Homebrew](https://brew.sh), its Python 3.14 (`brew install python@3.14`) and Xcode's command-line tools (`xcode-select --install`):
+To run from a clone instead of the download, you also need [Homebrew](https://brew.sh), its Python 3.14 (`brew install python@3.14`) and Xcode's command-line tools (`xcode-select --install`). Full Xcode is optional: with it, the dev app gets the lilac accent and pill colours (see [docs/development.md](docs/development.md#the-app-bundle)); without it, it uses the system accent:
 
 ```sh
 git clone https://github.com/ianbleaker/snoozy-scribe.git

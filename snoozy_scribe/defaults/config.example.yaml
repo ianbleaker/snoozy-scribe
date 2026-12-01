@@ -215,7 +215,7 @@ line_format: "[{timestamp}] {speaker}: {text}"
 # Menu-bar dictation (dictate.py). Every key is optional; the values below
 # are the defaults. See README.md ("Config").
 dictation:
-  # Hotkeys can also be set from the menu (Hotkeys ▸) by pressing them;
+  # Hotkeys can also be set in Settings… › Hotkeys by pressing them;
   # those are saved in data/dictation-state.json under Application Support
   # and override these.
   #
@@ -278,8 +278,8 @@ transcript_cleanup:
 
 # Model server: a local OpenAI-compatible API other apps on this Mac call for
 # chat, speech-to-text and text-to-speech (see docs/model-server.md). Off until
-# you turn it on, here or with Model server in the menu (the menu choice is
-# saved in data/dictation-state.json and overrides this). Listens on
+# you turn it on, here or with Model server in the menu or Settings › Models
+# (that choice is saved in data/dictation-state.json and overrides this). Listens on
 # 127.0.0.1 only. Dictation and session transcription don't use it.
 server:
   enabled: false
@@ -291,14 +291,15 @@ server:
   idle_minutes: 10
   # Where the server's models live: a Hugging Face hub cache, shared with
   # other MLX tools. Unset uses HF_HUB_CACHE, else HF_HOME/hub, else
-  # ~/.cache/huggingface/hub. Download a model with `hf download <repo>`;
-  # the server never downloads one itself.
+  # ~/.cache/huggingface/hub. Download models in Settings… › Models;
+  # the server never downloads one by itself.
   # model_cache_dir: ~/.cache/huggingface/hub
   # The server refuses to load models adding up to more than 75% of this
-  # Mac's memory. true loads them anyway.
+  # Mac's memory. true loads them anyway. "Allow loading anyway" in
+  # Settings › Models overrides this.
   allow_over_memory: false
   # Which model serves each role clients ask for. Unset uses the default
-  # shown.
+  # shown. Choices in Settings › Models override these.
   # models:
   #   # mlx-community/gemma-4-12B-it-4bit on Macs with less than 32 GB.
   #   chat: mlx-community/gemma-4-26b-a4b-it-4bit
