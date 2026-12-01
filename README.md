@@ -11,14 +11,22 @@ A menu-bar app for local push-to-talk dictation on the Mac: hold a key, speak, r
 ## Install
 
 1. Download the latest `snoozy-scribe-<version>.dmg` from [Releases](https://github.com/ianbleaker/snoozy-scribe/releases/latest).
-2. Open it and drag **snoozy-scribe** onto the **Applications** folder next to it.
-3. Open snoozy-scribe from Applications. macOS says it can't verify the app, because it's signed without a paid Apple developer account. Click **Done**:
+2. Open the DMG. macOS says it can't verify it, because it's signed without a paid Apple developer account. Click **Done**:
 
-   ![The "could not verify" prompt](docs/images/open-anyway-1-prompt.png)
+   ![The "could not verify" prompt for the DMG](docs/images/open-anyway-dmg-1-prompt.png)
 
-4. Open **System Settings → Privacy & Security**, scroll down to the message about snoozy-scribe, and click **Open Anyway**. Confirm with your password if asked:
+   Open **System Settings → Privacy & Security**, scroll down to the message about the DMG, and click **Open Anyway**. Confirm with your password if asked:
 
-   ![Open Anyway in Privacy & Security](docs/images/open-anyway-2-settings.png)
+   ![Open Anyway for the DMG in Privacy & Security](docs/images/open-anyway-dmg-2-settings.png)
+
+3. In the window that opens, drag **snoozy-scribe** onto the **Applications** folder next to it.
+4. Open snoozy-scribe from Applications. macOS asks the same about the app. Click **Done**:
+
+   ![The "could not verify" prompt for the app](docs/images/open-anyway-app-1-prompt.png)
+
+   Then click **Open Anyway** in **System Settings → Privacy & Security** again, this time next to snoozy-scribe:
+
+   ![Open Anyway for the app in Privacy & Security](docs/images/open-anyway-app-2-settings.png)
 
    You only do this once: updates open without asking.
 5. A setup window installs the app's components and downloads the speech models, with progress. Leave **Keep snoozy-scribe up to date automatically** on to get updates as they're released. When it finishes, the app restarts and ✎ appears in the menu bar.
