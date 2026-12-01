@@ -119,6 +119,11 @@ class SettingsWindow:
         AppKit.NSApp.activateIgnoringOtherApps_(True)
         self._window.makeKeyAndOrderFront_(None)
 
+    def retint(self) -> None:
+        """Re-apply the Glass setting to the sidebar (call after it changes)."""
+        if self._window is not None:
+            cocoa_ui.retint_glass(self._sidebar_glass)
+
     @property
     def visible(self) -> bool:
         return self._window is not None and self._window.isVisible()
@@ -156,8 +161,16 @@ class SettingsWindow:
         scroll.setDrawsBackground_(False)
         scroll.setHasVerticalScroller_(True)
         scroll.setAutohidesScrollers_(True)
+        # The system sidebar takes no tint, so a glass surface behind the
+        # table carries the Glass setting (cocoa_ui.glass_tint()).
+        sidebar = AppKit.NSView.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, SIDEBAR_WIDTH, 500))
+        self._sidebar_glass = cocoa_ui.glass_view(0)
+        for view in (self._sidebar_glass, scroll):
+            view.setFrame_(sidebar.bounds())
+            view.setAutoresizingMask_(AppKit.NSViewWidthSizable | AppKit.NSViewHeightSizable)
+            sidebar.addSubview_(view)
         sidebar_vc = AppKit.NSViewController.alloc().init()
-        sidebar_vc.setView_(scroll)
+        sidebar_vc.setView_(sidebar)
 
         self._content = AppKit.NSView.alloc().init()
         content_vc = AppKit.NSViewController.alloc().init()
