@@ -195,7 +195,7 @@ def set_login_item(enabled: bool) -> str | None:
 
 class DictateApp(rumps.App):
     def __init__(self, config: dict) -> None:
-        super().__init__(identity.APP_NAME, title=TITLES["loading"], quit_button="Quit")
+        super().__init__(identity.APP_NAME, title=TITLES["idle"], quit_button="Quit")
         self._config = config
         dictation = config.get("dictation") or {}
         # Theme and glass apply before any window or the pill exists.
@@ -216,7 +216,7 @@ class DictateApp(rumps.App):
         self._mode: str | None = None
         self._vocab_names: list[str] | None = None
 
-        self._status_item = rumps.MenuItem(STATUS_LABELS["loading"])
+        self._status_item = rumps.MenuItem(STATUS_LABELS["idle"])
         self._vocab_menu = rumps.MenuItem("Vocabulary")
         self._history_menu = rumps.MenuItem("History")
         self._login_item = rumps.MenuItem("Launch at login", callback=self._toggle_login)
@@ -600,7 +600,7 @@ class DictateApp(rumps.App):
                 log.exception("recording %s failed", kind)
                 self._mode = None
                 callAfter(notify, f"Recording failed; see {LOG_PATH_DISPLAY}.")
-                callAfter(self._set_status, "ready")
+                callAfter(self._set_status, self._resting_status())
 
     def _start_recording(self) -> None:
         self._recorder.start()
@@ -613,7 +613,7 @@ class DictateApp(rumps.App):
         audio = self._recorder.stop()
         if not valid:
             log.info("hold cancelled; discarded %.1fs", len(audio) / SAMPLE_RATE)
-            callAfter(self._set_status, "ready")
+            callAfter(self._set_status, self._resting_status())
             return
         callAfter(self._set_status, "transcribing")
         self._clips.put(("clip", audio, self._context))
@@ -627,12 +627,13 @@ class DictateApp(rumps.App):
             try:
                 kind, payload, context = self._clips.get(timeout=self._idle_seconds)
             except queue.Empty:
-                if self._models == "ready":
+                # A long toggle recording keeps them: its clip is next.
+                if self._models == "ready" and not self._recorder.recording:
                     self._unload_models()
                     callAfter(self._set_status, "idle")
                 continue
             try:
-                if kind in MODEL_ITEM_KINDS and not self._ensure_loaded():
+                if kind in MODEL_ITEM_KINDS and not self._ensure_loaded(show_status=kind in ("load", "fix")):
                     continue
                 if kind == "fix":
                     self._refix(payload)
@@ -642,18 +643,25 @@ class DictateApp(rumps.App):
                 log.exception("dictation failed")
                 callAfter(notify, f"Dictation failed; see {LOG_PATH_DISPLAY}.")
             finally:
-                if not self._recorder.recording:
-                    callAfter(self._set_status, "ready")
+                # A clip queued behind this item keeps its "transcribing" status.
+                if not self._recorder.recording and self._clips.empty():
+                    callAfter(self._set_status, self._resting_status())
 
-    def _ensure_loaded(self) -> bool:
+    def _resting_status(self) -> str:
+        return "ready" if self._models == "ready" else "idle"
+
+    def _ensure_loaded(self, show_status: bool = False) -> bool:
         """Load the Whisper settings and the cleaner if they aren't loaded.
-        Worker thread only. On failure, notifies, rolls back anything that did
-        load and returns False; the next item retries."""
+        Worker thread only. `show_status` shows "Loading models…" unless a
+        recording is in progress. On failure, notifies, rolls back anything
+        that did load and returns False; the next item retries."""
         from snoozy_scribe.dictation import pipeline
 
         if self._models == "ready":
             return True
         self._models = "loading"
+        if show_status and not self._recorder.recording:
+            callAfter(self._set_status, "loading")
         try:
             self._settings = pipeline.load_settings(self._config)
             pipeline.warm_up(self._settings)
