@@ -1817,6 +1817,7 @@ class RunSettings:
     fresh: bool
     verbose: bool
     output_name: str | None
+    keep_zip: bool
 
 
 def craig_source(input_path: Path, tmp_dir: str | None, title: str | None) -> AudioSource:
@@ -2301,7 +2302,7 @@ def transcribe_audio(
         filename_suffix=filename_suffix,
         output_name=settings.output_name,
     )
-    if source.zip_path is not None and not settings.windowed:
+    if source.zip_path is not None and not settings.windowed and not settings.keep_zip:
         mark_zip_processed(source.zip_path, settings.input_dir)
     return output_path
 
@@ -2611,6 +2612,11 @@ def main() -> None:
         "to <slug>-<start>-<end>.md like --start/--end.",
     )
     parser.add_argument(
+        "--keep-zip",
+        action="store_true",
+        help="Leave a Craig zip where it is instead of moving it into input_dir/processed/",
+    )
+    parser.add_argument(
         "--progress-events",
         action="store_true",
         help="Also print machine-readable '@@PROGRESS@@ {json}' progress lines "
@@ -2824,6 +2830,7 @@ def main() -> None:
         fresh=args.fresh,
         verbose=args.verbose,
         output_name=args.output_name,
+        keep_zip=args.keep_zip,
     )
 
     if args.input is None:
