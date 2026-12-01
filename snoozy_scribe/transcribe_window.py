@@ -132,7 +132,7 @@ class TranscribeWindow:
         self._closed_mid_run = False
         cocoa_ui.ensure_main_menu(identity.APP_NAME)
         if not self._standalone:
-            cocoa_ui.set_regular(True)
+            cocoa_ui.window_opened(self)
         AppKit.NSApp.activateIgnoringOtherApps_(True)
         self._window.makeKeyAndOrderFront_(None)
 
@@ -663,7 +663,7 @@ class TranscribeWindow:
     def _will_close(self) -> None:
         self._closed_mid_run = self._proc is not None
         if not self._standalone:
-            cocoa_ui.set_regular(False)
+            cocoa_ui.window_closed(self)
 
     def _terminate_child(self) -> None:
         if self._proc is not None:

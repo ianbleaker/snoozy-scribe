@@ -214,6 +214,25 @@ def set_regular(on: bool) -> None:
     AppKit.NSApplication.sharedApplication().setActivationPolicy_(policy)
 
 
+# Windows open in the menu-bar app (by id), so the Dock icon stays while any is.
+_open_windows: set[int] = set()
+
+
+def window_opened(window) -> None:
+    """Record `window` as shown and switch to regular (Dock icon, app menu).
+
+    Idempotent per window, so a show() on a window already open is fine.
+    """
+    _open_windows.add(id(window))
+    set_regular(True)
+
+
+def window_closed(window) -> None:
+    """Record `window` as closed; back to menu-bar only when none is left."""
+    _open_windows.discard(id(window))
+    set_regular(bool(_open_windows))
+
+
 def relaunch() -> None:
     """Start a fresh copy of this app bundle and quit this one.
 
