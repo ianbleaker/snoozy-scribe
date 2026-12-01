@@ -29,6 +29,7 @@ from PyObjCTools.AppHelper import callAfter, callLater
 
 from snoozy_scribe import identity, paths
 from snoozy_scribe.config import load_config
+from snoozy_scribe.dictation import updater
 from snoozy_scribe.dictation.context import context_line, frontmost_context
 from snoozy_scribe.dictation.clipboard import copy_selection, paste_text, secure_input_active, set_clipboard_text
 from snoozy_scribe.dictation.hotkeys import (
@@ -254,6 +255,7 @@ class DictateApp(rumps.App):
             rumps.MenuItem("Permissions…", callback=lambda _s: self._permissions.show()),
             self._login_item,
             None,
+            *self._release_items(),
         ]
         self._refresh_vocab_menu()
         self._rebuild_history()
@@ -484,6 +486,53 @@ class DictateApp(rumps.App):
         notify("Hotkeys reset to config.yaml.")
 
     # --- vocabulary capture (main thread) -------------------------------------
+
+    def _release_items(self) -> list:
+        """"Check for Updates…" and "Repair Installation…", then a separator;
+        release build only, since Sparkle and the installed libraries belong
+        to the release bundle, not the dev app."""
+        self._updater = None
+        if not identity.IS_RELEASE:
+            return []
+        items = []
+        self._updater = updater.start()
+        if self._updater is not None:
+            # After the menu closes, so Sparkle's window comes to the front.
+            check = lambda _s: self._after_menu(lambda: updater.check_for_updates(self._updater))  # noqa: E731
+            items.append(rumps.MenuItem("Check for Updates…", callback=check))
+        items.append(rumps.MenuItem("Repair Installation…", callback=lambda _s: self._after_menu(self._repair)))
+        return [*items, None]
+
+    def _repair(self) -> None:
+        """Delete the installed libraries and relaunch, so the setup window
+        reinstalls them. Settings, vocabularies and models are kept."""
+        import AppKit
+
+        from snoozy_scribe import cocoa_ui
+
+        AppKit.NSApp.activateIgnoringOtherApps_(True)
+        alert = AppKit.NSAlert.alloc().init()
+        alert.setMessageText_(f"Repair {identity.APP_NAME}?")
+        alert.setInformativeText_(
+            "This reinstalls the app's components, then restarts it. "
+            "Your settings, vocabularies and downloaded models are kept."
+        )
+        alert.addButtonWithTitle_("Repair")
+        alert.addButtonWithTitle_("Cancel")
+        if alert.runModal() != AppKit.NSAlertFirstButtonReturn:
+            return
+        runtime = paths.DATA_DIR / "runtime"
+        log.info("repair: removing %s and relaunching", runtime)
+        # Renamed first, so a delete that stops partway can't leave a broken
+        # runtime folder that the next launch takes as installed.
+        doomed = paths.DATA_DIR / "runtime.removing"
+        shutil.rmtree(doomed, ignore_errors=True)
+        try:
+            runtime.rename(doomed)
+        except FileNotFoundError:
+            pass
+        shutil.rmtree(doomed, ignore_errors=True)
+        cocoa_ui.relaunch()
 
     def _after_menu(self, action) -> None:
         def fire(timer) -> None:

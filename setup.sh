@@ -37,12 +37,15 @@ command -v brew >/dev/null 2>&1 || die "Homebrew not found. Install it from http
 xcode-select -p >/dev/null 2>&1 || die "Xcode command-line tools not found. Run: xcode-select --install"
 
 # 4. Homebrew's Python: make-app.sh needs python3-config --embed from a
-# framework build, which Apple's /usr/bin/python3 doesn't provide.
-PY="$(brew --prefix)/bin/python3"
-[ -x "$PY" ] || die "Homebrew Python not found. Run: brew install python"
+# framework build, which Apple's /usr/bin/python3 doesn't provide. Pinned to
+# the minor version the lock's cp314 wheels are built for, since Homebrew's
+# plain `python3` moves on to newer releases.
+PY_VERSION=3.14
+PY="$(brew --prefix)/bin/python$PY_VERSION"
+[ -x "$PY" ] || die "Homebrew Python $PY_VERSION not found. Run: brew install python@$PY_VERSION"
 
 # 5. The venv. A Homebrew Python upgrade can leave it pointing at a removed
-# interpreter, so recreate it when it can't start. Its scripts (pip
+# interpreter, so recreate it when it can't start or isn't on $PY_VERSION. Its scripts (pip
 # included) hold the venv's absolute path, so also recreate it when the repo
 # has moved. The comparison ignores case, like the default macOS filesystem.
 venv_moved() {
@@ -54,7 +57,10 @@ venv_moved() {
     return 0
 }
 VENV_RECREATED=0
-if [ ! -x .venv/bin/python ] || ! .venv/bin/python -c 'import sys' >/dev/null 2>&1 || venv_moved; then
+venv_wrong_python() {
+    ! .venv/bin/python -c "import sys; sys.exit(f'{sys.version_info[0]}.{sys.version_info[1]}' != '$PY_VERSION')" >/dev/null 2>&1
+}
+if [ ! -x .venv/bin/python ] || venv_wrong_python || venv_moved; then
     echo "Creating .venv with $PY"
     rm -rf .venv
     "$PY" -m venv .venv
@@ -62,18 +68,28 @@ if [ ! -x .venv/bin/python ] || ! .venv/bin/python -c 'import sys' >/dev/null 2>
 fi
 
 # 6. Dependencies. --no-deps skips torch, which mlx-whisper declares but
-# doesn't need (docs/development.md).
+# doesn't need (docs/development.md). The lock carries sha256 hashes, so a
+# tampered or changed wheel is refused.
 echo "Installing dependencies from requirements.lock"
-.venv/bin/pip install --quiet --disable-pip-version-check --no-deps -r requirements.lock
+.venv/bin/pip install --quiet --disable-pip-version-check --require-hashes --no-deps -r requirements.lock
 
-# 7. ffmpeg is only needed for session transcription.
+# 7. ffmpeg is only needed to transcribe .ogg recordings; macOS decodes
+# every other format.
 if ! command -v ffmpeg >/dev/null 2>&1; then
-    echo "warning: ffmpeg not found; needed only for session transcription: brew install ffmpeg" >&2
+    echo "note: ffmpeg not found; it's only needed to transcribe .ogg recordings: brew install ffmpeg" >&2
 fi
 
 # 8. App name, bundle ID and log path (-m finds the package from the repo).
 eval "$(.venv/bin/python -m snoozy_scribe.identity --shell)"
 INSTALLED="$HOME/Applications/$APP_NAME.app"
+# Before the dev/release split the dev app was "snoozy-scribe.app". Same
+# bundle ID and certificate, so its grants carry over to the renamed copy. A
+# release build installed under that name has another bundle ID; leave it.
+LEGACY="$HOME/Applications/snoozy-scribe.app"
+legacy_is_dev() {
+    [ -d "$LEGACY" ] && [ "$LEGACY" != "$INSTALLED" ] \
+        && [ "$(defaults read "$LEGACY/Contents/Info" CFBundleIdentifier 2>/dev/null)" = "$BUNDLE_ID" ]
+}
 
 # 9. The code-signing certificate. macOS keys permission grants to the
 # signature's designated requirement: for a certificate-signed app that names
@@ -84,6 +100,8 @@ have_signing_identity() {
     security find-identity -v -p codesigning 2>/dev/null | grep -qF "\"$SIGNING_IDENTITY\""
 }
 
+. "$REPO_DIR/packaging/codesign-cert.sh"
+
 create_signing_identity() {
     keychain="$HOME/Library/Keychains/login.keychain-db"
     tmp=$(mktemp -d)
@@ -93,15 +111,7 @@ create_signing_identity() {
         security find-certificate -c "$SIGNING_IDENTITY" -p "$keychain" >"$tmp/cert.pem" || return 1
     else
         echo "Creating the \"$SIGNING_IDENTITY\" certificate in your login keychain"
-        # Apple's LibreSSL: Homebrew's OpenSSL 3 writes .p12 files that
-        # `security import` can't read.
-        /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
-            -subj "/CN=$SIGNING_IDENTITY" -keyout "$tmp/key.pem" -out "$tmp/cert.pem" \
-            -addext "basicConstraints=critical,CA:false" \
-            -addext "keyUsage=critical,digitalSignature" \
-            -addext "extendedKeyUsage=critical,codeSigning" >/dev/null 2>&1 || return 1
-        /usr/bin/openssl pkcs12 -export -inkey "$tmp/key.pem" -in "$tmp/cert.pem" \
-            -out "$tmp/identity.p12" -passout pass:snoozy-scribe || return 1
+        make_codesign_identity "$SIGNING_IDENTITY" "$tmp" snoozy-scribe || return 1
         # -T lets codesign use the key without a keychain prompt.
         security import "$tmp/identity.p12" -k "$keychain" -P snoozy-scribe \
             -T /usr/bin/codesign >/dev/null || return 1
@@ -134,11 +144,20 @@ if [ ! -d "$INSTALLED" ] || [ "$VENV_RECREATED" = 1 ] || [ "$REBUILD" = 1 ] \
         die "$APP_NAME is running. Quit $APP_NAME from its menu first, then rerun ./setup.sh."
     fi
     OLD_DR=""
-    [ -d "$INSTALLED" ] && OLD_DR=$(designated_requirement "$INSTALLED")
+    if [ -d "$INSTALLED" ]; then
+        OLD_DR=$(designated_requirement "$INSTALLED")
+    elif legacy_is_dev; then
+        OLD_DR=$(designated_requirement "$LEGACY")
+    fi
     ./make-app.sh
     mkdir -p "$HOME/Applications"
     rm -rf "$INSTALLED"
     ditto "$APP_NAME.app" "$INSTALLED"
+    if legacy_is_dev; then
+        rm -rf "$LEGACY"
+        echo "Removed the old $LEGACY (renamed to $INSTALLED)."
+        echo "If Launch at login was on, toggle it off and on from the menu once."
+    fi
     # Grants made for a different designated requirement (an ad-hoc build's
     # code hash, or the first switch to the certificate) still show as
     # switched on in System Settings but no longer apply, so clear them and

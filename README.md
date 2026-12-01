@@ -4,20 +4,35 @@ A menu-bar app for local push-to-talk dictation on the Mac: hold a key, speak, r
 
 ## Requirements
 
-- A Mac with Apple Silicon.
-- [Homebrew](https://brew.sh).
-- Xcode's command-line tools: `xcode-select --install`.
-- ffmpeg, only for session transcription: `brew install ffmpeg`.
+- A Mac with Apple Silicon, on macOS 14 or later.
+- About 5 GB of free disk space: the first launch downloads the app's libraries and speech models (about 4 GB).
+- ffmpeg, only to transcribe `.ogg` recordings (`brew install ffmpeg`). Other formats are decoded by macOS.
 
 ## Install
 
-```sh
-git clone https://github.com/ianbleaker/snoozy-scribe.git
-cd snoozy-scribe
-./setup.sh
-```
+1. Download the latest `snoozy-scribe-<version>.dmg` from [Releases](https://github.com/ianbleaker/snoozy-scribe/releases/latest).
+2. Open the DMG. macOS says it can't verify it, because it's signed without a paid Apple developer account. Click **Done**:
 
-`setup.sh` builds `.venv` and builds and installs the app to `~/Applications/snoozy-scribe.app`. The first run also creates a self-signed code-signing certificate in your login keychain, so macOS asks for your password once. Open it from Spotlight; ✎ appears in the menu bar. Rerun `./setup.sh` any time (after `git pull`, say); it only rebuilds the app when it has to. Pass `--rebuild-app` to force a rebuild.
+   ![The "could not verify" prompt for the DMG](docs/images/open-anyway-dmg-1-prompt.png)
+
+   Open **System Settings → Privacy & Security**, scroll down to the message about the DMG, and click **Open Anyway**. Confirm with your password if asked:
+
+   ![Open Anyway for the DMG in Privacy & Security](docs/images/open-anyway-dmg-2-settings.png)
+
+3. In the window that opens, drag **snoozy-scribe** onto the **Applications** folder next to it.
+4. Open snoozy-scribe from Applications. macOS asks the same about the app. Click **Done**:
+
+   ![The "could not verify" prompt for the app](docs/images/open-anyway-app-1-prompt.png)
+
+   Then click **Open Anyway** in **System Settings → Privacy & Security** again, this time next to snoozy-scribe:
+
+   ![Open Anyway for the app in Privacy & Security](docs/images/open-anyway-app-2-settings.png)
+
+   You only do this once: updates open without asking.
+5. A setup window installs the app's components and downloads the speech models, with progress. Leave **Keep snoozy-scribe up to date automatically** on to get updates as they're released. When it finishes, the app restarts and ✎ appears in the menu bar.
+6. Grant the two permissions when the permissions window asks (see [Permissions](#permissions)).
+
+Updates arrive by themselves (or use **Check for Updates…** in the ✎ menu) and keep your permissions, settings and models.
 
 ### Where things live
 
@@ -46,7 +61,7 @@ The first transcription also asks once for access to your **Documents** folder, 
 
 A permissions window opens at launch whenever one is missing (it's also in the ✎ menu under "Permissions…"). Each row has a button that shows the macOS prompt, or opens the right Settings pane once you've been asked, and turns into a ✓ when granted. If a grant only takes effect after a restart, a Relaunch button appears.
 
-The app is signed with that certificate, so the grants survive rebuilds. If the certificate couldn't be created, the app is signed ad-hoc instead, and you have to grant the permissions again after every rebuild.
+The grants are tied to the app's signature, so they survive updates and moving the app.
 
 ## Using it
 
@@ -88,10 +103,23 @@ Vocabulary files in `settings/vocabulary/` (under Application Support) hold term
 
 ## Troubleshooting
 
-- **Logs**: the app writes to `~/Library/Logs/snoozy-scribe.log`.
-- **App won't start after a Homebrew Python upgrade, or after moving the repo**: rerun `./setup.sh`. It recreates `.venv` and rebuilds the app.
-- **Old copy in `/Applications`**: earlier installs had you drag the app there, and that copy goes stale. Delete it and use `~/Applications/snoozy-scribe.app`; if you turned **Launch at login** on from the old copy, toggle it off and on from the new one. `setup.sh` warns when it finds one.
+- **Logs**: `~/Library/Logs/snoozy-scribe.log` (the dev build: `~/Library/Logs/snoozy-scribe Dev.log`).
+- **The app won't start, or something seems broken after an update**: choose **Repair Installation…** in the ✎ menu. It reinstalls the app's components and restarts; your settings, vocabularies and models are kept.
+- **Setup can't download**: it needs a connection the first time, and again when an update changes the components. Check your network and click Retry.
 
 ## Development
 
-Lock regeneration, manual setup, the app launcher and testing without the app: [docs/development.md](docs/development.md).
+To run from a clone instead of the download, you also need [Homebrew](https://brew.sh), its Python 3.14 (`brew install python@3.14`) and Xcode's command-line tools (`xcode-select --install`):
+
+```sh
+git clone https://github.com/ianbleaker/snoozy-scribe.git
+cd snoozy-scribe
+./setup.sh
+```
+
+`setup.sh` builds `.venv` and builds and installs the dev app to `~/Applications/snoozy-scribe Dev.app`. It has its own bundle ID, so it keeps its permission grants separate from a downloaded release, and both share the settings folder. The first run also creates a self-signed code-signing certificate in your login keychain, so macOS asks for your password once; the app is signed with it so the grants survive rebuilds (without it the app is signed ad-hoc, and every rebuild needs the grants again). Rerun `./setup.sh` any time (after `git pull`, say); it only rebuilds the app when it has to. Pass `--rebuild-app` to force a rebuild.
+
+- **The dev app won't start after a Homebrew Python upgrade, or after moving the repo**: rerun `./setup.sh`. It recreates `.venv` and rebuilds the app.
+- **Old dev copy in `/Applications`**: earlier dev installs had you drag the app there, and that copy goes stale. Delete it and use `~/Applications/snoozy-scribe Dev.app`; if you turned **Launch at login** on from the old copy, toggle it off and on from the new one. `setup.sh` warns when it finds one.
+
+Lock regeneration, manual setup, the app launcher and testing without the app: [docs/development.md](docs/development.md). Building and publishing releases: [docs/releasing.md](docs/releasing.md).

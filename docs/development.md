@@ -20,16 +20,16 @@ To test a fresh install without touching your own settings, point `SNOOZY_SCRIBE
 `./setup.sh` is the supported install. If it can't run, these are the steps it takes, in order, from the repo root:
 
 1. Check for Apple Silicon, Homebrew and the Xcode command-line tools.
-2. Create `.venv` with Homebrew's `python3` (Apple's `/usr/bin/python3` lacks the `python3-config --embed` that `make-app.sh` needs), or recreate it if it no longer starts or was created at another path (its scripts, `pip` included, hold the venv's absolute path): `"$(brew --prefix)/bin/python3" -m venv .venv`
-3. `.venv/bin/pip install --no-deps -r requirements.lock`
-4. Warn if `ffmpeg` is missing (`brew install ffmpeg`; only session transcription needs it).
+2. Create `.venv` with Homebrew's `python3.14` (`brew install python@3.14`; the lock's wheels are built for 3.14, and Apple's `/usr/bin/python3` lacks the `python3-config --embed` that `make-app.sh` needs), or recreate it if it no longer starts, isn't on 3.14, or was created at another path (its scripts, `pip` included, hold the venv's absolute path): `"$(brew --prefix)/bin/python3.14" -m venv .venv`
+3. `.venv/bin/pip install --require-hashes --no-deps -r requirements.lock`
+4. Note if `ffmpeg` is missing (`brew install ffmpeg`; only `.ogg` transcription and `dictate.py --once` need it, since AVFoundation decodes every other format).
 5. Create the `snoozy-scribe Code Signing` certificate in the login keychain if `security find-identity -v -p codesigning` doesn't list it (see [Code signing](#code-signing)). If that fails, warn and carry on; the app is then signed ad-hoc.
-6. If `~/Applications/snoozy-scribe.app` is missing, the venv was recreated, `--rebuild-app` was passed, or the installed copy is ad-hoc signed while the certificate exists: refuse while the app is running, run `./make-app.sh`, and copy the bundle with `ditto snoozy-scribe.app ~/Applications/snoozy-scribe.app`. If the designated requirement changed (`codesign -d -r-`), or the build is ad-hoc, clear the old grants with `tccutil reset <service> local.snoozy-scribe.gui` for Microphone, ListenEvent, Accessibility and PostEvent.
+6. If `~/Applications/snoozy-scribe Dev.app` is missing, the venv was recreated, `--rebuild-app` was passed, or the installed copy is ad-hoc signed while the certificate exists: refuse while the app is running, run `./make-app.sh`, and copy the bundle with `ditto "snoozy-scribe Dev.app" ~/Applications/"snoozy-scribe Dev.app"`. An old `~/Applications/snoozy-scribe.app` with the dev bundle ID (the name before the dev/release split) is removed after the copy; its designated requirement counts as the old one, so the grants carry over. If Launch at login was on, toggle it off and on once: the login item records the bundle's path. If the designated requirement changed (`codesign -d -r-`), or the build is ad-hoc, clear the old grants with `tccutil reset <service> local.snoozy-scribe.gui` for Microphone, ListenEvent, Accessibility and PostEvent.
 7. Warn about a stale copy in `/Applications`.
 
 There's no config step: the first run creates the config in Application Support.
 
-The app's name, bundle ID, Application Support folder name, log path and certificate name all come from `snoozy_scribe/identity.py`; `make-app.sh` and `setup.sh` read them with `.venv/bin/python -m snoozy_scribe.identity --shell`.
+The app's name, bundle ID, Application Support folder name, log path and certificate name all come from `snoozy_scribe/identity.py`; `make-app.sh` and `setup.sh` read them with `.venv/bin/python -m snoozy_scribe.identity --shell`. There are two builds: the dev build from this repo ("snoozy-scribe Dev", bundle ID `local.snoozy-scribe.gui`, the `snoozy-scribe Code Signing` certificate) and the downloadable release ("snoozy-scribe", `io.github.ianbleaker.snoozy-scribe`, the `snoozy-scribe Release` certificate; `--shell --release` prints its values). Separate bundle IDs keep separate permission grants. Both share the Application Support folder. At runtime the code knows it's the release build from the enclosing bundle's `Info.plist`.
 
 `--no-deps` matters: mlx-whisper declares torch but doesn't need it for transcription, and a normal install would pull in ~700MB of torch.
 
@@ -37,9 +37,11 @@ Upgrading an existing install from before torch was dropped: delete `.venv` and 
 
 ## The app bundle
 
-The app bundle's executable is a small compiled launcher that runs `dictate.py` on this repo's `.venv`, with the repo path baked in. It needs Xcode's command-line tools (`xcode-select --install`) for clang. Output goes to `~/Library/Logs/snoozy-scribe.log`.
+The app bundle's executable is a small compiled launcher that runs `dictate.py` on this repo's `.venv`, with the repo path baked in. It needs Xcode's command-line tools (`xcode-select --install`) for clang. Output goes to `~/Library/Logs/snoozy-scribe Dev.log`.
 
 **Rerun `./setup.sh --rebuild-app` after moving the repo or upgrading Homebrew's Python.** With the certificate, the permission grants survive the rebuild.
+
+This is the dev build. The downloadable release build (its own bundle ID, certificate, bundled Python and Sparkle updates) is built by `packaging/` and published by CI: see [releasing.md](releasing.md).
 
 ### Code signing
 
@@ -51,21 +53,27 @@ If scripting it fails, create it by hand: Keychain Access → Certificate Assist
 
 ## Dependencies and the lock
 
-`requirements.lock` pins the exact tested set. `requirements.txt` lists the direct dependencies with version ranges. If you change it, regenerate the lock in a throwaway venv, removing torch and the packages only it pulls in. Passing the current lock as a constraint (`-c`) keeps already-pinned packages at their tested versions and only adds what's new:
+`requirements.lock` pins the exact tested set. `requirements.txt` lists the direct dependencies with version ranges. If you change it, regenerate the lock in a throwaway venv, removing torch and the packages only it pulls in. Passing the current lock's pins as a constraint (`-c`; just the `name==version` lines, since hashes in a constraints file switch pip into require-hashes mode) keeps already-pinned packages at their tested versions and only adds what's new:
 
 ```sh
-python3 -m venv /tmp/lockvenv
-/tmp/lockvenv/bin/pip install -r requirements.txt -c requirements.lock
+python3.14 -m venv /tmp/lockvenv
+grep -o '^[^ #][^ ]*==[^ ]*' requirements.lock > /tmp/lockvenv/pins.txt
+/tmp/lockvenv/bin/pip install -r requirements.txt -c /tmp/lockvenv/pins.txt
 /tmp/lockvenv/bin/pip uninstall -y torch sympy mpmath networkx setuptools numba llvmlite scipy
 /tmp/lockvenv/bin/pip freeze > requirements.lock
+/tmp/lockvenv/bin/pip install uv
+MACOSX_DEPLOYMENT_TARGET=14.0 /tmp/lockvenv/bin/uv pip compile requirements.lock --no-deps --generate-hashes \
+    --python-version 3.14 --python-platform aarch64-apple-darwin -o requirements.lock
 ```
+
+The last step adds sha256 hashes to every pin without changing a version, so installs are reproducible: `setup.sh` installs with `--require-hashes`, and the packaged app's first launch syncs the same lock with `uv`. `MACOSX_DEPLOYMENT_TARGET=14.0` matches the app's minimum macOS (mlx publishes wheels for macOS 14 and later); without it uv targets macOS 13 and fails. The lock holds the hashes of every wheel for each pin, so each Mac still installs the wheel built for its own macOS version.
 
 numba, llvmlite and scipy come out too: mlx-whisper only uses them for word timestamps, which we never request, and `snoozy_scribe/whisper_stubs.py` stands in for them at import (about 250MB saved). Requesting `word_timestamps=True` would raise.
 
 Jinja2 and MarkupSafe stay in the lock: transformers (pulled in by mlx-lm) needs jinja2 to render the dictation cleanup model's chat template.
 
-Then rebuild `.venv` from the lock: `rm -rf .venv && python3 -m venv .venv && .venv/bin/pip install --no-deps -r requirements.lock`. `pip check` will report that mlx-whisper requires torch, numba and scipy, which are not installed — that's expected.
+Then rebuild `.venv` from the lock: `rm -rf .venv && python3.14 -m venv .venv && .venv/bin/pip install --require-hashes --no-deps -r requirements.lock`. `pip check` will report that mlx-whisper requires torch, numba and scipy, which are not installed — that's expected.
 
 ## Testing dictation without the app
 
-Test the pipeline without the app: `.venv/bin/python dictate.py --once clip.wav` prints the `RAW:` and `CLEAN:` text. `--print-context` prints the frontmost app and window after 3 s.
+Test the pipeline without the app: `.venv/bin/python dictate.py --once clip.wav` (needs ffmpeg, through mlx-whisper's `load_audio`) prints the `RAW:` and `CLEAN:` text. `--print-context` prints the frontmost app and window after 3 s.
