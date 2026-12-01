@@ -202,7 +202,6 @@ class DictateApp(rumps.App):
         self._appearance = AppearanceSettings()
         self._recorder = Recorder()
         self._vocab = VocabState(notify=lambda m: callAfter(notify, m))
-        self._ready = False
         # Worker thread writes; others only read. "unloaded", "loading" or "ready".
         self._models = "unloaded"
         self._settings = None
@@ -577,7 +576,7 @@ class DictateApp(rumps.App):
             try:
                 if kind == "start":
                     # Pressing the hold key during a toggle recording does nothing.
-                    if self._ready and self._mode is None:
+                    if self._mode is None:
                         self._start_recording()
                         self._mode = "hold"
                         callAfter(self._set_status, "recording")
@@ -585,12 +584,8 @@ class DictateApp(rumps.App):
                     if self._mode == "hold":
                         self._mode = None
                         self._finish_recording(valid)
-                    elif self._mode is None and valid and not self._ready:
-                        callAfter(notify, "Models are still loading. Try again in a moment.")
                 elif kind == "toggle":
-                    if not self._ready:
-                        callAfter(notify, "Models are still loading. Try again in a moment.")
-                    elif self._mode == "toggle":
+                    if self._mode == "toggle":
                         self._mode = None
                         self._finish_recording(True)
                     else:
@@ -609,6 +604,9 @@ class DictateApp(rumps.App):
 
     def _start_recording(self) -> None:
         self._recorder.start()
+        # Recording doesn't need the models, so they load while the user speaks.
+        if self._models == "unloaded":
+            self._clips.put(("load", None, None))
         self._context = frontmost_context() if self._app_context else None
 
     def _finish_recording(self, valid: bool) -> None:
