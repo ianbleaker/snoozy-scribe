@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import gc
 import re
 from dataclasses import dataclass
 from pathlib import Path
 
 from snoozy_scribe import whisper_stubs  # noqa: F401  (must precede mlx_whisper)
 
+import mlx.core as mx
 import mlx_whisper
 import numpy as np
+from mlx_whisper.transcribe import ModelHolder
 
-from snoozy_scribe import paths, silero
+from snoozy_scribe import audio_decode, paths, silero
 from snoozy_scribe.dictation.recorder import SAMPLE_RATE
 from snoozy_scribe.models import resolve_model_path
 from snoozy_scribe.text_filters import (
@@ -89,6 +92,26 @@ def warm_up(settings: PipelineSettings) -> None:
     mlx_whisper.transcribe(
         silence, path_or_hf_repo=str(settings.whisper_model_dir), verbose=None, language=settings.language
     )
+
+
+def unload() -> None:
+    """Free the Whisper weights and VAD model, returning their memory to the
+    system. The next warm_up or transcribe_clip loads them again."""
+    global _vad_model
+    ModelHolder.model = None
+    ModelHolder.model_path = None
+    _vad_model = None
+    gc.collect()
+    if hasattr(mx, "clear_cache"):
+        mx.clear_cache()
+    else:
+        mx.metal.clear_cache()
+
+
+def decode_audio_file(path: Path) -> np.ndarray:
+    """Decode an audio file to the mono 16 kHz float32 array transcribe_clip
+    takes. Raises InputError or RuntimeError when it can't be decoded."""
+    return np.asarray(audio_decode.decode_mono16k(path), dtype=np.float32)
 
 
 def transcribe_clip(audio: np.ndarray, vocabs: list[dict], settings: PipelineSettings) -> str:
