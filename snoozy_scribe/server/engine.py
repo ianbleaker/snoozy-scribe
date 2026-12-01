@@ -189,6 +189,9 @@ class Engine:
         base_url = f"http://127.0.0.1:{port}"
         env = dict(os.environ)
         env["HF_HUB_CACHE"] = str(models.cache_dir()[0])
+        # The engine loads only what is already cached: a client request
+        # must never trigger a multi-GB download.
+        env["HF_HUB_OFFLINE"] = "1"
         env["PYTHONUNBUFFERED"] = "1"
         argv = [sys.executable, "-m", "mlx_vlm.server", "--host", "127.0.0.1", "--port", str(port)]
         LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
