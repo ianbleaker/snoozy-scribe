@@ -260,7 +260,7 @@ class DictateApp(rumps.App):
         if dictation.get("overlay", True):
             from snoozy_scribe.dictation.overlay import Overlay
 
-            self._overlay = Overlay(level=lambda: self._recorder.level)
+            self._overlay = Overlay(level=lambda: self._recorder.level, settings=self._appearance)
             global _toast
             _toast = self._overlay.show_message
         else:
