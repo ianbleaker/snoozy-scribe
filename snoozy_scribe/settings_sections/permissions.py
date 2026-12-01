@@ -67,7 +67,8 @@ class PermissionsSection:
         footer = cocoa_ui.row(self._status, self._relaunch)
 
         column = cocoa_ui.stack([group, footer], spacing=16, fill=True)
-        self.refresh()
+        # No refresh here: did_show() follows at once, and a second poll
+        # would count toward RELAUNCH_AFTER_POLLS.
         self._view = column
         return column
 
@@ -125,7 +126,8 @@ class PermissionsSection:
     def _front(self) -> None:
         self.refresh()
         window = self._view.window() if self._view is not None else None
-        if window is not None:
+        # A window closed during the prompt stays closed.
+        if window is not None and window.isVisible():
             AppKit.NSApp.activateIgnoringOtherApps_(True)
             window.makeKeyAndOrderFront_(None)
 
