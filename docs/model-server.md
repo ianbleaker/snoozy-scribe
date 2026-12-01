@@ -25,7 +25,7 @@ While the server is on, Scribe writes `~/Library/Application Support/snoozy-scri
 - `pid`: the Scribe app process.
 - `engine_pid`: the model engine process while models are loaded, else `null`.
 
-It's rewritten when models load or unload, and deleted when the server stops. Read `url` from it. If it is missing, try the fixed default `http://127.0.0.1:52710`: the server binds that port (or `server.port`) unless another program holds it, in which case it picks a free port and only `server.json` has it. A missing file plus a refused connection means the server is off or Scribe isn't running.
+It's rewritten when models load or unload, and deleted when the server stops. If Scribe crashes, the engine exits by itself within a few seconds and the next launch removes the leftover file. Read `url` from it. If it is missing, try the fixed default `http://127.0.0.1:52710`: the server binds that port (or `server.port`) unless another program holds it, in which case it picks a free port and only `server.json` has it. A missing file plus a refused connection means the server is off or Scribe isn't running.
 
 The server binds `127.0.0.1` only and takes no API key.
 
@@ -49,6 +49,7 @@ Served by Scribe itself, without loading any model:
 
 - `GET /health` → `{"status": "ok", "engine": "stopped" | "starting" | "running"}`
 - `GET /v1/models` → `{"object": "list", "data": [{"id": "chat", "object": "model", "model": "<repo or null>", "downloaded": true}, …]}`, one entry per role.
+- `GET /v1/models/{id}` → one such entry, for a role or a model repo (`mlx-community/…`); 404 `model_not_found` for anything else.
 - `GET /v1/audio/voices?language=de` → `{"voices": ["de_male", "de_female"]}`: the voices of the model assigned to `tts`, for one language (ISO 639-1; `de-AT` counts as `de`) or, without `language`, all of them.
 
 Everything else under `/v1/` goes to the engine (`mlx_vlm.server`), after the role is swapped for its model. The first such request loads the models, so allow for it in your timeout:
@@ -76,6 +77,7 @@ Gateway errors are JSON, `{"error": {"code": "…", "message": "…"}}`, with a 
 | 503 | `model_not_downloaded` | The model isn't in the cache. The message names the repo. |
 | 507 | `memory_guard` | The assigned models add up to more than 75% of the Mac's memory, so they weren't loaded. The user can pick smaller models or set `server.allow_over_memory: true`. |
 | 502 | `engine_start_failed` | The engine didn't start. The message names its log, `~/Library/Logs/<app name> engine.log`. |
+| 404 | `model_not_found` | `GET /v1/models/{id}` for something that is neither a role nor a model repo. |
 | 502 | `engine_unavailable` | The engine stopped answering mid-request. The next request restarts it. |
 
 Errors from the engine itself (a bad request body, for example) pass through with the engine's status and body.
