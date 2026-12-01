@@ -52,12 +52,17 @@ from snoozy_scribe.vocabulary import (
 
 log = logging.getLogger("dictate")
 
+# Worker queue item kinds that need the models loaded first. "load" only
+# loads them (a hotkey press, wake or unlock).
+MODEL_ITEM_KINDS = {"clip", "fix", "load"}
+
 APP_BUNDLE_ID = identity.BUNDLE_ID
 # Shown in messages, with ~ for the home folder.
 LOG_PATH_DISPLAY = f"~/{identity.LOG_PATH.relative_to(Path.home())}"
 
-TITLES = {"loading": "✎…", "ready": "✎", "recording": "●", "transcribing": "✎⋯"}
+TITLES = {"idle": "✎", "loading": "✎…", "ready": "✎", "recording": "●", "transcribing": "✎⋯"}
 STATUS_LABELS = {
+    "idle": "Ready (models load on use)",
     "loading": "Loading models…",
     "ready": "Ready",
     "recording": "Recording…",
@@ -198,6 +203,11 @@ class DictateApp(rumps.App):
         self._recorder = Recorder()
         self._vocab = VocabState(notify=lambda m: callAfter(notify, m))
         self._ready = False
+        # Worker thread writes; others only read. "unloaded", "loading" or "ready".
+        self._models = "unloaded"
+        self._settings = None
+        self._cleaner = None
+        self._idle_seconds = 60 * float(dictation.get("idle_minutes", 15))
         self._app_context = bool(dictation.get("app_context", True))
         self._context: dict | None = None
         # Newest first: dicts with raw, clean, used_fallback. Memory only.
@@ -613,8 +623,39 @@ class DictateApp(rumps.App):
     # --- worker thread: all MLX work ---------------------------------------
 
     def _worker_loop(self) -> None:
+        # Models load on the first item that needs them and unload after
+        # idle_minutes with no items; each item restarts that wait.
+        while True:
+            try:
+                kind, payload, context = self._clips.get(timeout=self._idle_seconds)
+            except queue.Empty:
+                if self._models == "ready":
+                    self._unload_models()
+                    callAfter(self._set_status, "idle")
+                continue
+            try:
+                if kind in MODEL_ITEM_KINDS and not self._ensure_loaded():
+                    continue
+                if kind == "fix":
+                    self._refix(payload)
+                elif kind == "clip":
+                    self._process(payload, context)
+            except Exception:
+                log.exception("dictation failed")
+                callAfter(notify, f"Dictation failed; see {LOG_PATH_DISPLAY}.")
+            finally:
+                if not self._recorder.recording:
+                    callAfter(self._set_status, "ready")
+
+    def _ensure_loaded(self) -> bool:
+        """Load the Whisper settings and the cleaner if they aren't loaded.
+        Worker thread only. On failure, notifies, rolls back anything that did
+        load and returns False; the next item retries."""
         from snoozy_scribe.dictation import pipeline
 
+        if self._models == "ready":
+            return True
+        self._models = "loading"
         try:
             self._settings = pipeline.load_settings(self._config)
             pipeline.warm_up(self._settings)
@@ -623,25 +664,24 @@ class DictateApp(rumps.App):
                 self._cleaner.warm_up()
         except Exception:
             log.exception("model loading failed")
+            self._unload_models()
             callAfter(notify, f"Couldn't load the models; see {LOG_PATH_DISPLAY}.")
-            return
+            return False
+        self._models = "ready"
         log.info("models ready")
-        self._ready = True
-        callAfter(self._set_status, "ready")
+        return True
 
-        while True:
-            kind, payload, context = self._clips.get()
-            try:
-                if kind == "fix":
-                    self._refix(payload)
-                else:
-                    self._process(payload, context)
-            except Exception:
-                log.exception("dictation failed")
-                callAfter(notify, f"Dictation failed; see {LOG_PATH_DISPLAY}.")
-            finally:
-                if not self._recorder.recording:
-                    callAfter(self._set_status, "ready")
+    def _unload_models(self) -> None:
+        """Drop the models and return their memory. Worker thread only."""
+        from snoozy_scribe.dictation import pipeline
+
+        # References go first so unload()'s gc and cache clear can free them.
+        self._cleaner = None
+        self._settings = None
+        pipeline.unload()
+        if self._models == "ready":
+            log.info("models unloaded (idle)")
+        self._models = "unloaded"
 
     def _refix(self, raw: str) -> None:
         """Re-apply the (just updated) vocabulary and cleanup to an earlier raw text."""
