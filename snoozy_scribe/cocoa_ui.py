@@ -127,16 +127,17 @@ def has_glass() -> bool:
     return True
 
 
-def glass_view(corner_radius: float):
+def glass_view(corner_radius: float, clear: bool = False):
     """A glass surface: an untinted NSGlassEffectView on macOS 26+, so the
     system draws real Liquid Glass and its look follows System Settings; else a
-    HUD-material NSVisualEffectView under a tint view. Put content in
+    HUD-material NSVisualEffectView under a tint view. `clear` picks the clear
+    style (26+ only), for small floating surfaces. Put content in
     glass_content(view); call retint_glass(view) after the appearance changes."""
     frame = AppKit.NSMakeRect(0, 0, 100, 40)
     content = AppKit.NSView.alloc().initWithFrame_(frame)
     if has_glass():
         view = objc.lookUpClass("NSGlassEffectView").alloc().initWithFrame_(frame)
-        view.setStyle_(0)  # NSGlassEffectViewStyleRegular
+        view.setStyle_(1 if clear else 0)  # NSGlassEffectViewStyleClear / Regular
         view.setCornerRadius_(corner_radius)
         view.setContentView_(content)
     else:
