@@ -230,7 +230,9 @@ def is_downloaded(repo: str) -> bool:
     """Whether the repo is fully in the cache.
 
     config.json lands early, so a download in progress, or a cancelled one
-    (its blobs/*.incomplete files are left to resume from), doesn't count.
+    (its blobs/<hash>.<random>.incomplete files are left to resume from),
+    doesn't count. A resumed download can leave an empty .incomplete beside
+    its finished blob, so only one whose blob is missing counts.
     """
     from huggingface_hub import try_to_load_from_cache
 
@@ -239,7 +241,8 @@ def is_downloaded(repo: str) -> bool:
     found = try_to_load_from_cache(repo, "config.json", cache_dir=cache_dir()[0])
     if not isinstance(found, str):
         return False
-    return not any((repo_folder(repo) / "blobs").glob("*.incomplete"))
+    blobs = repo_folder(repo) / "blobs"
+    return not any(not (blobs / part.name.split(".")[0]).exists() for part in blobs.glob("*.incomplete"))
 
 
 # Remote sizes by repo, for this session; only successes are kept.

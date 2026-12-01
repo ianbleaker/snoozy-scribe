@@ -38,6 +38,7 @@ from snoozy_scribe.dictation.recorder import SAMPLE_RATE, Recorder
 from snoozy_scribe.dictation.state import load_state, update_state
 from snoozy_scribe.dictation.vocab_state import VocabState, get_selected_vocabularies, set_vocabulary_selected
 from snoozy_scribe.server.controller import ServerController
+from snoozy_scribe.server.download import Downloader
 from snoozy_scribe.transcribe_window import TranscribeWindow
 from snoozy_scribe.vocabulary import (
     VocabularyParseError,
@@ -219,6 +220,8 @@ class DictateApp(rumps.App):
         self._hotkeys_menu.add(rumps.MenuItem("Reset to config defaults", callback=lambda _s: self._bindings.reset()))
         # Model server for other apps (snoozy_scribe/server/).
         self._server = ServerController(notify=notify)
+        # Settings › Models downloads; one child process at a time.
+        self._downloader = Downloader()
         self._server_item = rumps.MenuItem("Model server", callback=self._toggle_server)
         self._server_status_item = rumps.MenuItem("Model server: off")
         self._unload_item = rumps.MenuItem("Unload models", callback=lambda _s: self._server.unload())
@@ -295,13 +298,14 @@ class DictateApp(rumps.App):
             # NSApp isn't running until app.run(), so show on the first tick.
             self._after_menu(self._permissions.show)
 
-        # Quitting must stop the engine child and remove server.json. The
-        # notification center holds its observer weakly, so keep a reference.
+        # Quitting must stop the engine child, remove server.json and stop a
+        # model download. The notification center holds its observer weakly,
+        # so keep a reference.
         import AppKit
 
         from snoozy_scribe import cocoa_ui
 
-        self._server_terminate_observer = cocoa_ui.ActionTarget(lambda _n: self._server.stop())
+        self._server_terminate_observer = cocoa_ui.ActionTarget(lambda _n: self._will_terminate())
         AppKit.NSNotificationCenter.defaultCenter().addObserver_selector_name_object_(
             self._server_terminate_observer, "perform:", AppKit.NSApplicationWillTerminateNotification, None
         )
@@ -533,6 +537,10 @@ class DictateApp(rumps.App):
             rumps.alert(title="Launch at login", message=error)
 
     # --- model server (main thread) ---------------------------------------
+
+    def _will_terminate(self) -> None:
+        self._downloader.shutdown()
+        self._server.stop()
 
     def _toggle_server(self, sender) -> None:
         enabled = not sender.state
