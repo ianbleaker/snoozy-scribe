@@ -43,6 +43,8 @@ cat > "$APP/Contents/Info.plist" <<EOF
     <true/>
     <key>NSMicrophoneUsageDescription</key>
     <string>$APP_NAME records your voice for dictation.</string>
+    <key>NSAccentColorName</key>
+    <string>AccentColor</string>
 </dict>
 </plist>
 EOF
@@ -56,6 +58,18 @@ PY_CONFIG="$("$REPO_DIR/.venv/bin/python" -c 'import sys; print(sys._base_execut
 clang -o "$APP/Contents/MacOS/$APP_NAME" "$REPO_DIR/snoozy_scribe/launcher/snoozy-scribe.c" \
     $("$PY_CONFIG" --cflags) $("$PY_CONFIG" --ldflags --embed) \
     -DREPO_DIR="\"$REPO_DIR\"" -DLOG_PATH_SUFFIX="\"$LOG_PATH_SUFFIX\""
+
+# The asset catalog holds the lilac accent (used when the system accent is
+# Multicolor) and the pill colours. actool comes with Xcode only, not the
+# command-line tools; without it the app uses the system accent and colours.
+mkdir -p "$APP/Contents/Resources"
+if ! xcrun -f actool >/dev/null 2>&1; then
+    echo "warning: no actool (Xcode); skipping the accent colour. With Xcode installed: sudo xcode-select -s /Applications/Xcode.app" >&2
+elif ! xcrun actool "$REPO_DIR/snoozy_scribe/defaults/Assets.xcassets" --compile "$APP/Contents/Resources" \
+        --platform macosx --minimum-deployment-target 14.0 --app-icon none \
+        --output-partial-info-plist /dev/null >/dev/null; then
+    echo "warning: actool failed (see above); skipping the accent colour" >&2
+fi
 
 # macOS keys the Microphone and Accessibility grants to the
 # signature's designated requirement. Signed with setup.sh's self-signed
