@@ -34,7 +34,7 @@ from snoozy_scribe.dictation.context import context_line, frontmost_context
 from snoozy_scribe.dictation.clipboard import copy_selection, paste_text, secure_input_active, set_clipboard_text
 from snoozy_scribe.dictation.hotkey_bindings import HotkeyBindings, config_hotkeys
 from snoozy_scribe.dictation.hotkeys import HotkeyTap
-from snoozy_scribe.dictation.permissions import PermissionsWindow, all_granted, running_as_bundle
+from snoozy_scribe.dictation.permissions import all_granted, running_as_bundle
 from snoozy_scribe.dictation.recorder import SAMPLE_RATE, Recorder
 from snoozy_scribe.dictation.state import load_state, update_state
 from snoozy_scribe.dictation.vocab_state import VocabState, get_selected_vocabularies, set_vocabulary_selected
@@ -240,7 +240,6 @@ class DictateApp(rumps.App):
             rumps.MenuItem("Settings…", callback=lambda _s: self._after_menu(self._open_settings_window), key=","),
             rumps.MenuItem("Open settings folder", callback=self._open_settings),
             rumps.MenuItem("Edit cleanup prompt…", callback=self._open_cleanup_prompt),
-            rumps.MenuItem("Permissions…", callback=lambda _s: self._permissions.show()),
             self._login_item,
             None,
             *self._release_items(),
@@ -285,11 +284,10 @@ class DictateApp(rumps.App):
         self._tap.start()
         self._transcribe_window: TranscribeWindow | None = None
         self._settings_window = None
-        self._permissions = PermissionsWindow(tap_active=lambda: self._tap.active, can_relaunch=running_as_bundle())
         # Terminal runs skip this: their grants belong to Python, not the app.
         if running_as_bundle() and not all_granted():
             # NSApp isn't running until app.run(), so show on the first tick.
-            self._after_menu(self._permissions.show)
+            self._after_menu(lambda: self._open_settings_window("Permissions"))
 
         # Quitting must stop the engine child, remove server.json and stop a
         # model download. The notification center holds its observer weakly,
@@ -365,7 +363,7 @@ class DictateApp(rumps.App):
 
     def _hotkey_refusal(self) -> str | None:
         if not self._tap.active:
-            return "Hotkeys need Accessibility first; see Permissions…."
+            return "Hotkeys need Accessibility first; see Settings… › Permissions."
         if self._mode is not None or self.title not in (TITLES["ready"], TITLES["loading"]):
             return "Wait until dictation is idle before changing a hotkey."
         return None
@@ -507,12 +505,13 @@ class DictateApp(rumps.App):
             self._transcribe_window = TranscribeWindow(standalone=False)
         self._transcribe_window.show()
 
-    def _open_settings_window(self) -> None:
+    def _open_settings_window(self, section: str | None = None) -> None:
         # Built on first open; kept, so sections keep their state.
         if self._settings_window is None:
             from snoozy_scribe.settings_sections.appearance import AppearanceSection
             from snoozy_scribe.settings_sections.hotkeys import HotkeysSection
             from snoozy_scribe.settings_sections.models import ModelsSection
+            from snoozy_scribe.settings_sections.permissions import PermissionsSection
             from snoozy_scribe.settings_window import SettingsWindow
 
             self._settings_window = SettingsWindow(
@@ -520,9 +519,10 @@ class DictateApp(rumps.App):
                     ModelsSection(self._server, self._downloader),
                     HotkeysSection(self._bindings),
                     AppearanceSection(self._appearance),
+                    PermissionsSection(tap_active=lambda: self._tap.active, can_relaunch=running_as_bundle()),
                 ]
             )
-        self._settings_window.show()
+        self._settings_window.show(section)
 
     def _open_settings(self, _sender) -> None:
         subprocess.run(["open", str(paths.SETTINGS_DIR)], check=False)
