@@ -32,8 +32,8 @@ from snoozy_scribe.dictation import updater
 from snoozy_scribe.dictation.appearance import AppearanceSettings
 from snoozy_scribe.dictation.context import context_line, frontmost_context
 from snoozy_scribe.dictation.clipboard import copy_selection, paste_text, secure_input_active, set_clipboard_text
-from snoozy_scribe.dictation.hotkey_bindings import HOTKEY_ROLES, HotkeyBindings, config_hotkeys
-from snoozy_scribe.dictation.hotkeys import HotkeyTap, display_binding
+from snoozy_scribe.dictation.hotkey_bindings import HotkeyBindings, config_hotkeys
+from snoozy_scribe.dictation.hotkeys import HotkeyTap
 from snoozy_scribe.dictation.permissions import PermissionsWindow, all_granted, running_as_bundle
 from snoozy_scribe.dictation.recorder import SAMPLE_RATE, Recorder
 from snoozy_scribe.dictation.state import load_state, update_state
@@ -212,15 +212,6 @@ class DictateApp(rumps.App):
         self._history_menu = rumps.MenuItem("History")
         self._login_item = rumps.MenuItem("Launch at login", callback=self._toggle_login)
         self._login_item.state = login_item_enabled()
-        self._hotkeys_menu = rumps.MenuItem("Hotkeys")
-        self._hotkey_items: dict[str, rumps.MenuItem] = {}
-        for role in HOTKEY_ROLES:
-            # After the menu closes, so the key press doesn't go to the menu.
-            item = rumps.MenuItem(role, callback=lambda _s, r=role: self._after_menu(lambda: self._bindings.capture(r)))
-            self._hotkey_items[role] = item
-            self._hotkeys_menu.add(item)
-        self._hotkeys_menu.add(None)
-        self._hotkeys_menu.add(rumps.MenuItem("Reset to config defaults", callback=lambda _s: self._bindings.reset()))
         # Model server for other apps (snoozy_scribe/server/).
         self._server = ServerController(notify=notify)
         # Settings › Models downloads; one child process at a time.
@@ -246,9 +237,9 @@ class DictateApp(rumps.App):
             None,
             # After the menu closes: showing it switches the activation policy.
             rumps.MenuItem("Transcribe audio…", callback=lambda _s: self._after_menu(self._open_transcribe_window)),
+            rumps.MenuItem("Settings…", callback=lambda _s: self._after_menu(self._open_settings_window), key=","),
             rumps.MenuItem("Open settings folder", callback=self._open_settings),
             rumps.MenuItem("Edit cleanup prompt…", callback=self._open_cleanup_prompt),
-            self._hotkeys_menu,
             rumps.MenuItem("Permissions…", callback=lambda _s: self._permissions.show()),
             self._login_item,
             None,
@@ -291,10 +282,9 @@ class DictateApp(rumps.App):
             prompt=self._show_prompt,
             notify=notify,
         )
-        self._bindings.add_listener(self._refresh_hotkey_items)
-        self._refresh_hotkey_items()
         self._tap.start()
         self._transcribe_window: TranscribeWindow | None = None
+        self._settings_window = None
         self._permissions = PermissionsWindow(tap_active=lambda: self._tap.active, can_relaunch=running_as_bundle())
         # Terminal runs skip this: their grants belong to Python, not the app.
         if running_as_bundle() and not all_granted():
@@ -372,10 +362,6 @@ class DictateApp(rumps.App):
             self._history_menu[f"history-{self._history_serial}"] = item
 
     # --- hotkey binding (main thread) -----------------------------------------
-
-    def _refresh_hotkey_items(self) -> None:
-        for role, item in self._hotkey_items.items():
-            item.title = f"{HOTKEY_ROLES[role][0]}: {display_binding(self._bindings.binding(role))}…"
 
     def _hotkey_refusal(self) -> str | None:
         if not self._tap.active:
@@ -520,6 +506,24 @@ class DictateApp(rumps.App):
         if self._transcribe_window is None:
             self._transcribe_window = TranscribeWindow(standalone=False)
         self._transcribe_window.show()
+
+    def _open_settings_window(self) -> None:
+        # Built on first open; kept, so sections keep their state.
+        if self._settings_window is None:
+            from snoozy_scribe.settings_sections.appearance import AppearanceSection
+            from snoozy_scribe.settings_sections.hotkeys import HotkeysSection
+            from snoozy_scribe.settings_sections.models import ModelsSection
+            from snoozy_scribe.settings_window import SettingsWindow
+
+            self._settings_window = SettingsWindow(
+                [
+                    ModelsSection(self._server, self._downloader),
+                    HotkeysSection(self._bindings),
+                    AppearanceSection(self._appearance),
+                ]
+            )
+            self._appearance.add_listener(self._settings_window.retint)
+        self._settings_window.show()
 
     def _open_settings(self, _sender) -> None:
         subprocess.run(["open", str(paths.SETTINGS_DIR)], check=False)
