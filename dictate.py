@@ -29,6 +29,7 @@ from PyObjCTools.AppHelper import callAfter
 from snoozy_scribe import identity, paths
 from snoozy_scribe.config import load_config
 from snoozy_scribe.dictation import updater
+from snoozy_scribe.dictation.appearance import AppearanceSettings
 from snoozy_scribe.dictation.context import context_line, frontmost_context
 from snoozy_scribe.dictation.clipboard import copy_selection, paste_text, secure_input_active, set_clipboard_text
 from snoozy_scribe.dictation.hotkey_bindings import HOTKEY_ROLES, HotkeyBindings, config_hotkeys
@@ -192,6 +193,8 @@ class DictateApp(rumps.App):
         super().__init__(identity.APP_NAME, title=TITLES["loading"], quit_button="Quit")
         self._config = config
         dictation = config.get("dictation") or {}
+        # Theme and glass apply before any window or the pill exists.
+        self._appearance = AppearanceSettings()
         self._recorder = Recorder()
         self._vocab = VocabState(notify=lambda m: callAfter(notify, m))
         self._ready = False
