@@ -89,20 +89,26 @@ def create_app(engine: Engine) -> FastAPI:
     def health():
         return {"status": "ok", "engine": engine.state}
 
+    def model_entry(model_id: str, repo: str | None) -> dict:
+        return {
+            "id": model_id,
+            "object": "model",
+            "model": repo,
+            "downloaded": bool(repo) and models.is_downloaded(repo),
+        }
+
     @app.get("/v1/models")
     def list_models():
-        entries = []
-        for role in models.ROLES:
-            repo = models.assigned(role)
-            entries.append(
-                {
-                    "id": role,
-                    "object": "model",
-                    "model": repo,
-                    "downloaded": bool(repo) and models.is_downloaded(repo),
-                }
-            )
-        return {"object": "list", "data": entries}
+        return {"object": "list", "data": [model_entry(role, models.assigned(role)) for role in models.ROLES]}
+
+    @app.get("/v1/models/{model_id:path}")
+    def get_model(model_id: str):
+        if model_id in models.ROLES:
+            return model_entry(model_id, models.assigned(model_id))
+        if "/" in model_id:
+            # A concrete repo: passthrough requests may name one.
+            return model_entry(model_id, model_id)
+        return error(404, "model_not_found", f"{model_id!r} is neither a role ({', '.join(models.ROLES)}) nor a model repo.")
 
     @app.get("/v1/audio/voices")
     def list_voices(language: str | None = None):
