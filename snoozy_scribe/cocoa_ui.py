@@ -97,6 +97,182 @@ def radio(title: str, fn: Callable, owner_targets: list):
     return AppKit.NSButton.radioButtonWithTitle_target_action_(title, _target(fn, owner_targets), "perform:")
 
 
+def symbol(name: str, size: float = 16, description: str | None = None):
+    """An SF Symbol image at `size` points, or None if the system lacks it."""
+    image = AppKit.NSImage.imageWithSystemSymbolName_accessibilityDescription_(name, description)
+    if image is None:
+        return None
+    config = AppKit.NSImageSymbolConfiguration.configurationWithPointSize_weight_(size, AppKit.NSFontWeightRegular)
+    return image.imageWithSymbolConfiguration_(config)
+
+
+# --- glass (snoozy design language, Materials) ----------------------------------
+
+# The Glass setting, 0 (solid) to 100 (clear); set by the app's appearance
+# settings, which this module can't import.
+_glass = 60
+
+
+def set_glass(value: float) -> None:
+    global _glass
+    _glass = max(0.0, min(100.0, float(value)))
+
+
+def glass_tint():
+    """The tint every glass surface gets: windowBackgroundColor at 0.85 − 0.7 × g."""
+    return AppKit.NSColor.windowBackgroundColor().colorWithAlphaComponent_(0.85 - 0.7 * _glass / 100)
+
+
+def has_glass() -> bool:
+    """Whether this macOS has Liquid Glass (NSGlassEffectView, macOS 26+)."""
+    try:
+        objc.lookUpClass("NSGlassEffectView")
+    except objc.nosuchclass_error:
+        return False
+    return True
+
+
+def glass_view(corner_radius: float):
+    """A glass surface: NSGlassEffectView on macOS 26+, else a HUD-material
+    NSVisualEffectView under a tint view. Put content in glass_content(view);
+    call retint_glass(view) after the Glass setting or appearance changes."""
+    frame = AppKit.NSMakeRect(0, 0, 100, 40)
+    content = AppKit.NSView.alloc().initWithFrame_(frame)
+    if has_glass():
+        view = objc.lookUpClass("NSGlassEffectView").alloc().initWithFrame_(frame)
+        view.setStyle_(0)  # NSGlassEffectViewStyleRegular
+        view.setCornerRadius_(corner_radius)
+        view.setContentView_(content)
+    else:
+        view = AppKit.NSVisualEffectView.alloc().initWithFrame_(frame)
+        view.setMaterial_(AppKit.NSVisualEffectMaterialHUDWindow)
+        view.setBlendingMode_(AppKit.NSVisualEffectBlendingModeBehindWindow)
+        view.setState_(AppKit.NSVisualEffectStateActive)
+        view.setWantsLayer_(True)
+        view.layer().setCornerRadius_(corner_radius)
+        view.layer().setMasksToBounds_(True)
+        # The content view doubles as the tint layer.
+        content.setWantsLayer_(True)
+        content.setFrame_(view.bounds())
+        content.setAutoresizingMask_(AppKit.NSViewWidthSizable | AppKit.NSViewHeightSizable)
+        view.addSubview_(content)
+    retint_glass(view)
+    return view
+
+
+def glass_content(view):
+    """The view to put a glass surface's content in."""
+    if has_glass():
+        return view.contentView()
+    return view.subviews()[0]
+
+
+def retint_glass(view) -> None:
+    if has_glass():
+        view.setTintColor_(glass_tint())
+        return
+    # A CGColor is fixed, so resolve the dynamic colour in the view's appearance.
+    content = glass_content(view)
+
+    def resolve():
+        content.layer().setBackgroundColor_(glass_tint().CGColor())
+
+    view.effectiveAppearance().performAsCurrentDrawingAppearance_(resolve)
+
+
+# --- Settings form groups (design language, Settings windows) --------------------
+
+GROUP_RADIUS = 10
+ROW_PADDING = 12
+ROW_MIN_HEIGHT = 44
+
+
+def _pin(view, container, inset: float = 0) -> None:
+    view.setTranslatesAutoresizingMaskIntoConstraints_(False)
+    view.leadingAnchor().constraintEqualToAnchor_constant_(container.leadingAnchor(), inset).setActive_(True)
+    view.trailingAnchor().constraintEqualToAnchor_constant_(container.trailingAnchor(), -inset).setActive_(True)
+
+
+def stack(views, vertical: bool = True, spacing: float = 8, fill: bool = False):
+    """An NSStackView of `views`. `fill` (vertical only) stretches each to the full width."""
+    view = AppKit.NSStackView.stackViewWithViews_(list(views))
+    view.setOrientation_(
+        AppKit.NSUserInterfaceLayoutOrientationVertical if vertical else AppKit.NSUserInterfaceLayoutOrientationHorizontal
+    )
+    view.setSpacing_(spacing)
+    if vertical:
+        view.setAlignment_(AppKit.NSLayoutAttributeLeading)
+        if fill:
+            for child in views:
+                _pin(child, view)
+    else:
+        view.setAlignment_(AppKit.NSLayoutAttributeCenterY)
+    return view
+
+
+def row(title, *controls):
+    """A form row: `title` (a string or a view) leading, `controls` trailing."""
+    leading = label(title) if isinstance(title, str) else title
+    spacer = AppKit.NSView.alloc().init()
+    spacer.setContentHuggingPriority_forOrientation_(1, AppKit.NSLayoutConstraintOrientationHorizontal)
+    leading.setContentCompressionResistancePriority_forOrientation_(250, AppKit.NSLayoutConstraintOrientationHorizontal)
+    return stack([leading, spacer, *controls], vertical=False, spacing=8)
+
+
+def group(rows, heading: str | None = None, help: str | None = None):
+    """A raised group box of `rows` (views), with an optional heading above
+    and one line of help below: radius 10, controlBackgroundColor, a 0.5 pt
+    separator-colour edge, hairlines between rows at least 44 pt high."""
+    box = AppKit.NSBox.alloc().init()
+    box.setBoxType_(AppKit.NSBoxCustom)
+    box.setTitlePosition_(AppKit.NSNoTitle)
+    box.setCornerRadius_(GROUP_RADIUS)
+    box.setFillColor_(AppKit.NSColor.controlBackgroundColor())
+    box.setBorderColor_(AppKit.NSColor.separatorColor())
+    box.setBorderWidth_(0.5)
+    box.setContentViewMargins_((0, 0))
+    inner = []
+    for i, view in enumerate(rows):
+        if i:
+            line = AppKit.NSBox.alloc().init()
+            line.setBoxType_(AppKit.NSBoxSeparator)
+            inner.append(line)
+        holder = AppKit.NSView.alloc().init()
+        holder.addSubview_(view)
+        _pin(view, holder, ROW_PADDING)
+        view.topAnchor().constraintEqualToAnchor_constant_(holder.topAnchor(), ROW_PADDING / 2).setActive_(True)
+        view.bottomAnchor().constraintEqualToAnchor_constant_(holder.bottomAnchor(), -ROW_PADDING / 2).setActive_(True)
+        view.centerYAnchor().constraintEqualToAnchor_(holder.centerYAnchor()).setActive_(True)
+        holder.setTranslatesAutoresizingMaskIntoConstraints_(False)
+        holder.heightAnchor().constraintGreaterThanOrEqualToConstant_(ROW_MIN_HEIGHT).setActive_(True)
+        inner.append(holder)
+    column = stack(inner, spacing=0)
+    for view in inner:
+        _pin(view, column, ROW_PADDING if isinstance(view, AppKit.NSBox) else 0)
+    box.contentView().addSubview_(column)
+    content = box.contentView()
+    _pin(column, content)
+    column.topAnchor().constraintEqualToAnchor_(content.topAnchor()).setActive_(True)
+    column.bottomAnchor().constraintEqualToAnchor_(content.bottomAnchor()).setActive_(True)
+
+    parts = []
+    if heading:
+        title = AppKit.NSTextField.labelWithString_(heading)
+        title.setFont_(AppKit.NSFont.systemFontOfSize_weight_(13, AppKit.NSFontWeightSemibold))
+        parts.append(title)
+    parts.append(box)
+    if help:
+        note = label(help, size=11, secondary=True)
+        note.setLineBreakMode_(AppKit.NSLineBreakByWordWrapping)
+        note.setMaximumNumberOfLines_(0)
+        parts.append(note)
+    outer = stack(parts, spacing=6)
+    _pin(box, outer)
+    if help:
+        _pin(parts[-1], outer, 2)
+    return outer
+
+
 # --- modal panels ----------------------------------------------------------------
 
 
