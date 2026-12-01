@@ -56,6 +56,21 @@ def config_hotkeys(config: dict) -> dict[str, Binding | None]:
     return hotkeys
 
 
+def hotkey_dictation_enabled(config: dict) -> bool:
+    """Whether the hold and toggle hotkeys dictate: the Settings choice saved
+    as "hotkey_dictation" in data/dictation-state.json, else config.yaml's
+    dictation.hotkey_dictation, else on. Read fresh, so a change applies live."""
+    state = load_state()
+    if "hotkey_dictation" in state:
+        return bool(state["hotkey_dictation"])
+    return bool((config.get("dictation") or {}).get("hotkey_dictation", True))
+
+
+def set_hotkey_dictation(enabled: bool | None) -> None:
+    """Save the Settings choice; None clears it, so config.yaml applies again."""
+    update_state(hotkey_dictation=enabled)
+
+
 def hotkey_conflict(hotkeys: dict[str, Binding | None]) -> str | None:
     seen: dict[Binding, str] = {}
     for role, binding in hotkeys.items():
