@@ -37,7 +37,7 @@ from snoozy_scribe.dictation.permissions import PermissionsWindow, all_granted, 
 from snoozy_scribe.dictation.recorder import SAMPLE_RATE, Recorder
 from snoozy_scribe.dictation.state import load_state, update_state
 from snoozy_scribe.dictation.vocab_state import VocabState, get_selected_vocabularies, set_vocabulary_selected
-from snoozy_scribe.server import models as server_models
+from snoozy_scribe.server.controller import ServerController
 from snoozy_scribe.transcribe_window import TranscribeWindow
 from snoozy_scribe.vocabulary import (
     VocabularyParseError,
@@ -217,16 +217,12 @@ class DictateApp(rumps.App):
             self._hotkeys_menu.add(item)
         self._hotkeys_menu.add(None)
         self._hotkeys_menu.add(rumps.MenuItem("Reset to config defaults", callback=lambda _s: self._bindings.reset()))
-        # Model server for other apps (snoozy_scribe/server/). The Gateway is
-        # created on first enable, so its web stack isn't imported for users
-        # who never turn it on.
-        self._gateway = None
+        # Model server for other apps (snoozy_scribe/server/).
+        self._server = ServerController(notify=notify)
         self._server_item = rumps.MenuItem("Model server", callback=self._toggle_server)
         self._server_status_item = rumps.MenuItem("Model server: off")
-        self._unload_item = rumps.MenuItem("Unload models", callback=self._unload_models)
+        self._unload_item = rumps.MenuItem("Unload models", callback=lambda _s: self._server.unload())
         self._unload_item.hidden = True
-        # Assigned models' size for the status line; computed off the main thread.
-        self._server_gb: float | None = None
         self.menu = [
             self._status_item,
             None,
@@ -305,18 +301,12 @@ class DictateApp(rumps.App):
 
         from snoozy_scribe import cocoa_ui
 
-        self._server_terminate_observer = cocoa_ui.ActionTarget(lambda _n: self._stop_gateway())
+        self._server_terminate_observer = cocoa_ui.ActionTarget(lambda _n: self._server.stop())
         AppKit.NSNotificationCenter.defaultCenter().addObserver_selector_name_object_(
             self._server_terminate_observer, "perform:", AppKit.NSApplicationWillTerminateNotification, None
         )
-        if server_models.enabled():
-            self._start_gateway()  # clears a crashed run's leftovers first
-        else:
-            # A crashed run may have left an engine and server.json behind.
-            from snoozy_scribe.server import discovery
-
-            discovery.clear_stale()
-        self._refresh_server_menu()
+        self._server.add_listener(self._refresh_server_menu)
+        self._server.launch()
 
     # --- UI (main thread) --------------------------------------------------
 
@@ -544,73 +534,16 @@ class DictateApp(rumps.App):
 
     # --- model server (main thread) ---------------------------------------
 
-    def _start_gateway(self) -> None:
-        if self._gateway is None:
-            from snoozy_scribe.server.gateway import Gateway
-
-            self._gateway = Gateway(on_change=lambda _state: callAfter(self._server_engine_changed))
-        try:
-            self._gateway.start()
-        except OSError as e:
-            log.error("model server: couldn't start: %s", e)
-            notify(f"Couldn't start the model server: {e}")
-
-    def _stop_gateway(self) -> None:
-        if self._gateway is not None:
-            self._gateway.stop()
-
-    def _server_running(self) -> bool:
-        return self._gateway is not None and self._gateway.running
-
     def _toggle_server(self, sender) -> None:
         enabled = not sender.state
-        saved = server_models.server_state()
-        saved["enabled"] = enabled
-        update_state(server=saved)
-        if enabled:
-            self._start_gateway()
-            self._refresh_server_menu()
-        else:
-            # Stopping waits on the engine child (up to a few seconds).
-            def stop() -> None:
-                self._stop_gateway()
-                callAfter(self._refresh_server_menu)
-
-            threading.Thread(target=stop, name="model-server-stop", daemon=True).start()
-            sender.state = False
-
-    def _unload_models(self, _sender) -> None:
-        if self._gateway is not None:
-            threading.Thread(target=self._gateway.engine.stop, name="model-server-unload", daemon=True).start()
-
-    def _server_engine_changed(self) -> None:
-        engine_state = self._gateway.engine.state if self._gateway is not None else "stopped"
-        if engine_state == "running":
-            self._server_gb = None
-
-            def measure() -> None:
-                repos = [server_models.assigned(role) for role in server_models.ROLES]
-                total, _ram, _over = server_models.memory_check(repos)
-                self._server_gb = total / 1024**3
-                callAfter(self._refresh_server_menu)
-
-            threading.Thread(target=measure, name="model-server-size", daemon=True).start()
-        self._refresh_server_menu()
+        self._server.set_enabled(enabled)
+        # Stopping finishes on a thread; show it off right away.
+        sender.state = enabled and self._server.running
 
     def _refresh_server_menu(self) -> None:
-        running = self._server_running()
-        self._server_item.state = running
-        engine_state = self._gateway.engine.state if running else "stopped"
-        if not running:
-            label = "off"
-        elif engine_state == "starting":
-            label = "loading…"
-        elif engine_state == "running":
-            label = f"running ≈{self._server_gb:.0f} GB" if self._server_gb is not None else "running"
-        else:
-            label = "idle"
-        self._server_status_item.title = f"Model server: {label}"
-        self._unload_item.hidden = engine_state != "running"
+        self._server_item.state = self._server.running
+        self._server_status_item.title = f"Model server: {self._server.status_label()}"
+        self._unload_item.hidden = self._server.engine_state != "running"
 
     # --- control thread: mic on/off ----------------------------------------
 
