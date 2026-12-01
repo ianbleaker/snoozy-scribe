@@ -22,7 +22,7 @@ import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 
-from snoozy_scribe import identity
+from snoozy_scribe import identity, paths
 from snoozy_scribe.server import models
 
 log = logging.getLogger(__name__)
@@ -193,7 +193,12 @@ class Engine:
         # must never trigger a multi-GB download.
         env["HF_HUB_OFFLINE"] = "1"
         env["PYTHONUNBUFFERED"] = "1"
-        argv = [sys.executable, "-m", "mlx_vlm.server", "--host", "127.0.0.1", "--port", str(port)]
+        # Through engine_child, which exits if this process dies without
+        # stopping it (crash, force quit).
+        argv = [
+            sys.executable, "-m", "snoozy_scribe.server.engine_child", str(os.getpid()),
+            "mlx_vlm.server", "--host", "127.0.0.1", "--port", str(port),
+        ]  # fmt: skip
         LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
         try:
             with LOG_PATH.open("a") as log_file:
@@ -206,6 +211,8 @@ class Engine:
                     stderr=subprocess.STDOUT,
                     env=env,
                     start_new_session=True,
+                    # So `-m snoozy_scribe...` resolves whatever the app's cwd.
+                    cwd=paths.CODE_DIR,
                 )
         except OSError as e:
             raise EngineStartError(f"Couldn't start the model engine: {e}. See {LOG_PATH}.") from e
