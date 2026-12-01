@@ -1,4 +1,7 @@
-"""Theme, glass strength and pill colours (Settings › Appearance).
+"""Theme and pill colours (Settings › Appearance).
+
+Glass isn't a setting: surfaces are the system's own Liquid Glass, whose
+look follows System Settings.
 
 Kept in data/dictation-state.json as one `appearance` dict, merged whole on
 every write. Main thread only; listeners are called after any change.
@@ -12,14 +15,12 @@ from collections.abc import Callable
 
 import AppKit
 
-from snoozy_scribe import cocoa_ui
 from snoozy_scribe.dictation.state import load_state, update_state
 
 THEMES = ("system", "light", "dark")
 COLOR_IDS = ("accent", "pink", "red", "orange", "mint", "sky", "graphite")
 DEFAULTS = {
     "theme": "system",
-    "glass": 60,
     "recording_color": "accent",
     "transcribing_color": "sky",
     "message_glow": False,
@@ -46,15 +47,13 @@ def color(color_id: str):
 def _valid(key: str, value) -> bool:
     if key == "theme":
         return value in THEMES
-    if key == "glass":
-        return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 100
     if key == "message_glow":
         return isinstance(value, bool)
     return value in COLOR_IDS
 
 
 class AppearanceSettings:
-    """Reads the saved choices and applies the theme and glass at once."""
+    """Reads the saved choices and applies the theme at once."""
 
     def __init__(self) -> None:
         self._listeners: list[Callable[[], None]] = []
@@ -90,7 +89,6 @@ class AppearanceSettings:
             fn()
 
     def _apply(self) -> None:
-        cocoa_ui.set_glass(self._values["glass"])
         name = {"light": AppKit.NSAppearanceNameAqua, "dark": AppKit.NSAppearanceNameDarkAqua}.get(self._values["theme"])
         appearance = AppKit.NSAppearance.appearanceNamed_(name) if name else None
         AppKit.NSApplication.sharedApplication().setAppearance_(appearance)

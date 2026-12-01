@@ -1,7 +1,7 @@
-"""Settings › Appearance: theme, glass strength and the dictation pill's colours.
+"""Settings › Appearance: theme and the dictation pill's colours.
 
 Every control writes through AppearanceSettings, whose listeners restyle the
-pill, this preview and the Settings sidebar live. Main thread only.
+pill and this preview live. Main thread only.
 """
 
 from __future__ import annotations
@@ -78,30 +78,10 @@ class AppearanceSection:
         self._theme.setTarget_(theme_target)
         self._theme.setAction_("perform:")
 
-        self._glass = AppKit.NSSlider.sliderWithValue_minValue_maxValue_target_action_(s.glass, 0, 100, None, None)
-        self._glass.setContinuous_(True)
-        self._glass.setTranslatesAutoresizingMaskIntoConstraints_(False)
-        self._glass.widthAnchor().constraintEqualToConstant_(180).setActive_(True)
-        glass_target = cocoa_ui.ActionTarget(lambda _s: s.set(glass=round(self._glass.doubleValue())))
-        t.append(glass_target)
-        self._glass.setTarget_(glass_target)
-        self._glass.setAction_("perform:")
-        self._glass_value = cocoa_ui.label("", secondary=True)
-        self._glass_value.setFont_(AppKit.NSFont.monospacedDigitSystemFontOfSize_weight_(13, AppKit.NSFontWeightRegular))
-        self._glass_value.setAlignment_(AppKit.NSTextAlignmentRight)
-        self._glass_value.setTranslatesAutoresizingMaskIntoConstraints_(False)
-        self._glass_value.widthAnchor().constraintEqualToConstant_(40).setActive_(True)
-        glass_row = cocoa_ui.row(
-            "Glass",
-            cocoa_ui.label("Solid", size=11, secondary=True),
-            self._glass,
-            cocoa_ui.label("Clear", size=11, secondary=True),
-            self._glass_value,
-        )
         look = cocoa_ui.group(
-            [cocoa_ui.row("Theme", self._theme), glass_row],
+            [cocoa_ui.row("Theme", self._theme)],
             heading="Appearance",
-            help="Applies to the pill, panels and this window's sidebar.",
+            help="Glass follows your Mac's own settings (System Settings › Appearance and Accessibility).",
         )
 
         self._glow = AppKit.NSSwitch.alloc().init()
@@ -174,8 +154,6 @@ class AppearanceSection:
     def _refresh(self) -> None:
         s = self._settings
         self._theme.setSelectedSegment_(THEMES.index(s.theme))
-        self._glass.setDoubleValue_(s.glass)
-        self._glass_value.setStringValue_(f"{round(s.glass)}%")
         self._glow.setState_(AppKit.NSControlStateValueOn if s.message_glow else AppKit.NSControlStateValueOff)
         self._glow_holder.setHidden_(not s.message_glow)
         self._glow_line.setHidden_(not s.message_glow)

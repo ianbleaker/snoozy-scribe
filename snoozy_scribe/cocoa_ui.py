@@ -108,19 +108,14 @@ def symbol(name: str, size: float = 16, description: str | None = None):
 
 # --- glass (snoozy design language, Materials) ----------------------------------
 
-# The Glass setting, 0 (solid) to 100 (clear); set by the app's appearance
-# settings, which this module can't import.
-_glass = 60
-
-
-def set_glass(value: float) -> None:
-    global _glass
-    _glass = max(0.0, min(100.0, float(value)))
+# Before macOS 26 there's no Liquid Glass: the HUD material gets this tint
+# (windowBackgroundColor at 0.85 − 0.7 × 0.6, the design language's default).
+FALLBACK_TINT_ALPHA = 0.43
 
 
 def glass_tint():
-    """The tint every glass surface gets: windowBackgroundColor at 0.85 − 0.7 × g."""
-    return AppKit.NSColor.windowBackgroundColor().colorWithAlphaComponent_(0.85 - 0.7 * _glass / 100)
+    """The fallback surface's tint (macOS 14–25 only; real glass is never tinted)."""
+    return AppKit.NSColor.windowBackgroundColor().colorWithAlphaComponent_(FALLBACK_TINT_ALPHA)
 
 
 def has_glass() -> bool:
@@ -133,9 +128,10 @@ def has_glass() -> bool:
 
 
 def glass_view(corner_radius: float):
-    """A glass surface: NSGlassEffectView on macOS 26+, else a HUD-material
-    NSVisualEffectView under a tint view. Put content in glass_content(view);
-    call retint_glass(view) after the Glass setting or appearance changes."""
+    """A glass surface: an untinted NSGlassEffectView on macOS 26+, so the
+    system draws real Liquid Glass and its look follows System Settings; else a
+    HUD-material NSVisualEffectView under a tint view. Put content in
+    glass_content(view); call retint_glass(view) after the appearance changes."""
     frame = AppKit.NSMakeRect(0, 0, 100, 40)
     content = AppKit.NSView.alloc().initWithFrame_(frame)
     if has_glass():
@@ -156,7 +152,8 @@ def glass_view(corner_radius: float):
         content.setFrame_(view.bounds())
         content.setAutoresizingMask_(AppKit.NSViewWidthSizable | AppKit.NSViewHeightSizable)
         view.addSubview_(content)
-    retint_glass(view)
+    if not has_glass():
+        retint_glass(view)
     return view
 
 
@@ -168,8 +165,8 @@ def glass_content(view):
 
 
 def retint_glass(view) -> None:
+    """Re-resolve the fallback surface's tint; real glass needs nothing."""
     if has_glass():
-        view.setTintColor_(glass_tint())
         return
     # A CGColor is fixed, so resolve the dynamic colour in the view's appearance.
     content = glass_content(view)

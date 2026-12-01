@@ -522,7 +522,6 @@ class DictateApp(rumps.App):
                     AppearanceSection(self._appearance),
                 ]
             )
-            self._appearance.add_listener(self._settings_window.retint)
         self._settings_window.show()
 
     def _open_settings(self, _sender) -> None:

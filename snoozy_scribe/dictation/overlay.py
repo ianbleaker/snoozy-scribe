@@ -59,7 +59,7 @@ class Pill:
     """One pill's views, reused by the Appearance section's preview.
 
     `view` is the glass surface; size it with `layout(width)` after each
-    show_*. `restyle()` re-reads the colours and glass.
+    show_*. `restyle()` re-reads the colours.
     """
 
     def __init__(self, settings) -> None:

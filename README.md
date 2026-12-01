@@ -89,7 +89,7 @@ A glass pill near the bottom of the screen shows a glowing level meter while rec
 - **Settings…** (⌘, while the menu is open) opens the Settings window:
   - **Models**: the model server switch, the model behind each role (with Download, progress and Cancel, and **Other repo id…** for any Hugging Face model), the memory check with **Allow loading anyway**, the model folder, and every model in the cache with a Delete button.
   - **Hotkeys**: the current bindings; **Change…** rebinds one (see Hotkeys above), **Clear** empties Add selected text. Bindings set here are saved in `data/dictation-state.json` and override `config.yaml` until **Reset to config defaults**.
-  - **Appearance**: Theme (System, Light or Dark), Glass (how see-through the pill and the window's sidebar are), and the pill's recording and transcribing colours, with an optional glow on messages, shown in a live preview.
+  - **Appearance**: Theme (System, Light or Dark) and the pill's recording and transcribing colours, with an optional glow on messages, shown in a live preview.
 - **Transcribe audio…** opens the transcription GUI. **Open settings folder** opens `~/Library/Application Support/snoozy-scribe/settings`. **Edit cleanup prompt…** opens your copy of the cleanup model's instructions, `settings/prompts/dictation-cleanup.md`, creating it from the built-in prompt the first time; edits apply on the next dictation. **Permissions…** opens the permissions window. **Launch at login** adds the app to System Settings → General → Login Items → Open at Login; if macOS asks for approval there, turn it on.
 
 ## Config
