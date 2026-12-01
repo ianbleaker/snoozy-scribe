@@ -45,6 +45,7 @@ from snoozy_scribe.audio_decode import SAMPLE_RATE, av_decode_mono16k, av_open, 
 from snoozy_scribe.audio_input import AUDIO_EXTENSIONS, InputError, InputKind, detect_input
 from snoozy_scribe.config import load_config
 from snoozy_scribe.models import resolve_model_path
+from snoozy_scribe.transcribe_runner import PROGRESS_EVENT_PREFIX
 from snoozy_scribe.text_filters import (
     DEFAULT_HALLUCINATION_PHRASES,
     compile_hallucination_patterns,
@@ -159,9 +160,6 @@ class _CancelWatcher:
             if confirm.lower() == "y":
                 self.cancelled.set()
                 return
-
-
-PROGRESS_EVENT_PREFIX = "@@PROGRESS@@ "
 
 
 class _ProgressEvents:
