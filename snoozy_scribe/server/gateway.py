@@ -7,6 +7,10 @@ gateway swaps for the assigned model, or anything else, which passes through.
 The first proxied request starts the engine; responses stream back chunk by
 chunk, so SSE chat and streamed audio pass through as they arrive.
 
+Scribe's own pipelines (dictation, session transcription) sit under
+`/scribe/v1` (scribe_api.py), outside the proxied tree, so they never start
+the engine.
+
 FastAPI under uvicorn, on a daemon thread with its own event loop. It never
 imports MLX. See docs/model-server.md for the client-facing contract.
 """
@@ -27,8 +31,10 @@ import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from snoozy_scribe.server import discovery, models
+from snoozy_scribe.server import discovery, models, scribe_api
+from snoozy_scribe.server.errors import ScribeError
 from snoozy_scribe.server.engine import Engine, EngineStartError, MemoryGuardError
+from snoozy_scribe.server.transcription_jobs import TranscriptionJobs
 
 log = logging.getLogger(__name__)
 # httpx logs every proxied request at INFO, which would flood the app log.
@@ -78,7 +84,10 @@ def resolve_model(value: object) -> tuple[object, JSONResponse | None]:
     return repo, None
 
 
-def create_app(engine: Engine) -> FastAPI:
+def create_app(engine: Engine, dictate: Callable | None = None) -> FastAPI:
+    """`dictate` is the app's dictation hook (see scribe_api.router), or None
+    for the standalone dev server."""
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         # No overall timeout: the first request waits on the model load.
@@ -87,8 +96,17 @@ def create_app(engine: Engine) -> FastAPI:
             yield
         finally:
             await app.state.client.aclose()
+            app.state.jobs.shutdown()
 
     app = FastAPI(title="snoozy-scribe model server", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app.state.jobs = TranscriptionJobs()
+
+    @app.exception_handler(ScribeError)
+    async def scribe_error(_request: Request, e: ScribeError):
+        return error(e.status, e.code, e.message)
+
+    # Before the /v1 catch-all; outside its tree anyway.
+    app.include_router(scribe_api.router(dictate, app.state.jobs))
 
     # Declared before the catch-all so they never start the engine.
     @app.get("/health")
@@ -206,11 +224,13 @@ class Gateway:
     """The gateway server plus the engine it owns.
 
     on_change(engine_state) fires from any thread when the engine starts or
-    stops; the caller marshals it to its UI thread.
+    stops; the caller marshals it to its UI thread. `dictate` is the app's
+    dictation hook for /scribe/v1/dictations (None: not hosted by the app).
     """
 
-    def __init__(self, on_change: Callable[[str], None] | None = None) -> None:
+    def __init__(self, on_change: Callable[[str], None] | None = None, dictate: Callable | None = None) -> None:
         self.on_change = on_change
+        self.dictate = dictate
         self.engine = Engine(on_change=self._engine_changed)
         self.port: int | None = None
         self._server: uvicorn.Server | None = None
@@ -257,7 +277,7 @@ class Gateway:
         sock = self._bind()
         self.port = sock.getsockname()[1]
         config = uvicorn.Config(
-            create_app(self.engine),
+            create_app(self.engine, self.dictate),
             log_level="warning",
             timeout_graceful_shutdown=3,
         )
