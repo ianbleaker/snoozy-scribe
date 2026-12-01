@@ -45,7 +45,8 @@ settings/prompts/<name>.md     optional prompt overrides (see Config)
 data/models/                   downloaded model weights
 data/input/                    drop folder for Craig exports
 data/cache/partial/            per-track segment cache for session transcription
-data/dictation-state.json      menu choices (vocabularies, hotkeys)
+data/dictation-state.json      menu choices (vocabularies, hotkeys, model server)
+server.json                    the model server's address, while it's on
 ```
 
 Relative paths in the config resolve against that folder. Transcripts go to `~/Documents/snoozy-scribe/transcripts/` by default (config `output_dir`), so they're easy to find in Finder. Set the `SNOOZY_SCRIBE_HOME` environment variable to use a different folder, e.g. to try a fresh install.
@@ -85,6 +86,7 @@ A pill near the bottom of the screen shows "● Recording" with a level meter, t
 - **Fix last dictation…**: enter `wrong -> right`. Adds `wrong` as a `Misheard as` variant of `right`, then copies the corrected last dictation to the clipboard.
 - **Add term…**: `Term`, or `Term | misheard1, misheard2`.
 - **Add selected text**: copies the selection from the frontmost app and opens Add term with it.
+- **Model server**: lets other apps on this Mac use local chat, speech-to-text and text-to-speech models through Scribe (off by default; the choice is saved in `data/dictation-state.json`). The line below it shows its state, and **Unload models** frees their memory at once. See [docs/model-server.md](docs/model-server.md).
 - **Transcribe audio…** opens the transcription GUI. **Open settings folder** opens `~/Library/Application Support/snoozy-scribe/settings`. **Edit cleanup prompt…** opens your copy of the cleanup model's instructions, `settings/prompts/dictation-cleanup.md`, creating it from the built-in prompt the first time; edits apply on the next dictation. **Permissions…** opens the permissions window. **Launch at login** adds the app to System Settings → General → Login Items → Open at Login; if macOS asks for approval there, turn it on.
 
 ## Config
@@ -100,6 +102,10 @@ Vocabulary files in `settings/vocabulary/` (under Application Support) hold term
 ## Transcribing audio
 
 `transcribe.py` (or the GUI, from **Transcribe audio…**) turns a Craig export of a Discord session, an audio file, or a folder of audio files into a Markdown transcript, with speakers merged by time. Setup and usage: [docs/session-transcription.md](docs/session-transcription.md).
+
+## Model server for other apps
+
+Scribe can serve local models to other apps over an OpenAI-compatible API on `127.0.0.1`, configured in the `server:` section of `config.yaml`. Turning it on, roles, endpoints and errors: [docs/model-server.md](docs/model-server.md).
 
 ## Troubleshooting
 

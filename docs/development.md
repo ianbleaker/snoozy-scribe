@@ -78,6 +78,10 @@ Jinja2 and MarkupSafe stay in the lock: transformers (pulled in by mlx-lm) needs
 
 Then rebuild `.venv` from the lock: `rm -rf .venv && python3.14 -m venv .venv && .venv/bin/pip install --require-hashes --no-deps -r requirements.lock`. `pip check` will report that mlx-whisper requires torch and numba, which are not installed — that's expected.
 
+## Running the model server without the app
+
+`.venv/bin/python -m snoozy_scribe.server` runs the model server gateway in the foreground, whatever `server.enabled` says, and writes `server.json`; Ctrl-C stops the engine and removes the file. `scripts/server_smoke.py` (dev only, not shipped) starts just the engine child, prints its URL and waits for the idle unload: run it with `SNOOZY_SERVER_IDLE_MINUTES=1` (the variable overrides `server.idle_minutes` everywhere) and check `pgrep -f mlx_vlm.server` is empty after about 70 s. The engine's output goes to `~/Library/Logs/<app name> engine.log`. Client-facing behavior: [model-server.md](model-server.md).
+
 ## Testing dictation without the app
 
 Test the pipeline without the app: `.venv/bin/python dictate.py --once clip.wav` (needs ffmpeg, through mlx-whisper's `load_audio`) prints the `RAW:` and `CLEAN:` text. `--print-context` prints the frontmost app and window after 3 s.
