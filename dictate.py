@@ -537,7 +537,7 @@ class DictateApp(rumps.App):
             self._settings_window = SettingsWindow(
                 [
                     ModelsSection(self._server, self._downloader),
-                    HotkeysSection(self._bindings),
+                    HotkeysSection(self._bindings, self._config),
                     AppearanceSection(self._appearance),
                     PermissionsSection(tap_active=lambda: self._tap.active, can_relaunch=running_as_bundle()),
                 ]
