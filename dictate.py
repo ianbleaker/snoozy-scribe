@@ -32,7 +32,7 @@ from snoozy_scribe.dictation import updater
 from snoozy_scribe.dictation.appearance import AppearanceSettings
 from snoozy_scribe.dictation.context import context_line, frontmost_context
 from snoozy_scribe.dictation.clipboard import copy_selection, paste_text, secure_input_active, set_clipboard_text
-from snoozy_scribe.dictation.hotkey_bindings import HotkeyBindings, config_hotkeys
+from snoozy_scribe.dictation.hotkey_bindings import HotkeyBindings, config_hotkeys, hotkey_dictation_enabled
 from snoozy_scribe.dictation.hotkeys import HotkeyTap
 from snoozy_scribe.dictation.permissions import all_granted, running_as_bundle
 from snoozy_scribe.dictation.recorder import SAMPLE_RATE, Recorder
@@ -275,15 +275,15 @@ class DictateApp(rumps.App):
         threading.Thread(target=self._worker_loop, name="dictate-worker", daemon=True).start()
         self._tap = HotkeyTap(
             config_hotkeys(config)["hotkey"],
-            on_hold_start=lambda: self._control.put(("start", None)),
-            on_hold_end=lambda valid: self._control.put(("stop", valid)),
+            on_hold_start=lambda: self._hotkey_event("start", None),
+            on_hold_end=lambda valid: self._hotkey_event("stop", valid),
         )
         # Applies config.yaml's bindings plus saved overrides to the tap.
         self._bindings = HotkeyBindings(
             config,
             self._tap,
             handlers={
-                "toggle_hotkey": lambda: self._control.put(("toggle", None)),
+                "toggle_hotkey": lambda: self._hotkey_event("toggle", None),
                 "add_selection_hotkey": lambda: callAfter(self._add_selection),
             },
             can_capture=self._hotkey_refusal,
@@ -563,7 +563,14 @@ class DictateApp(rumps.App):
             rumps.alert(title="Launch at login", message=error)
 
     def _hotkey_dictation_on(self) -> bool:
-        return True
+        return hotkey_dictation_enabled(self._config)
+
+    def _hotkey_event(self, kind: str, valid) -> None:
+        """Hold and toggle hotkeys -> control thread, unless hotkey dictation
+        is off. A recording already running can still be stopped, so turning
+        the switch off mid-recording never leaves the mic on. Tap thread."""
+        if self._hotkey_dictation_on() or self._mode is not None:
+            self._control.put((kind, valid))
 
     def _preload(self) -> None:
         if self._hotkey_dictation_on() and self._models == "unloaded":
