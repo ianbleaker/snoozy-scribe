@@ -1,0 +1,291 @@
+"""The `mlx_vlm.server` child process: started on demand, stopped when idle.
+
+A child rather than in-process: killing it is the only reliable way to hand
+back the 15-20 GB of unified memory its models take, it keeps MLX off every
+thread but the app's dictation worker, and an engine crash can't take
+dictation down. It always binds 127.0.0.1 (mlx_vlm.server defaults to
+0.0.0.0) on a free port only the gateway knows.
+
+Its output appends to "<APP_NAME> engine.log" beside the app log.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+from collections.abc import Callable
+from pathlib import Path
+
+from snoozy_scribe import identity, paths
+from snoozy_scribe.server import models
+
+log = logging.getLogger(__name__)
+
+LOG_PATH = identity.LOG_PATH.with_name(f"{identity.APP_NAME} engine.log")
+HEALTH_INTERVAL = 0.5
+# How often the idle watcher checks; the unload lands within this of the timeout.
+IDLE_CHECK_SECONDS = 5.0
+STOP_GRACE_SECONDS = 5.0
+
+
+class EngineStartError(Exception):
+    def __init__(self, message: str, log_path: Path = LOG_PATH) -> None:
+        super().__init__(message)
+        self.message = message
+        self.log_path = log_path
+
+
+class MemoryGuardError(Exception):
+    def __init__(self, total: int, ram: int, repos: list[str]) -> None:
+        gb = lambda n: f"{n / 1024**3:.1f} GB"  # noqa: E731
+        message = (
+            f"The assigned models need {gb(total)}, more than {int(models.MEMORY_LIMIT * 100)}% "
+            f"of this Mac's {gb(ram)} of memory ({', '.join(repos)}). Assign smaller models, "
+            "or set server.allow_over_memory: true in config.yaml."
+        )
+        super().__init__(message)
+        self.message = message
+        self.total = total
+        self.ram = ram
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def _healthy(base_url: str) -> bool:
+    try:
+        with urllib.request.urlopen(f"{base_url}/health", timeout=2) as response:
+            return response.status == 200
+    except OSError:
+        return False
+
+
+def is_engine_process(pid: int) -> bool:
+    """True when `pid` is alive and its command line runs mlx_vlm.server."""
+    result = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True)
+    return result.returncode == 0 and "mlx_vlm.server" in result.stdout
+
+
+def kill_stale(pid: int) -> bool:
+    """Kill an engine left behind by a crashed app. Returns True if one was killed."""
+    if not is_engine_process(pid):
+        return False
+    log.info("model server: killing stale engine pid %d", pid)
+    try:
+        os.kill(pid, 15)
+        for _ in range(int(STOP_GRACE_SECONDS / 0.1)):
+            time.sleep(0.1)
+            if not is_engine_process(pid):
+                return True
+        os.kill(pid, 9)
+    except ProcessLookupError:
+        pass
+    return True
+
+
+class Engine:
+    """One mlx_vlm.server child. Thread-safe; on_change(state) fires from any thread."""
+
+    def __init__(self, on_change: Callable[[str], None] | None = None) -> None:
+        self.on_change = on_change
+        self._start_lock = threading.Lock()
+        self._lock = threading.Lock()
+        self._proc: subprocess.Popen | None = None
+        self._base_url: str | None = None
+        self._state = "stopped"
+        self._last_used = time.monotonic()
+        self._active = 0
+        self._idle_stop = threading.Event()
+        self._idle_thread: threading.Thread | None = None
+
+    # -- state -----------------------------------------------------------
+
+    @property
+    def state(self) -> str:
+        return self._state
+
+    @property
+    def running(self) -> bool:
+        return self._state == "running"
+
+    @property
+    def pid(self) -> int | None:
+        proc = self._proc
+        return proc.pid if proc is not None and proc.poll() is None else None
+
+    def _set_state(self, state: str) -> None:
+        with self._lock:
+            changed = state != self._state
+            self._state = state
+        if changed and self.on_change is not None:
+            try:
+                self.on_change(state)
+            except Exception:
+                log.exception("model server: on_change failed")
+
+    # -- activity --------------------------------------------------------
+
+    def touch(self) -> None:
+        """Record activity, postponing the idle unload."""
+        self._last_used = time.monotonic()
+
+    def begin_request(self) -> None:
+        """A proxied request started; the engine won't idle out until it ends."""
+        with self._lock:
+            self._active += 1
+        self.touch()
+
+    def end_request(self) -> None:
+        with self._lock:
+            self._active = max(0, self._active - 1)
+        self.touch()
+
+    # -- start -----------------------------------------------------------
+
+    def ensure_running(self, timeout: float = 120) -> str:
+        """Start the engine if needed and return its base URL.
+
+        Concurrent callers share one start. Raises MemoryGuardError before
+        spawning when the assigned models won't fit, EngineStartError when
+        the child fails to spawn, exits early or isn't healthy in time.
+        """
+        with self._start_lock:
+            proc = self._proc
+            if proc is not None and proc.poll() is None and self._base_url and self._state == "running":
+                return self._base_url
+            if proc is not None:
+                self._terminate(proc)
+            self._check_memory()
+            self._set_state("starting")
+            try:
+                base_url = self._spawn(timeout)
+            except BaseException:
+                self._set_state("stopped")
+                raise
+            self.touch()
+            self._set_state("running")
+            self._start_idle_watcher()
+            return base_url
+
+    def _check_memory(self) -> None:
+        if models.allow_over_memory():
+            return
+        repos = [repo for repo in (models.assigned(role) for role in models.ROLES) if repo]
+        total, ram, over = models.memory_check(repos)
+        if over:
+            raise MemoryGuardError(total, ram, repos)
+
+    def _spawn(self, timeout: float) -> str:
+        port = _free_port()
+        base_url = f"http://127.0.0.1:{port}"
+        env = dict(os.environ)
+        env["HF_HUB_CACHE"] = str(models.cache_dir()[0])
+        # The engine loads only what is already cached: a client request
+        # must never trigger a multi-GB download.
+        env["HF_HUB_OFFLINE"] = "1"
+        env["PYTHONUNBUFFERED"] = "1"
+        # Through engine_child, which exits if this process dies without
+        # stopping it (crash, force quit).
+        argv = [
+            sys.executable, "-m", "snoozy_scribe.server.engine_child", str(os.getpid()),
+            "mlx_vlm.server", "--host", "127.0.0.1", "--port", str(port),
+        ]  # fmt: skip
+        LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with LOG_PATH.open("a") as log_file:
+                log_file.write(f"\n--- {time.strftime('%Y-%m-%d %H:%M:%S')} starting engine on port {port}\n")
+                log_file.flush()
+                proc = subprocess.Popen(
+                    argv,
+                    stdin=subprocess.DEVNULL,
+                    stdout=log_file,
+                    stderr=subprocess.STDOUT,
+                    env=env,
+                    start_new_session=True,
+                    # So `-m snoozy_scribe...` resolves whatever the app's cwd.
+                    cwd=paths.CODE_DIR,
+                )
+        except OSError as e:
+            raise EngineStartError(f"Couldn't start the model engine: {e}. See {LOG_PATH}.") from e
+        log.info("model server: engine pid %d starting on %s", proc.pid, base_url)
+
+        deadline = time.monotonic() + timeout
+        while True:
+            code = proc.poll()
+            if code is not None:
+                raise EngineStartError(f"The model engine exited with code {code} while starting. See {LOG_PATH}.")
+            if _healthy(base_url):
+                break
+            if time.monotonic() > deadline:
+                self._terminate(proc)
+                raise EngineStartError(f"The model engine didn't start within {int(timeout)} s. See {LOG_PATH}.")
+            time.sleep(HEALTH_INTERVAL)
+
+        self._proc = proc
+        self._base_url = base_url
+        threading.Thread(target=self._watch_exit, args=(proc,), name="engine-exit", daemon=True).start()
+        return base_url
+
+    def _watch_exit(self, proc: subprocess.Popen) -> None:
+        code = proc.wait()
+        if self._proc is not proc:
+            return  # stop() or a restart already replaced it
+        log.warning("model server: engine pid %d exited unexpectedly (code %s)", proc.pid, code)
+        self._proc = None
+        self._base_url = None
+        self._set_state("stopped")
+
+    # -- idle unload -----------------------------------------------------
+
+    def _start_idle_watcher(self) -> None:
+        if self._idle_thread is not None and self._idle_thread.is_alive():
+            return
+        self._idle_stop.clear()
+        self._idle_thread = threading.Thread(target=self._idle_loop, name="engine-idle", daemon=True)
+        self._idle_thread.start()
+
+    def _idle_loop(self) -> None:
+        while not self._idle_stop.wait(IDLE_CHECK_SECONDS):
+            if self._state != "running":
+                continue
+            idle_seconds = models.idle_minutes() * 60
+            with self._lock:
+                busy = self._active > 0
+            if not busy and time.monotonic() - self._last_used >= idle_seconds:
+                log.info("model server: engine idle for %.0f s, stopping", idle_seconds)
+                self.stop()
+
+    # -- stop ------------------------------------------------------------
+
+    def _terminate(self, proc: subprocess.Popen) -> None:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(STOP_GRACE_SECONDS)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+
+    def stop(self) -> None:
+        """Stop the engine (terminate, then kill after 5 s). Safe to call anytime."""
+        proc = self._proc
+        self._proc = None
+        self._base_url = None
+        if proc is not None:
+            self._terminate(proc)
+            log.info("model server: engine stopped")
+        self._set_state("stopped")
+
+    def shutdown(self) -> None:
+        """Stop the engine and the idle watcher for good."""
+        self._idle_stop.set()
+        self.stop()

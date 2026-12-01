@@ -1,10 +1,11 @@
-"""Import mlx_whisper without numba and scipy installed.
+"""Import mlx_whisper without numba (or scipy) installed.
 
 mlx_whisper/timing.py imports numba and scipy.signal at module level, and
 mlx_whisper/__init__ imports it, but they only run for word timestamps
-(`word_timestamps=True`), which we never request. Leaving them out of the
-lock saves about 250MB on disk (llvmlite alone is 125MB); see
-docs/development.md.
+(`word_timestamps=True`), which we never request. numba is left out of the
+lock (llvmlite alone is 125MB); see docs/development.md. scipy is in the lock
+now (mlx-audio needs it), so its stand-in only applies to an environment
+without it.
 
 Importing this module imports mlx_whisper with stand-ins for whichever of the
 two is missing, then removes the stand-ins from sys.modules: mlx_whisper keeps

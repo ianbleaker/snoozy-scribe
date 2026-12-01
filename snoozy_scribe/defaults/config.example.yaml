@@ -275,3 +275,34 @@ transcript_cleanup:
   # so a substantive line can't silently vanish. A line ending in "?" is
   # never dropped either.
   max_drop_words: 6
+
+# Model server: a local OpenAI-compatible API other apps on this Mac call for
+# chat, speech-to-text and text-to-speech (see docs/model-server.md). Off until
+# you turn it on, here or with Model server in the menu (the menu choice is
+# saved in data/dictation-state.json and overrides this). Listens on
+# 127.0.0.1 only. Dictation and session transcription don't use it.
+server:
+  enabled: false
+  # If this port is taken, a free one is used; clients read the actual URL
+  # from server.json under Application Support.
+  port: 52710
+  # Models load on the first request and unload after this many minutes
+  # with no requests. "Unload models" in the menu unloads them at once.
+  idle_minutes: 10
+  # Where the server's models live: a Hugging Face hub cache, shared with
+  # other MLX tools. Unset uses HF_HUB_CACHE, else HF_HOME/hub, else
+  # ~/.cache/huggingface/hub. Download a model with `hf download <repo>`;
+  # the server never downloads one itself.
+  # model_cache_dir: ~/.cache/huggingface/hub
+  # The server refuses to load models adding up to more than 75% of this
+  # Mac's memory. true loads them anyway.
+  allow_over_memory: false
+  # Which model serves each role clients ask for. Unset uses the default
+  # shown.
+  # models:
+  #   # mlx-community/gemma-4-12B-it-4bit on Macs with less than 32 GB.
+  #   chat: mlx-community/gemma-4-26b-a4b-it-4bit
+  #   # Must be the -asr- conversion: dictation's whisper-large-v3-turbo
+  #   # doesn't load in the server.
+  #   stt: mlx-community/whisper-large-v3-turbo-asr-fp16
+  #   tts: mlx-community/Voxtral-4B-TTS-2603-mlx-4bit

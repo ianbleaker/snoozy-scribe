@@ -59,7 +59,7 @@ If scripting it fails, create it by hand: Keychain Access → Certificate Assist
 python3.14 -m venv /tmp/lockvenv
 grep -o '^[^ #][^ ]*==[^ ]*' requirements.lock > /tmp/lockvenv/pins.txt
 /tmp/lockvenv/bin/pip install -r requirements.txt -c /tmp/lockvenv/pins.txt
-/tmp/lockvenv/bin/pip uninstall -y torch sympy mpmath networkx setuptools numba llvmlite scipy
+/tmp/lockvenv/bin/pip uninstall -y torch sympy mpmath networkx setuptools numba llvmlite
 /tmp/lockvenv/bin/pip freeze > requirements.lock
 /tmp/lockvenv/bin/pip install uv
 MACOSX_DEPLOYMENT_TARGET=14.0 /tmp/lockvenv/bin/uv pip compile requirements.lock --no-deps --generate-hashes \
@@ -68,11 +68,19 @@ MACOSX_DEPLOYMENT_TARGET=14.0 /tmp/lockvenv/bin/uv pip compile requirements.lock
 
 The last step adds sha256 hashes to every pin without changing a version, so installs are reproducible: `setup.sh` installs with `--require-hashes`, and the packaged app's first launch syncs the same lock with `uv`. `MACOSX_DEPLOYMENT_TARGET=14.0` matches the app's minimum macOS (mlx publishes wheels for macOS 14 and later); without it uv targets macOS 13 and fails. The lock holds the hashes of every wheel for each pin, so each Mac still installs the wheel built for its own macOS version.
 
-numba, llvmlite and scipy come out too: mlx-whisper only uses them for word timestamps, which we never request, and `snoozy_scribe/whisper_stubs.py` stands in for them at import (about 250MB saved). Requesting `word_timestamps=True` would raise.
+numba and llvmlite come out too: mlx-whisper only uses them for word timestamps, which we never request, and `snoozy_scribe/whisper_stubs.py` stands in for them at import. Requesting `word_timestamps=True` would raise. scipy, which mlx-whisper also wants only for word timestamps, stays in the lock: mlx-audio (the model server's speech models) needs it, and the stub only applies when it is missing.
+
+When a resolve fails because a pin in the constraints file conflicts with a new requirement (adding `mlx-vlm` and `mlx-audio` moved mlx, transformers, certifi, filelock and typer, among others), drop that package's line from `pins.txt` and rerun the install, rather than pinning around it in `requirements.txt`. Before hashing, check that every new pin has a cp314, abi3 or pure-Python wheel for macOS 14 arm64: add `--only-binary :all:` to the `uv pip compile` step once and see what it rejects. rumps is the known exception (an sdist that builds without a compiler). `opencv-python` is capped below 5.1 for this reason.
+
+The model server's dependencies (`mlx-vlm`, `mlx-audio[tts]`, with fastapi, uvicorn, httpx, opencv, scipy and datasets) took `.venv` from 488MB to 1.1GB.
 
 Jinja2 and MarkupSafe stay in the lock: transformers (pulled in by mlx-lm) needs jinja2 to render the dictation cleanup model's chat template.
 
-Then rebuild `.venv` from the lock: `rm -rf .venv && python3.14 -m venv .venv && .venv/bin/pip install --require-hashes --no-deps -r requirements.lock`. `pip check` will report that mlx-whisper requires torch, numba and scipy, which are not installed — that's expected.
+Then rebuild `.venv` from the lock: `rm -rf .venv && python3.14 -m venv .venv && .venv/bin/pip install --require-hashes --no-deps -r requirements.lock`. `pip check` will report that mlx-whisper requires torch and numba, which are not installed — that's expected.
+
+## Running the model server without the app
+
+`.venv/bin/python -m snoozy_scribe.server` runs the model server gateway in the foreground, whatever `server.enabled` says, and writes `server.json`; Ctrl-C stops the engine and removes the file. `scripts/server_smoke.py` (dev only, not shipped) starts just the engine child, prints its URL and waits for the idle unload: run it with `SNOOZY_SERVER_IDLE_MINUTES=1` (the variable overrides `server.idle_minutes` everywhere) and check `pgrep -f mlx_vlm.server` is empty after about 70 s. The engine runs as `python -m snoozy_scribe.server.engine_child <app pid> mlx_vlm.server …`, a wrapper that exits once the app is no longer its parent, so a crashed app can't leave its models in memory. Its output goes to `~/Library/Logs/<app name> engine.log`. Client-facing behavior: [model-server.md](model-server.md).
 
 ## Testing dictation without the app
 
