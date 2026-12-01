@@ -108,6 +108,11 @@ class ServerController:
         if self._gateway is not None:
             threading.Thread(target=self._gateway.engine.stop, name="model-server-unload", daemon=True).start()
 
+    def stop_engine(self) -> None:
+        """Stop the engine and wait for it. Blocks; run it on a thread."""
+        if self._gateway is not None:
+            self._gateway.engine.stop()
+
     def _engine_changed(self) -> None:
         if self.engine_state == "running":
             self._running_gb = None
