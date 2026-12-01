@@ -1,6 +1,6 @@
 # Releasing
 
-The downloadable app is built, signed and published by GitHub Actions (`.github/workflows/release.yml`) when a `v*` tag is pushed. It's a self-signed build: no Apple Developer ID and no notarization, so users click *Open Anyway* once on first launch. Updates reach installed copies through Sparkle.
+The downloadable app is built, signed and published by GitHub Actions (`.github/workflows/release.yml`) when a `v*` tag is pushed. It's a self-signed build: no Apple Developer ID and no notarization, so users click *Open Anyway* twice when installing, once for the DMG and once for the app. Updates reach installed copies through Sparkle.
 
 ## Two keys you must never lose
 
