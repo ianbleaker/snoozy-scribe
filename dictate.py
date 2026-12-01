@@ -302,6 +302,7 @@ class DictateApp(rumps.App):
         # model download. The notification center holds its observer weakly,
         # so keep a reference.
         import AppKit
+        import Foundation
 
         from snoozy_scribe import cocoa_ui
 
@@ -311,6 +312,16 @@ class DictateApp(rumps.App):
         )
         self._server.add_listener(self._refresh_server_menu)
         self._server.launch()
+
+        # Preload the models on wake and screen unlock, when the user is about
+        # to need them. Both centers hold observers weakly.
+        self._preload_observer = cocoa_ui.ActionTarget(lambda _n: self._preload())
+        AppKit.NSWorkspace.sharedWorkspace().notificationCenter().addObserver_selector_name_object_(
+            self._preload_observer, "perform:", AppKit.NSWorkspaceDidWakeNotification, None
+        )
+        Foundation.NSDistributedNotificationCenter.defaultCenter().addObserver_selector_name_object_(
+            self._preload_observer, "perform:", "com.apple.screenIsUnlocked", None
+        )
 
     # --- UI (main thread) --------------------------------------------------
 
@@ -550,6 +561,14 @@ class DictateApp(rumps.App):
         sender.state = login_item_enabled()
         if error:
             rumps.alert(title="Launch at login", message=error)
+
+    def _hotkey_dictation_on(self) -> bool:
+        return True
+
+    def _preload(self) -> None:
+        if self._hotkey_dictation_on() and self._models == "unloaded":
+            log.info("preloading models (wake or unlock)")
+            self._clips.put(("load", None, None))
 
     # --- model server (main thread) ---------------------------------------
 
