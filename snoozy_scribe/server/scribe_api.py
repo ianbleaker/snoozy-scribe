@@ -21,7 +21,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, Request
 from starlette.datastructures import FormData, UploadFile
 
-from snoozy_scribe.server.errors import ScribeError
+from snoozy_scribe.server.errors import AudioTooLong, BadAudio, DictationUnavailable, ScribeError
 
 
 def reject_browser(request: Request) -> None:
@@ -72,9 +72,52 @@ async def read_input(form: FormData, job_dir: Path | None) -> Path:
     return Path(out.name)
 
 
+def _text(form: FormData, key: str) -> str | None:
+    value = form.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ScribeError(400, "bad_request", f"`{key}` must be a text field, not an upload.")
+    return value.strip() or None
+
+
+def _choice(form: FormData, key: str, choices: tuple[str, ...]) -> str | None:
+    value = _text(form, key)
+    if value is not None and value not in choices:
+        raise ScribeError(400, "bad_request", f"`{key}` must be one of {', '.join(choices)}, not {value!r}.")
+    return value
+
+
 def router(dictate, jobs) -> APIRouter:
     """The `/scribe/v1` routes. `dictate(path, context, cleanup)` returns a
     concurrent Future, or is None when no dictation app hosts the server;
     `jobs` is the gateway's TranscriptionJobs."""
     api = APIRouter(prefix="/scribe/v1", dependencies=[Depends(reject_browser)])
+
+    @api.post("/dictations")
+    async def dictation(request: Request):
+        """A short clip through the app's dictation pipeline (vocabulary,
+        cleanup prompt and guard). Sync: answers with the text."""
+        if dictate is None:
+            raise ScribeError(
+                503, "dictation_unavailable", "Dictation runs only in the Scribe app, not the standalone server."
+            )
+        form = await request.form()
+        cleanup = _choice(form, "cleanup", ("true", "false")) != "false"
+        app_name, window = _text(form, "app"), _text(form, "window")
+        context = {"app": app_name, "window": window} if app_name else None
+        path = await read_input(form, None)
+        uploaded = form.get("path") is None
+        try:
+            return await asyncio.wrap_future(dictate(path, context, cleanup))
+        except DictationUnavailable as e:
+            raise ScribeError(503, "dictation_unavailable", str(e)) from e
+        except BadAudio as e:
+            raise ScribeError(400, "bad_audio", str(e)) from e
+        except AudioTooLong as e:
+            raise ScribeError(413, "audio_too_long", str(e)) from e
+        finally:
+            if uploaded:
+                path.unlink(missing_ok=True)
+
     return api
