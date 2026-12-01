@@ -30,7 +30,7 @@ A menu-bar app for local push-to-talk dictation on the Mac: hold a key, speak, r
 
    You only do this once: updates open without asking.
 5. A setup window installs the app's components and downloads the speech models, with progress. Leave **Keep snoozy-scribe up to date automatically** on to get updates as they're released. When it finishes, the app restarts and ✎ appears in the menu bar.
-6. Grant the two permissions when the permissions window asks (see [Permissions](#permissions)).
+6. Grant the two permissions when Settings opens on its Permissions section (see [Permissions](#permissions)).
 
 Updates arrive by themselves (or use **Check for Updates…** in the ✎ menu) and keep your permissions, settings and models.
 
@@ -60,7 +60,7 @@ snoozy-scribe needs two permissions (System Settings → Privacy & Security):
 
 The first transcription also asks once for access to your **Documents** folder, because the default `output_dir` is `~/Documents/snoozy-scribe/transcripts`. Allow it, or point `output_dir` somewhere else.
 
-A permissions window opens at launch whenever one is missing (it's also in the ✎ menu under "Permissions…"). Each row has a button that shows the macOS prompt, or opens the right Settings pane once you've been asked, and turns into a ✓ when granted. If a grant only takes effect after a restart, a Relaunch button appears.
+Settings opens on its Permissions section at launch whenever one is missing (it's also under **Settings…** → Permissions in the ✎ menu). Each row has a button that shows the macOS prompt, or opens the right Settings pane once you've been asked, and its status turns to a green ✓ "granted" once you have. If a grant only takes effect after a restart, a Relaunch button appears.
 
 The grants are tied to the app's signature, so they survive updates and moving the app.
 
@@ -90,7 +90,7 @@ A glass pill near the bottom of the screen shows a glowing level meter while rec
   - **Models**: the model server switch, the model behind each role (with Download, progress and Cancel, and **Other repo id…** for any Hugging Face model), the memory check with **Allow loading anyway**, the model folder, and every model in the cache with a Delete button.
   - **Hotkeys**: the current bindings; **Change…** rebinds one (see Hotkeys above), **Clear** empties Add selected text. Bindings set here are saved in `data/dictation-state.json` and override `config.yaml` until **Reset to config defaults**.
   - **Appearance**: Theme (System, Light or Dark) and the pill's recording and transcribing colours, with an optional glow on messages, shown in a live preview.
-- **Transcribe audio…** opens the transcription GUI. **Open settings folder** opens `~/Library/Application Support/snoozy-scribe/settings`. **Edit cleanup prompt…** opens your copy of the cleanup model's instructions, `settings/prompts/dictation-cleanup.md`, creating it from the built-in prompt the first time; edits apply on the next dictation. **Permissions…** opens the permissions window. **Launch at login** adds the app to System Settings → General → Login Items → Open at Login; if macOS asks for approval there, turn it on.
+- **Transcribe audio…** opens the transcription GUI. **Open settings folder** opens `~/Library/Application Support/snoozy-scribe/settings`. **Edit cleanup prompt…** opens your copy of the cleanup model's instructions, `settings/prompts/dictation-cleanup.md`, creating it from the built-in prompt the first time; edits apply on the next dictation. **Launch at login** adds the app to System Settings → General → Login Items → Open at Login; if macOS asks for approval there, turn it on.
 
 ## Config
 
