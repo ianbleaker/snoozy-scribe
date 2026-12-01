@@ -19,7 +19,6 @@ from snoozy_scribe.server.gateway import DISCOVERY_PATH, Gateway
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
-    logging.getLogger("httpx").setLevel(logging.WARNING)
     paths.ensure_user_dirs()
     gateway = Gateway(on_change=lambda state: logging.info("engine: %s", state))
     done = threading.Event()

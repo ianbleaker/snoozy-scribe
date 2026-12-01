@@ -33,6 +33,8 @@ from snoozy_scribe.server import models
 from snoozy_scribe.server.engine import Engine, EngineStartError, MemoryGuardError, kill_stale
 
 log = logging.getLogger(__name__)
+# httpx logs every proxied request at INFO, which would flood the app log.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 DISCOVERY_PATH = paths.USER_DIR / "server.json"
 DISCOVERY_VERSION = 1
