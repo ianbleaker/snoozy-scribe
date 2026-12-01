@@ -232,6 +232,11 @@ dictation:
   toggle_hotkey: ctrl+option+d
   # Optional hotkey (same format) for "Add selected text". Unset by default.
   # add_selection_hotkey: ctrl+option+v
+  # The Whisper and cleanup models load on first use (a dictation hotkey,
+  # a dictation from another app through the model server, or "Fix last
+  # dictation…"), and on wake or screen unlock, then unload after this many
+  # minutes with no use.
+  idle_minutes: 15
   # Whether to run the cleanup model after Whisper. false pastes the
   # regex-cleaned transcript as-is.
   cleanup: true
