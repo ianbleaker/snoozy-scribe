@@ -1,7 +1,10 @@
-"""Floating "Recording / Transcribing" pill near the bottom of the screen.
+"""The dictation pill: a glass capsule near the bottom of the screen.
 
-The same panel shows toasts and prompts at the top right, under the menu
-bar, where the user is looking after using the menu.
+Recording shows a glowing level bar with edge glows that follow the voice;
+transcribing shows a slow centre glow; neither has text. The same panel
+shows toasts and prompts at the top right, under the menu bar, where the
+user is looking after using the menu. Styled per the snoozy design
+language's snoozy-scribe section; colours come from AppearanceSettings.
 
 A borderless, non-activating panel that ignores the mouse, so it never takes
 focus and the paste still lands in the app being dictated into. All methods
@@ -13,35 +16,234 @@ from __future__ import annotations
 from collections.abc import Callable
 
 import AppKit
+import Quartz
 import rumps
 from PyObjCTools.AppHelper import callLater
 
-WIDTH = 220
-HEIGHT = 44
+from snoozy_scribe import cocoa_ui
+from snoozy_scribe.dictation import appearance as appearance_mod
+
+HEIGHT = 40
+RECORDING_WIDTH = 160
+TRANSCRIBING_WIDTH = 120
 BOTTOM_MARGIN = 90
 # Toasts sit under the menu bar's right end, near the app's menu-bar icon.
 TOP_RIGHT_MARGIN = 12
-BAR_X = 120
-BAR_WIDTH = 84
+BAR_WIDTH = 96
 BAR_HEIGHT = 6
+TEXT_PADDING = 20
 MESSAGE_SECONDS = 2.5
 MAX_MESSAGE_WIDTH = 560
 # RMS of normal speech sits around 0.02-0.15; this maps it onto the bar.
 LEVEL_GAIN = 8.0
+# The centre glow's pulse: half a ~1.6 s cycle each way.
+PULSE_SECONDS = 0.8
+HINT_MARKER = "Esc cancels"
 
 
-def _cg_color(r: float, g: float, b: float, a: float):
-    return AppKit.NSColor.colorWithSRGBRed_green_blue_alpha_(r, g, b, a).CGColor()
+def _reduce_motion() -> bool:
+    return bool(AppKit.NSWorkspace.sharedWorkspace().accessibilityDisplayShouldReduceMotion())
+
+
+def _radial(diameter: float) -> Quartz.CAGradientLayer:
+    glow = Quartz.CAGradientLayer.layer()
+    glow.setType_(Quartz.kCAGradientLayerRadial)
+    glow.setStartPoint_((0.5, 0.5))
+    glow.setEndPoint_((1.0, 1.0))
+    glow.setBounds_(((0, 0), (diameter, diameter)))
+    glow.setOpacity_(0)
+    return glow
+
+
+class Pill:
+    """One pill's views, reused by the Appearance section's preview.
+
+    `view` is the glass surface; size it with `layout(width)` after each
+    show_*. `restyle()` re-reads the colours.
+    """
+
+    def __init__(self, settings) -> None:
+        self._settings = settings
+        self.view = cocoa_ui.glass_view(HEIGHT / 2)
+        self.view.setFrame_(AppKit.NSMakeRect(0, 0, RECORDING_WIDTH, HEIGHT))
+        self.view.setAutoresizingMask_(AppKit.NSViewWidthSizable | AppKit.NSViewHeightSizable)
+        content = cocoa_ui.glass_content(self.view)
+        content.setWantsLayer_(True)
+        self._content = content
+        root = content.layer()
+        root.setCornerRadius_(HEIGHT / 2)
+        root.setMasksToBounds_(True)
+
+        self._left = _radial(HEIGHT * 2)
+        self._right = _radial(HEIGHT * 2)
+        self._centre = _radial(HEIGHT * 2.4)
+        self._track = Quartz.CALayer.layer()
+        self._track.setCornerRadius_(BAR_HEIGHT / 2)
+        self._bar = Quartz.CALayer.layer()
+        self._bar.setCornerRadius_(BAR_HEIGHT / 2)
+        self._bar.setAnchorPoint_((0, 0.5))
+        self._bar.setShadowOffset_((0, 0))
+        self._bar.setShadowRadius_(4)
+        self._bar.setShadowOpacity_(0.9)
+        for layer in (self._left, self._right, self._centre, self._track):
+            root.addSublayer_(layer)
+        self._track.addSublayer_(self._bar)
+
+        self._label = AppKit.NSTextField.labelWithString_("")
+        self._label.setAlignment_(AppKit.NSTextAlignmentCenter)
+        self._label.setLineBreakMode_(AppKit.NSLineBreakByTruncatingTail)
+        content.addSubview_(self._label)
+
+        self.mode: str | None = None
+        self._text = ""
+        self._level = 0.0
+        self.restyle()
+
+    # --- styling -------------------------------------------------------------
+
+    def _cg(self, color) -> object:
+        """A CGColor for `color` as it looks in this view's appearance."""
+        resolved = []
+        self.view.effectiveAppearance().performAsCurrentDrawingAppearance_(
+            lambda: resolved.append(color.colorUsingColorSpace_(AppKit.NSColorSpace.sRGBColorSpace()).CGColor())
+        )
+        return resolved[0]
+
+    def _glow_colors(self, color_id: str) -> list:
+        color = appearance_mod.color(color_id)
+        return [self._cg(color.colorWithAlphaComponent_(0.85)), self._cg(color.colorWithAlphaComponent_(0.0))]
+
+    def restyle(self) -> None:
+        cocoa_ui.retint_glass(self.view)
+        s = self._settings
+        recording = appearance_mod.color(s.recording_color)
+        Quartz.CATransaction.begin()
+        Quartz.CATransaction.setDisableActions_(True)
+        self._track.setBackgroundColor_(self._cg(AppKit.NSColor.tertiaryLabelColor()))
+        self._bar.setBackgroundColor_(self._cg(recording))
+        self._bar.setShadowColor_(self._cg(recording))
+        self._left.setColors_(self._glow_colors(s.recording_color))
+        self._right.setColors_(self._glow_colors(s.recording_color))
+        centre_id = s.transcribing_color if self.mode == "transcribing" else s.message_glow_color
+        self._centre.setColors_(self._glow_colors(centre_id))
+        Quartz.CATransaction.commit()
+        if self.mode == "text":
+            self._set_text(self._text)
+        self._show_centre(self.mode == "transcribing" or (self.mode == "text" and s.message_glow))
+
+    # --- modes ---------------------------------------------------------------
+
+    def show_recording(self) -> float:
+        """Switch to recording; returns the pill's width."""
+        self.mode = "recording"
+        self._label.setHidden_(True)
+        self._track.setHidden_(False)
+        self.restyle()
+        self.set_level(self._level)
+        return RECORDING_WIDTH
+
+    def show_transcribing(self) -> float:
+        self.mode = "transcribing"
+        self._label.setHidden_(True)
+        self._track.setHidden_(True)
+        self._left.setOpacity_(0)
+        self._right.setOpacity_(0)
+        self.restyle()
+        return TRANSCRIBING_WIDTH
+
+    def show_text(self, text: str) -> float:
+        self.mode = "text"
+        self._text = text
+        self._label.setHidden_(False)
+        self._track.setHidden_(True)
+        self._left.setOpacity_(0)
+        self._right.setOpacity_(0)
+        self.restyle()
+        width = min(self._label.intrinsicContentSize().width + 4, MAX_MESSAGE_WIDTH - 2 * TEXT_PADDING)
+        return width + 2 * TEXT_PADDING
+
+    def _set_text(self, text: str) -> None:
+        """Centred text; a trailing "Esc cancels…" hint is smaller and secondary."""
+        main, hint = text, ""
+        at = text.find(HINT_MARKER)
+        if at > 0:
+            main, hint = text[:at].rstrip() + " ", text[at:]
+        string = AppKit.NSMutableAttributedString.alloc().initWithString_attributes_(
+            main,
+            {
+                AppKit.NSFontAttributeName: AppKit.NSFont.systemFontOfSize_weight_(14, AppKit.NSFontWeightMedium),
+                AppKit.NSForegroundColorAttributeName: AppKit.NSColor.labelColor(),
+            },
+        )
+        if hint:
+            string.appendAttributedString_(
+                AppKit.NSAttributedString.alloc().initWithString_attributes_(
+                    hint,
+                    {
+                        AppKit.NSFontAttributeName: AppKit.NSFont.systemFontOfSize_(12),
+                        AppKit.NSForegroundColorAttributeName: AppKit.NSColor.secondaryLabelColor(),
+                    },
+                )
+            )
+        self._label.setAttributedStringValue_(string)
+
+    def _show_centre(self, on: bool) -> None:
+        self._centre.removeAnimationForKey_("pulse")
+        if not on:
+            self._centre.setOpacity_(0)
+            return
+        pulse = self.mode == "transcribing" and not _reduce_motion()
+        self._centre.setOpacity_(0.6)
+        if pulse:
+            animation = Quartz.CABasicAnimation.animationWithKeyPath_("opacity")
+            animation.setFromValue_(0.3)
+            animation.setToValue_(0.9)
+            animation.setDuration_(PULSE_SECONDS)
+            animation.setAutoreverses_(True)
+            animation.setRepeatCount_(float("inf"))
+            animation.setTimingFunction_(
+                Quartz.CAMediaTimingFunction.functionWithName_(Quartz.kCAMediaTimingFunctionEaseInEaseOut)
+            )
+            self._centre.addAnimation_forKey_(animation, "pulse")
+
+    def set_level(self, level: float) -> None:
+        """The voice level, 0..1 after gain: bar length and edge glow brightness."""
+        self._level = max(0.0, min(1.0, level))
+        if self.mode != "recording":
+            return
+        Quartz.CATransaction.begin()
+        Quartz.CATransaction.setDisableActions_(True)
+        self._bar.setBounds_(((0, 0), (self._level * BAR_WIDTH, BAR_HEIGHT)))
+        glow = 0.15 + 0.85 * self._level
+        self._left.setOpacity_(glow)
+        self._right.setOpacity_(glow)
+        Quartz.CATransaction.commit()
+
+    def layout(self, width: float) -> None:
+        """Place the layers and label for a pill `width` wide."""
+        Quartz.CATransaction.begin()
+        Quartz.CATransaction.setDisableActions_(True)
+        mid_y = HEIGHT / 2
+        self._left.setPosition_((0, mid_y))
+        self._right.setPosition_((width, mid_y))
+        self._centre.setPosition_((width / 2, mid_y))
+        self._track.setFrame_((((width - BAR_WIDTH) / 2, (HEIGHT - BAR_HEIGHT) / 2), (BAR_WIDTH, BAR_HEIGHT)))
+        self._bar.setPosition_((0, BAR_HEIGHT / 2))
+        Quartz.CATransaction.commit()
+        text_height = 20
+        self._label.setFrame_(
+            AppKit.NSMakeRect(TEXT_PADDING, (HEIGHT - text_height) / 2, width - 2 * TEXT_PADDING, text_height)
+        )
 
 
 class Overlay:
-    def __init__(self, level: Callable[[], float]) -> None:
+    def __init__(self, level: Callable[[], float], settings) -> None:
         self._level = level
         # rumps creates NSApplication only in run(); windows need it first.
         AppKit.NSApplication.sharedApplication()
         style = AppKit.NSWindowStyleMaskBorderless | AppKit.NSWindowStyleMaskNonactivatingPanel
         panel = AppKit.NSPanel.alloc().initWithContentRect_styleMask_backing_defer_(
-            AppKit.NSMakeRect(0, 0, WIDTH, HEIGHT), style, AppKit.NSBackingStoreBuffered, False
+            AppKit.NSMakeRect(0, 0, RECORDING_WIDTH, HEIGHT), style, AppKit.NSBackingStoreBuffered, False
         )
         panel.setLevel_(AppKit.NSFloatingWindowLevel)
         panel.setIgnoresMouseEvents_(True)
@@ -53,38 +255,27 @@ class Overlay:
         )
         panel.setOpaque_(False)
         panel.setBackgroundColor_(AppKit.NSColor.clearColor())
-        panel.setHasShadow_(True)
+        # The glass draws its own edge and shadow.
+        panel.setHasShadow_(False)
 
-        content = panel.contentView()
-        content.setWantsLayer_(True)
-        content.layer().setBackgroundColor_(_cg_color(0.1, 0.1, 0.1, 0.88))
-        content.layer().setCornerRadius_(HEIGHT / 2)
-
-        self._label = AppKit.NSTextField.labelWithString_("")
-        self._label.setTextColor_(AppKit.NSColor.whiteColor())
-        self._label.setFont_(AppKit.NSFont.systemFontOfSize_weight_(14, AppKit.NSFontWeightMedium))
-        self._label.setFrame_(AppKit.NSMakeRect(18, (HEIGHT - 20) / 2, BAR_X - 24, 20))
-        content.addSubview_(self._label)
-
-        self._track = AppKit.NSView.alloc().initWithFrame_(
-            AppKit.NSMakeRect(BAR_X, (HEIGHT - BAR_HEIGHT) / 2, BAR_WIDTH, BAR_HEIGHT)
-        )
-        self._track.setWantsLayer_(True)
-        self._track.layer().setBackgroundColor_(_cg_color(1, 1, 1, 0.18))
-        self._track.layer().setCornerRadius_(BAR_HEIGHT / 2)
-        content.addSubview_(self._track)
-        self._bar = AppKit.NSView.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, 0, BAR_HEIGHT))
-        self._bar.setWantsLayer_(True)
-        self._bar.layer().setBackgroundColor_(_cg_color(0.95, 0.3, 0.3, 1))
-        self._bar.layer().setCornerRadius_(BAR_HEIGHT / 2)
-        self._track.addSubview_(self._bar)
+        self._pill = Pill(settings)
+        self._pill.view.setFrame_(panel.contentView().bounds())
+        panel.contentView().addSubview_(self._pill.view)
+        settings.add_listener(self._restyle)
 
         self._panel = panel
-        self._timer = rumps.Timer(lambda _t: self._update_level(), 0.05)
+        self._timer = rumps.Timer(lambda _t: self._pill.set_level(self._level() * LEVEL_GAIN), 0.05)
         # Toast expiry via callLater: a rumps.Timer fires as soon as it starts.
         # Bumping the serial cancels a pending expiry.
         self._message_serial = 0
         self._message_showing = False
+
+    def _restyle(self) -> None:
+        self._pill.restyle()
+
+    def _size(self, width: float) -> None:
+        self._panel.setContentSize_((width, HEIGHT))
+        self._pill.layout(width)
 
     def _place(self, top_right: bool = False) -> None:
         screen = AppKit.NSScreen.mainScreen()
@@ -100,22 +291,6 @@ class Overlay:
             y = frame.origin.y + BOTTOM_MARGIN
         self._panel.setFrameOrigin_((x, y))
 
-    def _update_level(self) -> None:
-        width = min(1.0, self._level() * LEVEL_GAIN) * BAR_WIDTH
-        self._bar.setFrameSize_((width, BAR_HEIGHT))
-
-    def _set_width(self, width: float, label_width: float) -> None:
-        self._panel.setContentSize_((width, HEIGHT))
-        self._label.setFrame_(AppKit.NSMakeRect(18, (HEIGHT - 20) / 2, label_width, 20))
-
-    def _show_status(self, text: str, level_bar: bool) -> None:
-        self._end_message()
-        self._set_width(WIDTH, BAR_X - 24)
-        self._label.setStringValue_(text)
-        self._track.setHidden_(not level_bar)
-        self._place()
-        self._panel.orderFrontRegardless()
-
     def _end_message(self) -> None:
         self._message_serial += 1
         self._message_showing = False
@@ -126,10 +301,7 @@ class Overlay:
 
     def _show_text(self, text: str) -> None:
         self._end_message()
-        self._label.setStringValue_(text)
-        text_width = min(self._label.intrinsicContentSize().width + 4, MAX_MESSAGE_WIDTH - 36)
-        self._set_width(text_width + 36, text_width)
-        self._track.setHidden_(True)
+        self._size(self._pill.show_text(text))
         self._place(top_right=True)
         self._panel.orderFrontRegardless()
 
@@ -147,7 +319,8 @@ class Overlay:
             self._show_text(text)
 
     def show_recording(self) -> None:
-        self._show_status("● Recording", level_bar=True)
+        self._end_message()
+        self._size(self._pill.show_recording())
         self._place()
         self._panel.orderFrontRegardless()
         if not self._timer.is_alive():
@@ -155,7 +328,10 @@ class Overlay:
 
     def show_transcribing(self) -> None:
         self._timer.stop()
-        self._show_status("Transcribing…", level_bar=False)
+        self._end_message()
+        self._size(self._pill.show_transcribing())
+        self._place()
+        self._panel.orderFrontRegardless()
 
     def hide_status(self) -> None:
         """Hide the recording/transcribing pill, but let a toast finish."""
@@ -165,4 +341,5 @@ class Overlay:
     def hide(self) -> None:
         self._timer.stop()
         self._end_message()
+        self._pill.mode = None
         self._panel.orderOut_(None)

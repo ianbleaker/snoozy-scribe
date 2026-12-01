@@ -62,6 +62,12 @@ def resolve_model(value: object) -> tuple[object, JSONResponse | None]:
         repo = value
         if "/" not in repo or Path(repo).expanduser().exists():
             return value, None
+    if models.is_downloading(repo):
+        return repo, error(
+            503,
+            "model_not_downloaded",
+            f"{repo} is still downloading. Try again when the download in Settings finishes.",
+        )
     if not models.is_downloaded(repo):
         return repo, error(
             503,
