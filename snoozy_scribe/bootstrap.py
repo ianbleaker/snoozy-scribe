@@ -49,8 +49,8 @@ UV = RESOURCES_DIR / "uv"
 LOCK = APP_DIR / "requirements.runtime.lock"
 RUNTIME_ROOT = paths.DATA_DIR / "runtime"
 UV_CACHE_DIR = paths.DATA_DIR / "cache" / "uv"
-# The runtime folder (~350 MB) plus uv's wheel cache (~350 MB), with headroom.
-RUNTIME_SPACE = 800 * 1000**2
+# The runtime folder (~950 MB) plus uv's wheel cache (~1 GB), with headroom.
+RUNTIME_SPACE = 2500 * 1000**2
 
 # Sparkle's user-defaults keys; Info.plist turns automatic checks off until
 # the user chooses in the setup window.
