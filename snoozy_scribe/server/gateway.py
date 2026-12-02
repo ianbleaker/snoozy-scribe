@@ -1,7 +1,7 @@
 """The gateway other apps call: an OpenAI-compatible API that maps roles to
-models and proxies to the engine child. It listens on 127.0.0.1, or on every
-IPv4 interface with LAN access on (#112), when every request needs the API
-key.
+models and proxies to the engine child. It listens on 127.0.0.1 over plain
+HTTP. With LAN access on (#112) it also serves HTTPS to other devices on a
+second port (#133), and every request on either needs the API key.
 
 Clients find it through `<USER_DIR>/server.json` (falling back to the fixed
 port). A request's `model` may be a role (`chat`, `stt`, `tts`), which the
@@ -34,7 +34,7 @@ import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from snoozy_scribe.server import discovery, models, scribe_api
+from snoozy_scribe.server import bonjour, discovery, models, scribe_api
 from snoozy_scribe.server.errors import ScribeError
 from snoozy_scribe.server.engine import Engine, EngineStartError, MemoryGuardError
 from snoozy_scribe.server.transcription_jobs import TranscriptionJobs
@@ -269,6 +269,12 @@ def create_app(engine: Engine, dictate: Callable | None = None, api_key: str | N
 class Gateway:
     """The gateway server plus the engine it owns.
 
+    It always serves plain HTTP on 127.0.0.1 for this Mac's apps. With LAN
+    access on it also serves HTTPS on every IPv4 interface at `lan_port`,
+    with a certificate from certificate.py, advertised over Bonjour (#133).
+    Both listeners share one app, so the API key and endpoint switches apply
+    to both.
+
     on_change(engine_state) fires from any thread when the engine starts or
     stops; the caller marshals it to its UI thread. `dictate` is the app's
     dictation hook for /scribe/v1/dictations (None: not hosted by the app).
@@ -279,10 +285,14 @@ class Gateway:
         self.dictate = dictate
         self.engine = Engine(on_change=self._engine_changed)
         self.port: int | None = None
+        self.lan_port: int | None = None
         self.lan = False
+        self.lan_pin: str | None = None
+        self._lan_urls: list[str] = []
         self._app: FastAPI | None = None
-        self._server: uvicorn.Server | None = None
+        self._servers: list[uvicorn.Server] = []
         self._thread: threading.Thread | None = None
+        self._advertiser = bonjour.Advertiser()
 
     @property
     def running(self) -> bool:
@@ -294,10 +304,8 @@ class Gateway:
 
     @property
     def lan_urls(self) -> list[str]:
-        """The URLs other devices use; empty unless running with LAN access."""
+        """The HTTPS URLs other devices use; empty unless running with LAN access."""
         return list(self._lan_urls) if self.running and self.lan else []
-
-    _lan_urls: list[str] = []
 
     def set_api_key(self, key: str) -> None:
         """Swap the key without a restart; the middleware reads it per request."""
@@ -323,8 +331,7 @@ class Gateway:
             probe.settimeout(0.5)
             return probe.connect_ex(("127.0.0.1", port)) == 0
 
-    def _bind(self) -> socket.socket:
-        wanted = models.port()
+    def _bind(self, wanted: int, host: str) -> socket.socket:
         for port in (wanted, 0):
             if port and self._loopback_taken(port):
                 log.warning("model server: port %d in use on this Mac, using a free port", port)
@@ -332,7 +339,7 @@ class Gateway:
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
-                sock.bind(("0.0.0.0" if self.lan else "127.0.0.1", port))
+                sock.bind((host, port))
             except OSError as e:
                 sock.close()
                 if port == 0:
@@ -344,52 +351,104 @@ class Gateway:
 
     def _write_discovery(self) -> None:
         if self.lan and self._app is not None:
-            discovery.write(self.url, self.engine.pid, api_key=self._app.state.api_key, lan_urls=self._lan_urls)
+            discovery.write(
+                self.url,
+                self.engine.pid,
+                api_key=self._app.state.api_key,
+                lan_urls=self._lan_urls,
+                lan_pin=self.lan_pin,
+            )
         else:
             discovery.write(self.url, self.engine.pid)
 
-    def start(self) -> str:
-        """Start serving on a background thread; returns the base URL."""
-        if self.running:
-            return self.url
-        discovery.clear_stale()
-        self.lan = models.lan_access()
-        sock = self._bind()
-        self.port = sock.getsockname()[1]
-        self._lan_urls = discovery.lan_urls(self.port) if self.lan else []
-        self._app = create_app(self.engine, self.dictate, models.ensure_api_key() if self.lan else None)
+    def _lan_listener(self) -> tuple[socket.socket, uvicorn.Config]:
+        """Bind the HTTPS socket and set up its certificate. Raises OSError."""
+        sock = self._bind(models.lan_port(), "0.0.0.0")
+        try:
+            from snoozy_scribe.server import certificate
+
+            hosts = discovery.lan_hosts()
+            cert, key = certificate.ensure(*hosts)
+            self.lan_pin = certificate.pin()
+        except Exception as e:
+            sock.close()
+            log.exception("model server: couldn't set up the HTTPS certificate")
+            raise OSError(f"couldn't set up the HTTPS certificate: {e}") from e
+        self.lan_port = sock.getsockname()[1]
+        self._lan_urls = discovery.lan_urls(self.lan_port, hosts)
         config = uvicorn.Config(
             self._app,
             log_level="warning",
             timeout_graceful_shutdown=3,
+            # The loopback server owns the app's lifespan (its httpx client).
+            lifespan="off",
+            ssl_certfile=str(cert),
+            ssl_keyfile=str(key),
         )
-        self._server = uvicorn.Server(config)
+        # Swap in a context truststore can't break; serve() skips load() once loaded.
+        config.load()
+        config.ssl = certificate.server_context(cert, key)
+        return sock, config
+
+    def start(self) -> str:
+        """Start serving on a background thread; returns the local base URL."""
+        if self.running:
+            return self.url
+        discovery.clear_stale()
+        self.lan = models.lan_access()
+        self._app = create_app(self.engine, self.dictate, models.ensure_api_key() if self.lan else None)
+        sock = self._bind(models.port(), "127.0.0.1")
+        self.port = sock.getsockname()[1]
+        listeners = [
+            (sock, uvicorn.Config(self._app, log_level="warning", timeout_graceful_shutdown=3)),
+        ]
+        if self.lan:
+            try:
+                listeners.append(self._lan_listener())
+            except OSError:
+                sock.close()
+                self.port = None
+                raise
+        self._servers = [uvicorn.Server(config) for _sock, config in listeners]
+        socks = [sock for sock, _config in listeners]
         self._thread = threading.Thread(
-            target=self._serve, args=(self._server, sock), name="model-gateway", daemon=True
+            target=self._serve, args=(self._servers, socks), name="model-gateway", daemon=True
         )
         self._thread.start()
         self._write_discovery()
-        log.info("model server: gateway listening on %s%s", self.url, " and the local network" if self.lan else "")
+        if self.lan:
+            self._advertiser.start(
+                self.lan_port, {"version": str(discovery.DISCOVERY_VERSION), "tls": "1", "pin": self.lan_pin}
+            )
+            log.info("model server: gateway listening on %s and %s", self.url, ", ".join(self._lan_urls))
+        else:
+            log.info("model server: gateway listening on %s", self.url)
         return self.url
 
-    def _serve(self, server: uvicorn.Server, sock: socket.socket) -> None:
+    @staticmethod
+    def _serve(servers: list[uvicorn.Server], socks: list[socket.socket]) -> None:
+        async def serve_all() -> None:
+            await asyncio.gather(*(server.serve(sockets=[sock]) for server, sock in zip(servers, socks)))
+
         try:
-            server.run(sockets=[sock])
+            asyncio.run(serve_all())
         except BaseException:
             log.exception("model server: gateway stopped with an error")
         finally:
-            sock.close()
+            for sock in socks:
+                sock.close()
 
     def stop(self) -> None:
         """Stop serving, stop the engine and remove server.json. Idempotent."""
-        server, thread = self._server, self._thread
-        self._server = self._thread = None
-        if server is not None:
+        servers, thread = self._servers, self._thread
+        self._servers, self._thread = [], None
+        self._advertiser.stop()
+        for server in servers:
             server.should_exit = True
         if thread is not None:
             thread.join(timeout=5)
         self.engine.shutdown()
         discovery.remove()
-        if server is not None:
+        if servers:
             log.info("model server: gateway stopped")
-        self.port = None
+        self.port = self.lan_port = None

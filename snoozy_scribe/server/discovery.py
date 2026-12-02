@@ -22,17 +22,26 @@ DISCOVERY_PATH = paths.USER_DIR / "server.json"
 DISCOVERY_VERSION = 1
 
 
-def write(url: str, engine_pid: int | None, api_key: str | None = None, lan_urls: list[str] | None = None) -> None:
+def write(
+    url: str,
+    engine_pid: int | None,
+    api_key: str | None = None,
+    lan_urls: list[str] | None = None,
+    lan_pin: str | None = None,
+) -> None:
     """Atomically (re)write server.json: clients may read it at any moment.
 
-    `api_key` and `lan_urls` are written only while LAN access is on. The
-    file is 0600, since it can hold the key.
+    `api_key`, `lan_urls` and `lan_pin` (the HTTPS certificate's key pin,
+    #133) are written only while LAN access is on. The file is 0600, since
+    it can hold the key.
     """
     info = {"version": DISCOVERY_VERSION, "url": url, "pid": os.getpid(), "engine_pid": engine_pid}
     if api_key is not None:
         info["api_key"] = api_key
     if lan_urls is not None:
         info["lan_urls"] = lan_urls
+    if lan_pin is not None:
+        info["lan_pin"] = lan_pin
     DISCOVERY_PATH.parent.mkdir(parents=True, exist_ok=True)
     tmp = DISCOVERY_PATH.with_name(f".{DISCOVERY_PATH.name}.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(info, indent=2) + "\n")
@@ -40,17 +49,17 @@ def write(url: str, engine_pid: int | None, api_key: str | None = None, lan_urls
     tmp.replace(DISCOVERY_PATH)
 
 
-def lan_urls(port: int) -> list[str]:
-    """URLs another device on the network can use: this Mac's .local name
-    (stable across DHCP changes), then its primary IPv4 address, since not
-    every client resolves .local. Either is skipped when it can't be found."""
-    urls = []
+def lan_hosts() -> tuple[list[str], list[str]]:
+    """This Mac's names and addresses on the network: its .local name (stable
+    across DHCP changes) and its primary IPv4 address, since not every client
+    resolves .local. Either is left out when it can't be found."""
+    names, ips = [], []
     try:
         name = subprocess.run(
             ["scutil", "--get", "LocalHostName"], capture_output=True, text=True, timeout=2
         ).stdout.strip()
         if name:
-            urls.append(f"http://{name}.local:{port}")
+            names.append(f"{name}.local")
     except (OSError, subprocess.SubprocessError):
         pass
     try:
@@ -59,10 +68,16 @@ def lan_urls(port: int) -> list[str]:
             sock.connect(("192.0.2.1", 9))
             address = sock.getsockname()[0]
         if not address.startswith("127."):
-            urls.append(f"http://{address}:{port}")
+            ips.append(address)
     except OSError:
         pass
-    return urls
+    return names, ips
+
+
+def lan_urls(port: int, hosts: tuple[list[str], list[str]]) -> list[str]:
+    """The HTTPS URLs another device uses, .local name first."""
+    names, ips = hosts
+    return [f"https://{host}:{port}" for host in (*names, *ips)]
 
 
 def remove() -> None:

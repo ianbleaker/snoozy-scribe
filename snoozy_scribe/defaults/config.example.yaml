@@ -296,11 +296,15 @@ transcript_cleanup:
 # don't use it.
 server:
   enabled: false
-  # Let other devices on the network reach the server. Every request then
-  # needs the API key shown in Settings › Model Server (also api_key in
-  # server.json), this Mac's own apps included, and traffic is plain HTTP.
-  # Access in Settings overrides this.
+  # Let other devices on the network reach the server, over HTTPS on
+  # lan_port with a self-signed certificate, advertised over Bonjour as
+  # _snoozy-scribe._tcp. Every request then needs the API key shown in
+  # Settings › Model Server (also api_key in server.json), this Mac's own
+  # apps included. Access in Settings overrides this.
   lan_access: false
+  # The HTTPS port other devices use (default: port + 1). This Mac's apps
+  # keep using plain HTTP on port. A taken port falls back to a free one.
+  # lan_port: 52711
   # Turn individual endpoints off; they answer 403 and their models never
   # load. All on by default. Settings › Model Server overrides these.
   # endpoints:

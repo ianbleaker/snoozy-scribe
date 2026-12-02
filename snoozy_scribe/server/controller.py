@@ -65,6 +65,10 @@ class ServerController:
     def api_key(self) -> str | None:
         return models.api_key()
 
+    def lan_pin(self) -> str | None:
+        """The HTTPS certificate's key pin, while running with LAN access."""
+        return self._gateway.lan_pin if self.running and self._gateway.lan else None
+
     def add_listener(self, fn: Callable[[], None]) -> None:
         self._listeners.append(fn)
 

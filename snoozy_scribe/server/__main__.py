@@ -31,6 +31,8 @@ def main() -> None:
     signal.signal(signal.SIGINT, lambda *_: done.set())
     url = gateway.start()
     print(f"model server at {url} (discovery file {DISCOVERY_PATH}); Ctrl-C to stop", flush=True)
+    if gateway.lan_urls:
+        print(f"other devices: {', '.join(gateway.lan_urls)} (pin {gateway.lan_pin})", flush=True)
     try:
         while not done.wait(0.5):
             pass

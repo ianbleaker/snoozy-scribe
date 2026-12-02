@@ -89,6 +89,15 @@ def port() -> int:
         return DEFAULT_PORT
 
 
+def lan_port() -> int:
+    """The HTTPS port other devices use with LAN access on (#133): config
+    `lan_port`, else the port after `port`."""
+    try:
+        return int(server_config().get("lan_port", port() + 1))
+    except (TypeError, ValueError):
+        return port() + 1
+
+
 def idle_minutes() -> float:
     """Idle time before the engine stops. SNOOZY_SERVER_IDLE_MINUTES overrides config (testing)."""
     for value in (os.environ.get("SNOOZY_SERVER_IDLE_MINUTES"), server_config().get("idle_minutes")):
