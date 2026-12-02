@@ -27,9 +27,7 @@ from pathlib import Path
 import rumps
 from PyObjCTools.AppHelper import callAfter
 
-from snoozy_scribe import identity, paths
-from snoozy_scribe.login_item import login_item_enabled, set_login_item
-from snoozy_scribe.settings_store import effective_config
+from snoozy_scribe import identity, paths, settings_store
 from snoozy_scribe.dictation import updater
 from snoozy_scribe.dictation.appearance import AppearanceSettings
 from snoozy_scribe.dictation.context import context_line, frontmost_context
@@ -39,9 +37,11 @@ from snoozy_scribe.dictation.hotkeys import HotkeyTap
 from snoozy_scribe.dictation.permissions import all_granted, running_as_bundle
 from snoozy_scribe.dictation.recorder import SAMPLE_RATE, Recorder
 from snoozy_scribe.dictation.vocab_state import VocabState, get_selected_vocabularies, set_vocabulary_selected
+from snoozy_scribe.login_item import login_item_enabled, set_login_item
 from snoozy_scribe.server.controller import ServerController
 from snoozy_scribe.server.errors import AudioTooLong, BadAudio, DictationUnavailable
 from snoozy_scribe.server.download import Downloader
+from snoozy_scribe.settings_store import effective_config
 from snoozy_scribe.transcribe_window import TranscribeWindow
 from snoozy_scribe.vocabulary import (
     VocabularyParseError,
@@ -59,6 +59,8 @@ log = logging.getLogger("dictate")
 # other apps through the model server) load them too, but report a failure
 # to their caller.
 MODEL_ITEM_KINDS = {"clip", "fix", "load"}
+# Settings changed a model: drop the loaded ones so the next item loads the new ones.
+UNLOAD_ITEM = "unload"
 # Longest dictation the model server accepts: a long clip would hold up
 # hotkey dictation queued behind it.
 API_MAX_SECONDS = 300
@@ -176,6 +178,7 @@ class DictateApp(rumps.App):
         # Control thread only: None, "hold" or "toggle".
         self._mode: str | None = None
         self._vocab_names: list[str] | None = None
+        settings_store.add_listener(self._settings_changed)
 
         self._status_item = rumps.MenuItem(STATUS_LABELS["idle"])
         self._vocab_menu = rumps.MenuItem("Vocabulary")
@@ -621,6 +624,10 @@ class DictateApp(rumps.App):
                     callAfter(self._set_status, "idle")
                 continue
             try:
+                if kind == UNLOAD_ITEM:
+                    if self._models == "ready" and not self._recorder.recording:
+                        self._unload_models()
+                    continue
                 if kind in MODEL_ITEM_KINDS and not self._ensure_loaded(show_status=kind in ("load", "fix")):
                     continue
                 if kind == "fix":
@@ -637,6 +644,36 @@ class DictateApp(rumps.App):
                 # status, and an API dictation never touches it.
                 if kind != "api" and not self._recorder.recording and self._clips.empty():
                     callAfter(self._set_status, self._resting_status())
+
+    @staticmethod
+    def _model_choices(config: dict) -> tuple:
+        """What decides which models dictation loads."""
+        dictation = config.get("dictation") or {}
+        return (
+            dictation.get("whisper_model") or config.get("whisper_model"),
+            bool(dictation.get("cleanup", True)),
+            dictation.get("cleanup_model"),
+            config.get("language"),
+        )
+
+    def _settings_changed(self) -> None:
+        """Apply Settings › Dictation choices live. Main thread."""
+        try:
+            config = effective_config()
+        except SystemExit as e:
+            log.warning("settings: ignoring change, config unreadable: %s", e)
+            return
+        old_models = self._model_choices(self._config)
+        self._config = config
+        dictation = config.get("dictation") or {}
+        self._idle_seconds = 60 * float(dictation.get("idle_minutes", 15))
+        self._app_context = bool(dictation.get("app_context", True))
+        size = int(dictation.get("history_size", 20))
+        if size != self._history.maxlen:
+            self._history = deque(self._history, maxlen=size)
+            self._rebuild_history()
+        if self._model_choices(config) != old_models:
+            self._clips.put((UNLOAD_ITEM, None, None))
 
     def _resting_status(self) -> str:
         return "ready" if self._models == "ready" else "idle"
