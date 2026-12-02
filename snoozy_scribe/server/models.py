@@ -2,8 +2,8 @@
 
 Clients name a role (`chat`, `stt`, `tts`) instead of a model; `assigned()`
 maps it to a Hugging Face repo. Engine models live in the Hugging Face hub
-cache shared with other MLX tools, not in data/models (dictation's own
-folder). Nothing here downloads: a role whose model isn't cached is reported
+cache shared with other MLX tools (snoozy_scribe.models.cache_dir), like
+every other model the app uses. Nothing here downloads: a role whose model isn't cached is reported
 as such and the gateway refuses it.
 
 Config is read on every call, so edits to config.yaml's `server:` section
@@ -21,6 +21,7 @@ from pathlib import Path
 from snoozy_scribe import paths
 from snoozy_scribe.config import load_config
 from snoozy_scribe.dictation.state import load_state
+from snoozy_scribe.models import cache_complete, cache_dir, repo_folder  # noqa: F401 (re-exported)
 
 log = logging.getLogger(__name__)
 
@@ -189,18 +190,6 @@ def assigned(role: str) -> str | None:
     return default_model(role)
 
 
-def cache_dir() -> tuple[Path, str]:
-    """The hub cache engine models load from, and where that choice came from."""
-    configured = server_config().get("model_cache_dir")
-    if configured:
-        return paths.resolve(configured), "server.model_cache_dir"
-    if os.environ.get("HF_HUB_CACHE"):
-        return Path(os.environ["HF_HUB_CACHE"]).expanduser(), "HF_HUB_CACHE"
-    if os.environ.get("HF_HOME"):
-        return Path(os.environ["HF_HOME"]).expanduser() / "hub", "HF_HOME"
-    return Path.home() / ".cache/huggingface/hub", "default"
-
-
 # Repos the app is downloading right now (Settings › Models).
 _downloading: set[str] = set()
 _downloading_lock = threading.Lock()
@@ -221,28 +210,9 @@ def is_downloading(repo: str) -> bool:
         return repo in _downloading
 
 
-def repo_folder(repo: str) -> Path:
-    """The repo's folder in the hub cache (it may not exist)."""
-    return cache_dir()[0] / ("models--" + repo.replace("/", "--"))
-
-
 def is_downloaded(repo: str) -> bool:
-    """Whether the repo is fully in the cache.
-
-    config.json lands early, so a download in progress, or a cancelled one
-    (its blobs/<hash>.<random>.incomplete files are left to resume from),
-    doesn't count. A resumed download can leave an empty .incomplete beside
-    its finished blob, so only one whose blob is missing counts.
-    """
-    from huggingface_hub import try_to_load_from_cache
-
-    if is_downloading(repo):
-        return False
-    found = try_to_load_from_cache(repo, "config.json", cache_dir=cache_dir()[0])
-    if not isinstance(found, str):
-        return False
-    blobs = repo_folder(repo) / "blobs"
-    return not any(not (blobs / part.name.split(".")[0]).exists() for part in blobs.glob("*.incomplete"))
+    """Whether the repo is fully in the cache and not being downloaded."""
+    return not is_downloading(repo) and cache_complete(repo)
 
 
 # Remote sizes by repo, for this session; only successes are kept.

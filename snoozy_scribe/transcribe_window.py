@@ -24,15 +24,12 @@ from PyObjCTools.AppHelper import callAfter
 
 from snoozy_scribe import cocoa_ui, identity, paths
 from snoozy_scribe.audio_input import AUDIO_EXTENSIONS, InputError, InputKind, detect_input
+from snoozy_scribe.models import WHISPER_CHOICES
 from snoozy_scribe.transcribe_runner import TranscribeRun, build_argv, traceback_from
 
 
 # (label, --model repo).
-MODELS = [
-    ("q4", "mlx-community/whisper-large-v3-turbo-q4"),
-    ("turbo", "mlx-community/whisper-large-v3-turbo"),
-    ("large-v3", "mlx-community/whisper-large-v3-mlx"),
-]
+MODELS = WHISPER_CHOICES
 
 WINDOW_WIDTH = 760
 MIN_WIDTH = 560
