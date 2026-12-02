@@ -14,6 +14,11 @@
 # certificate is never trusted anywhere, so it's looked up without -v.
 set -eu
 
+# The app's floor. clang otherwise targets the build machine's macOS, and
+# a binary's minos is the oldest macOS that will load it.
+MIN_MACOS=15.0
+export MACOSX_DEPLOYMENT_TARGET="$MIN_MACOS"
+
 PACKAGING_DIR=$(cd "$(dirname "$0")" && pwd)
 REPO_DIR=$(dirname "$PACKAGING_DIR")
 . "$PACKAGING_DIR/fetch.sh"
@@ -130,7 +135,7 @@ echo "Compiling bytecode"
 # fails rather than shipping the system accent and fallback colours.
 echo "Compiling the asset catalog"
 xcrun actool "$REPO_DIR/snoozy_scribe/defaults/Assets.xcassets" --compile "$RES" \
-    --platform macosx --minimum-deployment-target 15.0 --app-icon none \
+    --platform macosx --minimum-deployment-target "$MIN_MACOS" --app-icon none \
     --output-partial-info-plist /dev/null >/dev/null \
     || { echo "error: actool failed; the release build needs full Xcode (sudo xcode-select -s /Applications/Xcode.app)" >&2; exit 1; }
 
@@ -153,6 +158,8 @@ cat > "$CONTENTS/Info.plist" <<EOF
     <string>$VERSION</string>
     <key>CFBundleVersion</key>
     <string>$BUILD_NUMBER</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>$MIN_MACOS</string>
     <key>LSUIElement</key>
     <true/>
     <key>NSAccentColorName</key>
@@ -192,6 +199,20 @@ echo "Thinning universal binaries to arm64"
 machos "$CONTENTS" 'Mach-O universal' | while IFS= read -r f; do
     lipo "$f" -thin arm64 -output "$f.thin" && mv -f "$f.thin" "$f"
 done
+
+# Every Mach-O must load on the floor: the two compiled here and the
+# downloaded Python, uv, Sparkle and wheels alike.
+echo "Checking every binary loads on macOS $MIN_MACOS"
+too_new=$(machos "$CONTENTS" 'Mach-O' | while IFS= read -r f; do
+    minos=$(vtool -show-build "$f" 2>/dev/null | awk '$1 == "minos" { print $2; exit }')
+    [ -n "$minos" ] && [ "$(printf '%s\n%s\n' "$minos" "$MIN_MACOS" | sort -t. -k1,1n -k2,2n | tail -1)" != "$MIN_MACOS" ] \
+        && echo "  $minos ${f#"$APP/"}"
+done)
+if [ -n "$too_new" ]; then
+    echo "error: these need a macOS newer than $MIN_MACOS:" >&2
+    echo "$too_new" >&2
+    exit 1
+fi
 
 # 10. Sign inside-out, by SHA-1, never --deep, no hardened runtime: every
 # Mach-O file under Resources (found by content, not extension), Sparkle's
