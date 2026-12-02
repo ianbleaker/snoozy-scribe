@@ -205,8 +205,10 @@ done
 echo "Checking every binary loads on macOS $MIN_MACOS"
 too_new=$(machos "$CONTENTS" 'Mach-O' | while IFS= read -r f; do
     minos=$(vtool -show-build "$f" 2>/dev/null | awk '$1 == "minos" { print $2; exit }')
-    [ -n "$minos" ] && [ "$(printf '%s\n%s\n' "$minos" "$MIN_MACOS" | sort -t. -k1,1n -k2,2n | tail -1)" != "$MIN_MACOS" ] \
-        && echo "  $minos ${f#"$APP/"}"
+    # An if, not &&: the loop's status is the substitution's, under set -e.
+    if [ -n "$minos" ] && [ "$(printf '%s\n%s\n' "$minos" "$MIN_MACOS" | sort -t. -k1,1n -k2,2n | tail -1)" != "$MIN_MACOS" ]; then
+        echo "  $minos ${f#"$APP/"}"
+    fi
 done)
 if [ -n "$too_new" ]; then
     echo "error: these need a macOS newer than $MIN_MACOS:" >&2
