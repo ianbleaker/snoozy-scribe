@@ -14,13 +14,14 @@ from __future__ import annotations
 
 import logging
 import os
+import secrets
 import subprocess
 import threading
 from pathlib import Path
 
 from snoozy_scribe import paths
 from snoozy_scribe.config import load_config
-from snoozy_scribe.dictation.state import load_state
+from snoozy_scribe.dictation.state import load_state, update_state
 from snoozy_scribe.models import cache_complete, cache_dir, repo_folder  # noqa: F401 (re-exported)
 
 log = logging.getLogger(__name__)
@@ -106,6 +107,40 @@ def allow_over_memory() -> bool:
     if "allow_over_memory" in state:
         return bool(state["allow_over_memory"])
     return server_config().get("allow_over_memory") is True
+
+
+def lan_access() -> bool:
+    """Whether other devices may reach the gateway: Settings choice > config.yaml > no."""
+    state = server_state()
+    if "lan_access" in state:
+        return bool(state["lan_access"])
+    return server_config().get("lan_access") is True
+
+
+def _save_server(**changes) -> None:
+    saved = server_state()
+    saved.update(changes)
+    update_state(server=saved)
+
+
+def api_key() -> str | None:
+    """The LAN API key, or None before the first LAN start."""
+    key = server_state().get("api_key")
+    return key if isinstance(key, str) and key else None
+
+
+def ensure_api_key() -> str:
+    """The API key, generated and saved the first time it's needed."""
+    key = api_key()
+    if key is None:
+        key = regenerate_api_key()
+    return key
+
+
+def regenerate_api_key() -> str:
+    key = secrets.token_urlsafe(32)
+    _save_server(api_key=key)
+    return key
 
 
 def added(role: str) -> list[str]:
