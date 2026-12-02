@@ -314,10 +314,11 @@ class Gateway:
 
     @staticmethod
     def _loopback_taken(port: int) -> bool:
-        """Whether something already listens on 127.0.0.1:`port`. macOS lets a
-        0.0.0.0 bind with SO_REUSEADDR share a port another process holds on
-        127.0.0.1 (the other build's gateway), and local clients would then
-        reach that one, so a LAN bind checks first."""
+        """Whether something already listens on 127.0.0.1:`port`. With
+        SO_REUSEADDR, macOS lets a 0.0.0.0 bind share a port another process
+        holds on 127.0.0.1, and a 127.0.0.1 bind share one held on 0.0.0.0
+        (the other build's gateway, with or without LAN access); clients
+        would then reach the wrong server, so every bind checks first."""
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
             probe.settimeout(0.5)
             return probe.connect_ex(("127.0.0.1", port)) == 0
@@ -325,7 +326,7 @@ class Gateway:
     def _bind(self) -> socket.socket:
         wanted = models.port()
         for port in (wanted, 0):
-            if self.lan and port and self._loopback_taken(port):
+            if port and self._loopback_taken(port):
                 log.warning("model server: port %d in use on this Mac, using a free port", port)
                 continue
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
