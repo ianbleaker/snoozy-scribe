@@ -14,6 +14,7 @@ serialized. UI changes from other threads go through `callAfter`.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import logging
 import queue
 import shutil
@@ -32,13 +33,13 @@ from snoozy_scribe.dictation import updater
 from snoozy_scribe.dictation.appearance import AppearanceSettings
 from snoozy_scribe.dictation.context import context_line, frontmost_context
 from snoozy_scribe.dictation.clipboard import copy_selection, paste_text, secure_input_active, set_clipboard_text
-from snoozy_scribe.dictation.hotkey_bindings import HotkeyBindings, config_hotkeys
+from snoozy_scribe.dictation.hotkey_bindings import HotkeyBindings, config_hotkeys, hotkey_dictation_enabled
 from snoozy_scribe.dictation.hotkeys import HotkeyTap
 from snoozy_scribe.dictation.permissions import all_granted, running_as_bundle
 from snoozy_scribe.dictation.recorder import SAMPLE_RATE, Recorder
-from snoozy_scribe.dictation.state import load_state, update_state
 from snoozy_scribe.dictation.vocab_state import VocabState, get_selected_vocabularies, set_vocabulary_selected
 from snoozy_scribe.server.controller import ServerController
+from snoozy_scribe.server.errors import AudioTooLong, BadAudio, DictationUnavailable
 from snoozy_scribe.server.download import Downloader
 from snoozy_scribe.transcribe_window import TranscribeWindow
 from snoozy_scribe.vocabulary import (
@@ -52,12 +53,22 @@ from snoozy_scribe.vocabulary import (
 
 log = logging.getLogger("dictate")
 
+# Worker queue item kinds that need the models loaded first. "load" only
+# loads them (a hotkey press, wake or unlock). "api" items (dictations from
+# other apps through the model server) load them too, but report a failure
+# to their caller.
+MODEL_ITEM_KINDS = {"clip", "fix", "load"}
+# Longest dictation the model server accepts: a long clip would hold up
+# hotkey dictation queued behind it.
+API_MAX_SECONDS = 300
+
 APP_BUNDLE_ID = identity.BUNDLE_ID
 # Shown in messages, with ~ for the home folder.
 LOG_PATH_DISPLAY = f"~/{identity.LOG_PATH.relative_to(Path.home())}"
 
-TITLES = {"loading": "✎…", "ready": "✎", "recording": "●", "transcribing": "✎⋯"}
+TITLES = {"idle": "✎", "loading": "✎…", "ready": "✎", "recording": "●", "transcribing": "✎⋯"}
 STATUS_LABELS = {
+    "idle": "Ready (models load on use)",
     "loading": "Loading models…",
     "ready": "Ready",
     "recording": "Recording…",
@@ -190,14 +201,18 @@ def set_login_item(enabled: bool) -> str | None:
 
 class DictateApp(rumps.App):
     def __init__(self, config: dict) -> None:
-        super().__init__(identity.APP_NAME, title=TITLES["loading"], quit_button="Quit")
+        super().__init__(identity.APP_NAME, title=TITLES["idle"], quit_button="Quit")
         self._config = config
         dictation = config.get("dictation") or {}
         # Theme and glass apply before any window or the pill exists.
         self._appearance = AppearanceSettings()
         self._recorder = Recorder()
         self._vocab = VocabState(notify=lambda m: callAfter(notify, m))
-        self._ready = False
+        # Worker thread writes; others only read. "unloaded", "loading" or "ready".
+        self._models = "unloaded"
+        self._settings = None
+        self._cleaner = None
+        self._idle_seconds = 60 * float(dictation.get("idle_minutes", 15))
         self._app_context = bool(dictation.get("app_context", True))
         self._context: dict | None = None
         # Newest first: dicts with raw, clean, used_fallback. Memory only.
@@ -207,13 +222,13 @@ class DictateApp(rumps.App):
         self._mode: str | None = None
         self._vocab_names: list[str] | None = None
 
-        self._status_item = rumps.MenuItem(STATUS_LABELS["loading"])
+        self._status_item = rumps.MenuItem(STATUS_LABELS["idle"])
         self._vocab_menu = rumps.MenuItem("Vocabulary")
         self._history_menu = rumps.MenuItem("History")
         self._login_item = rumps.MenuItem("Launch at login", callback=self._toggle_login)
         self._login_item.state = login_item_enabled()
         # Model server for other apps (snoozy_scribe/server/).
-        self._server = ServerController(notify=notify)
+        self._server = ServerController(notify=notify, dictate=self.dictate_api)
         # Settings › Models downloads; one child process at a time.
         self._downloader = Downloader()
         self._server_item = rumps.MenuItem("Model server", callback=self._toggle_server)
@@ -266,15 +281,15 @@ class DictateApp(rumps.App):
         threading.Thread(target=self._worker_loop, name="dictate-worker", daemon=True).start()
         self._tap = HotkeyTap(
             config_hotkeys(config)["hotkey"],
-            on_hold_start=lambda: self._control.put(("start", None)),
-            on_hold_end=lambda valid: self._control.put(("stop", valid)),
+            on_hold_start=lambda: self._hotkey_event("start", None),
+            on_hold_end=lambda valid: self._hotkey_event("stop", valid),
         )
         # Applies config.yaml's bindings plus saved overrides to the tap.
         self._bindings = HotkeyBindings(
             config,
             self._tap,
             handlers={
-                "toggle_hotkey": lambda: self._control.put(("toggle", None)),
+                "toggle_hotkey": lambda: self._hotkey_event("toggle", None),
                 "add_selection_hotkey": lambda: callAfter(self._add_selection),
             },
             can_capture=self._hotkey_refusal,
@@ -293,6 +308,7 @@ class DictateApp(rumps.App):
         # model download. The notification center holds its observer weakly,
         # so keep a reference.
         import AppKit
+        import Foundation
 
         from snoozy_scribe import cocoa_ui
 
@@ -302,6 +318,16 @@ class DictateApp(rumps.App):
         )
         self._server.add_listener(self._refresh_server_menu)
         self._server.launch()
+
+        # Preload the models on wake and screen unlock, when the user is about
+        # to need them. Both centers hold observers weakly.
+        self._preload_observer = cocoa_ui.ActionTarget(lambda _n: self._preload())
+        AppKit.NSWorkspace.sharedWorkspace().notificationCenter().addObserver_selector_name_object_(
+            self._preload_observer, "perform:", AppKit.NSWorkspaceDidWakeNotification, None
+        )
+        Foundation.NSDistributedNotificationCenter.defaultCenter().addObserver_selector_name_object_(
+            self._preload_observer, "perform:", "com.apple.screenIsUnlocked", None
+        )
 
     # --- UI (main thread) --------------------------------------------------
 
@@ -517,7 +543,7 @@ class DictateApp(rumps.App):
             self._settings_window = SettingsWindow(
                 [
                     ModelsSection(self._server, self._downloader),
-                    HotkeysSection(self._bindings),
+                    HotkeysSection(self._bindings, self._config),
                     AppearanceSection(self._appearance),
                     PermissionsSection(tap_active=lambda: self._tap.active, can_relaunch=running_as_bundle()),
                 ]
@@ -541,6 +567,21 @@ class DictateApp(rumps.App):
         sender.state = login_item_enabled()
         if error:
             rumps.alert(title="Launch at login", message=error)
+
+    def _hotkey_dictation_on(self) -> bool:
+        return hotkey_dictation_enabled(self._config)
+
+    def _hotkey_event(self, kind: str, valid) -> None:
+        """Hold and toggle hotkeys -> control thread, unless hotkey dictation
+        is off. A recording already running can still be stopped, so turning
+        the switch off mid-recording never leaves the mic on. Tap thread."""
+        if self._hotkey_dictation_on() or self._mode is not None:
+            self._control.put((kind, valid))
+
+    def _preload(self) -> None:
+        if self._hotkey_dictation_on() and self._models == "unloaded":
+            log.info("preloading models (wake or unlock)")
+            self._clips.put(("load", None, None))
 
     # --- model server (main thread) ---------------------------------------
 
@@ -567,7 +608,7 @@ class DictateApp(rumps.App):
             try:
                 if kind == "start":
                     # Pressing the hold key during a toggle recording does nothing.
-                    if self._ready and self._mode is None:
+                    if self._mode is None:
                         self._start_recording()
                         self._mode = "hold"
                         callAfter(self._set_status, "recording")
@@ -575,12 +616,8 @@ class DictateApp(rumps.App):
                     if self._mode == "hold":
                         self._mode = None
                         self._finish_recording(valid)
-                    elif self._mode is None and valid and not self._ready:
-                        callAfter(notify, "Models are still loading. Try again in a moment.")
                 elif kind == "toggle":
-                    if not self._ready:
-                        callAfter(notify, "Models are still loading. Try again in a moment.")
-                    elif self._mode == "toggle":
+                    if self._mode == "toggle":
                         self._mode = None
                         self._finish_recording(True)
                     else:
@@ -595,17 +632,20 @@ class DictateApp(rumps.App):
                 log.exception("recording %s failed", kind)
                 self._mode = None
                 callAfter(notify, f"Recording failed; see {LOG_PATH_DISPLAY}.")
-                callAfter(self._set_status, "ready")
+                callAfter(self._set_status, self._resting_status())
 
     def _start_recording(self) -> None:
         self._recorder.start()
+        # Recording doesn't need the models, so they load while the user speaks.
+        if self._models == "unloaded":
+            self._clips.put(("load", None, None))
         self._context = frontmost_context() if self._app_context else None
 
     def _finish_recording(self, valid: bool) -> None:
         audio = self._recorder.stop()
         if not valid:
             log.info("hold cancelled; discarded %.1fs", len(audio) / SAMPLE_RATE)
-            callAfter(self._set_status, "ready")
+            callAfter(self._set_status, self._resting_status())
             return
         callAfter(self._set_status, "transcribing")
         self._clips.put(("clip", audio, self._context))
@@ -613,8 +653,50 @@ class DictateApp(rumps.App):
     # --- worker thread: all MLX work ---------------------------------------
 
     def _worker_loop(self) -> None:
+        # Models load on the first item that needs them and unload after
+        # idle_minutes with no items; each item restarts that wait.
+        while True:
+            try:
+                kind, payload, context = self._clips.get(timeout=self._idle_seconds)
+            except queue.Empty:
+                # A long toggle recording keeps them: its clip is next.
+                if self._models == "ready" and not self._recorder.recording:
+                    self._unload_models()
+                    callAfter(self._set_status, "idle")
+                continue
+            try:
+                if kind in MODEL_ITEM_KINDS and not self._ensure_loaded(show_status=kind in ("load", "fix")):
+                    continue
+                if kind == "fix":
+                    self._refix(payload)
+                elif kind == "clip":
+                    self._process(payload, context)
+                elif kind == "api":
+                    self._api_dictation(*payload, context)
+            except Exception:
+                log.exception("dictation failed")
+                callAfter(notify, f"Dictation failed; see {LOG_PATH_DISPLAY}.")
+            finally:
+                # A clip queued behind this item keeps its "transcribing"
+                # status, and an API dictation never touches it.
+                if kind != "api" and not self._recorder.recording and self._clips.empty():
+                    callAfter(self._set_status, self._resting_status())
+
+    def _resting_status(self) -> str:
+        return "ready" if self._models == "ready" else "idle"
+
+    def _ensure_loaded(self, show_status: bool = False) -> bool:
+        """Load the Whisper settings and the cleaner if they aren't loaded.
+        Worker thread only. `show_status` shows "Loading models…" unless a
+        recording is in progress. On failure, notifies, rolls back anything
+        that did load and returns False; the next item retries."""
         from snoozy_scribe.dictation import pipeline
 
+        if self._models == "ready":
+            return True
+        self._models = "loading"
+        if show_status and not self._recorder.recording:
+            callAfter(self._set_status, "loading")
         try:
             self._settings = pipeline.load_settings(self._config)
             pipeline.warm_up(self._settings)
@@ -623,25 +705,70 @@ class DictateApp(rumps.App):
                 self._cleaner.warm_up()
         except Exception:
             log.exception("model loading failed")
+            self._unload_models()
             callAfter(notify, f"Couldn't load the models; see {LOG_PATH_DISPLAY}.")
-            return
+            return False
+        self._models = "ready"
         log.info("models ready")
-        self._ready = True
-        callAfter(self._set_status, "ready")
+        return True
 
-        while True:
-            kind, payload, context = self._clips.get()
+    def _unload_models(self) -> None:
+        """Drop the models and return their memory. Worker thread only."""
+        from snoozy_scribe.dictation import pipeline
+
+        # References go first so unload()'s gc and cache clear can free them.
+        self._cleaner = None
+        self._settings = None
+        pipeline.unload()
+        if self._models == "ready":
+            log.info("models unloaded (idle)")
+        self._models = "unloaded"
+
+    def dictate_api(self, audio_path: Path, context: dict | None, cleanup: bool) -> concurrent.futures.Future:
+        """Dictate an audio file for another app (the model server's
+        /scribe/v1/dictations). Any thread. The future resolves to
+        {"raw", "clean", "used_fallback"}, or fails with DictationUnavailable,
+        BadAudio or AudioTooLong."""
+        future: concurrent.futures.Future = concurrent.futures.Future()
+        self._clips.put(("api", (audio_path, cleanup, future), context))
+        return future
+
+    def _api_dictation(self, audio_path: Path, cleanup: bool, future: concurrent.futures.Future, context) -> None:
+        """Worker thread. Never pastes, adds to History or changes the status."""
+        from snoozy_scribe.dictation import pipeline
+
+        if not future.set_running_or_notify_cancel():
+            return  # the client went away while it was queued
+        try:
+            if not self._ensure_loaded():
+                future.set_exception(
+                    DictationUnavailable(f"The dictation models couldn't be loaded; see {LOG_PATH_DISPLAY}.")
+                )
+                return
             try:
-                if kind == "fix":
-                    self._refix(payload)
-                else:
-                    self._process(payload, context)
-            except Exception:
-                log.exception("dictation failed")
-                callAfter(notify, f"Dictation failed; see {LOG_PATH_DISPLAY}.")
-            finally:
-                if not self._recorder.recording:
-                    callAfter(self._set_status, "ready")
+                audio = pipeline.decode_audio_file(audio_path)
+            except Exception as e:
+                future.set_exception(BadAudio(str(e)))
+                return
+            seconds = len(audio) / SAMPLE_RATE
+            if seconds > API_MAX_SECONDS:
+                future.set_exception(
+                    AudioTooLong(f"The clip is {seconds:.0f} s long; dictation takes up to {API_MAX_SECONDS} s.")
+                )
+                return
+            vocabs = self._vocab.current_vocabs()
+            raw = pipeline.transcribe_clip(audio, vocabs, self._settings)
+            clean, used_fallback = raw, False
+            if cleanup and self._cleaner is not None and raw:
+                clean, used_fallback = self._cleaner.clean(
+                    raw, list(merge_vocabularies(vocabs)), context_line(context)
+                )
+        except Exception as e:
+            log.exception("api dictation failed")
+            future.set_exception(e)
+            return
+        log.info("api dictation %.1fs, context=%s, fallback=%s", seconds, context, used_fallback)
+        future.set_result({"raw": raw, "clean": clean, "used_fallback": used_fallback})
 
     def _refix(self, raw: str) -> None:
         """Re-apply the (just updated) vocabulary and cleanup to an earlier raw text."""

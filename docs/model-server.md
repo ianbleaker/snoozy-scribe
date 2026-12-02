@@ -1,6 +1,6 @@
 # Model server
 
-snoozy-scribe can host local models for other apps on the same Mac: chat, speech-to-text and text-to-speech behind one OpenAI-compatible API on `127.0.0.1`. This page is for authors of those client apps. Scribe's own dictation and session transcription don't go through it.
+snoozy-scribe can host local models for other apps on the same Mac: chat, speech-to-text and text-to-speech behind one OpenAI-compatible API on `127.0.0.1`. It also exposes Scribe's own dictation and session-transcription pipelines (see [Scribe endpoints](#scribe-endpoints)). This page is for authors of those client apps.
 
 ## Turning it on
 
@@ -67,6 +67,79 @@ curl "$URL/v1/audio/transcriptions" -F model=stt -F file=@clip.wav
 
 Requests are served one at a time, so concurrent clients queue.
 
+## Scribe endpoints
+
+Scribe's own pipelines live under `/scribe/v1`, outside the OpenAI-shaped `/v1` tree. They never go to the engine and never load the `/v1` models: `/health` keeps saying `"engine": "stopped"`.
+
+**Input.** Each endpoint takes a multipart form with exactly one of:
+
+- `file`: the audio (or Craig zip) as an upload. Uploads are streamed to disk, never held in memory.
+- `path`: an absolute path to a file on this Mac (`~` is expanded). Nothing is copied, which suits multi-GB Craig zips. macOS privacy settings can keep Scribe out of your Desktop, Documents or Downloads folders; when a `path` there fails with `input_not_found`, upload it as `file` instead.
+
+**Apps only.** A request carrying an `Origin` header (that is, from a web page) is refused with 403 `browser_request`, so a site can't make Scribe dictate or read local files. Native clients send no `Origin`.
+
+### Dictation
+
+`POST /scribe/v1/dictations` runs a short clip through the same pipeline as Scribe's dictation hotkeys: Whisper with the vocabularies ticked in the menu, then the cleanup model with its prompt and guard. It answers when done (typically 1-3 s), with nothing to poll. It never pastes, adds to History or shows the recording pill.
+
+Fields, besides `file` or `path`:
+
+- `app`, `window` (optional): the app and window title the text is for, so cleanup matches that setting's conventions. `window` is used only with `app`.
+- `cleanup` (optional): `true` (default) or `false`. `false` returns Whisper's text as `clean` too. Cleanup is also skipped when the user has `dictation.cleanup: false`.
+
+Response:
+
+```json
+{"raw": "um so the meeting is at three", "clean": "So the meeting is at three.", "used_fallback": false}
+```
+
+`raw` is Whisper's text after the regex filters and vocabulary; `clean` is the cleaned-up text; `used_fallback` is true when the cleanup guard rejected the model's edit and `clean` is `raw`. A clip with no speech gives `""` for both, with status 200.
+
+Clips are limited to 300 s (413 `audio_too_long`), since a long clip would hold up the user's own dictation queued behind it. The models are the app's dictation models, which load on first use (a few seconds) and unload after `dictation.idle_minutes` idle. Dictation needs the Scribe app: the standalone dev server (`python -m snoozy_scribe.server`) answers 503 `dictation_unavailable`. It works whether or not the user has hotkey dictation turned on.
+
+```sh
+curl "$URL/scribe/v1/dictations" -F file=@clip.wav -F app=Slack -F window=general
+```
+
+### Session transcription
+
+`POST /scribe/v1/transcriptions` runs a Craig export (zip) or an audio file through the full session-transcription pipeline (`transcribe.py`: speech detection, per-track Whisper, bleed and hallucination filters, merge). That takes minutes to hours, so it is a job: submit, poll, fetch.
+
+Fields, besides `file` or `path` (all optional; an omitted one leaves the user's config default):
+
+- `speaker`: the speaker name for a single audio file.
+- `start`, `end`: transcribe only this window of the recording, as `HH:MM:SS`.
+- `shared_mic`: tracks carrying several players, as in the CLI's `--shared-mic` (`USER@START[-END]=NAME,NAME`); separate several with `;`.
+- `timestamps`: `elapsed` or `clock`.
+- `inaudible`: `show` or `hide` the inaudible placeholders.
+- `bleed_markers`: `show` or `hide` the mic-bleed markers.
+
+The model is always the user's configured `whisper_model`. A Craig zip is never moved into Scribe's `processed/` folder, and transcripts go to a temp folder, not the user's transcripts folder. Bad `start`, `end`, `shared_mic` or `speaker` values fail the job rather than the request.
+
+POST answers 202 with the job. `GET /scribe/v1/transcriptions/{id}` returns it again, and `DELETE /scribe/v1/transcriptions/{id}` cancels a queued or running job (or discards a finished one) and returns its final state. Both give 404 `job_not_found` for an unknown or expired id.
+
+```json
+{"id": "3f2c…", "status": "running",
+ "progress": {"phase": "transcribe", "pct": 42.0, "track": "alice", "label": null},
+ "created": "2026-12-02T10:00:00+00:00", "finished": null,
+ "result": null, "error": null}
+```
+
+- `status`: `queued`, `running`, `done`, `failed` or `cancelled`.
+- `position`: present only while `queued` (1 = next). One job runs at a time, the rest in submission order.
+- `progress`: the latest progress, or `null` before the first. `phase` `vad` (speech detection) and `transcribe` carry `pct` and `track`; `phase` `step` carries a `label` such as "Extracting zip".
+- `result` (when `done`): `{"transcript": "<the transcript's text>", "files": {"<name>.md": "<text>", …}, "failed": []}`. `files` holds every file the run wrote.
+- `error` (when `failed`): `{"message": "…", "traceback": "…" or null}`.
+
+A finished job is kept for an hour after `finished`, then deleted with its files. All jobs are dropped, and a running one stopped, when the server stops. Unlike dictation, transcription jobs also work on the standalone dev server.
+
+```sh
+ID=$(curl -s "$URL/scribe/v1/transcriptions" -F path="$HOME/Downloads/craig.zip" -F end=00:10:00 \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+curl -s "$URL/scribe/v1/transcriptions/$ID"            # poll until "done"
+curl -s -X DELETE "$URL/scribe/v1/transcriptions/$ID"  # cancel, or discard when finished
+```
+
 ## Errors
 
 Gateway errors are JSON, `{"error": {"code": "…", "message": "…"}}`, with a message fit to show the user:
@@ -79,5 +152,12 @@ Gateway errors are JSON, `{"error": {"code": "…", "message": "…"}}`, with a 
 | 502 | `engine_start_failed` | The engine didn't start. The message names its log, `~/Library/Logs/<app name> engine.log`. |
 | 404 | `model_not_found` | `GET /v1/models/{id}` for something that is neither a role nor a model repo. |
 | 502 | `engine_unavailable` | The engine stopped answering mid-request. The next request restarts it. |
+| 400 | `bad_request` | A Scribe endpoint got neither or both of `file` and `path`, or an option outside its allowed values. |
+| 400 | `input_not_found` | `path` isn't absolute, doesn't exist or can't be read (see the privacy note under [Scribe endpoints](#scribe-endpoints)). |
+| 400 | `bad_audio` | The dictation audio couldn't be decoded. |
+| 403 | `browser_request` | A Scribe endpoint got a request with an `Origin` header. |
+| 404 | `job_not_found` | Unknown or expired transcription job id. |
+| 413 | `audio_too_long` | The dictation clip is over 300 s. |
+| 503 | `dictation_unavailable` | No Scribe app hosts the server (the standalone dev server), or the dictation models failed to load (the message says which). |
 
 Errors from the engine itself (a bad request body, for example) pass through with the engine's status and body.

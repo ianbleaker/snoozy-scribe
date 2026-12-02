@@ -21,10 +21,12 @@ log = logging.getLogger(__name__)
 
 
 class ServerController:
-    """`notify(text)` reports a start failure to the user."""
+    """`notify(text)` reports a start failure to the user. `dictate` is the
+    app's dictation hook for /scribe/v1/dictations, passed to the Gateway."""
 
-    def __init__(self, notify: Callable[[str], None]) -> None:
+    def __init__(self, notify: Callable[[str], None], dictate: Callable | None = None) -> None:
         self._notify = notify
+        self._dictate = dictate
         self._gateway = None
         self._listeners: list[Callable[[], None]] = []
         # Assigned models' size while the engine runs; measured off the main thread.
@@ -79,7 +81,9 @@ class ServerController:
         if self._gateway is None:
             from snoozy_scribe.server.gateway import Gateway
 
-            self._gateway = Gateway(on_change=lambda _state: callAfter(self._engine_changed))
+            self._gateway = Gateway(
+                on_change=lambda _state: callAfter(self._engine_changed), dictate=self._dictate
+            )
         try:
             self._gateway.start()
         except OSError as e:
