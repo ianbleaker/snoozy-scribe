@@ -1,7 +1,7 @@
 """The LAN listener's TLS certificate (#133): a local CA and a leaf it signs.
 
 Other devices trust the leaf by pinning its public key (`pin()`, in curl's
-`sha256//<base64>` form) or by installing the CA (`ca_der()`, Settings ›
+`sha256//<base64>` form) or by installing the CA (`ca_pem()`, Settings ›
 Model Server › Export Certificate…). Both keys are created once and kept, so
 the pin and an installed CA survive the leaf being reissued when this Mac's
 names or address change or it nears expiry.
@@ -183,6 +183,7 @@ def pin() -> str:
     return "sha256//" + base64.b64encode(hashlib.sha256(spki).digest()).decode()
 
 
-def ca_der() -> bytes:
-    """The CA certificate in DER, for a `.cer` other devices can install."""
-    return _ca()[1].public_bytes(serialization.Encoding.DER)
+def ca_pem() -> bytes:
+    """The CA certificate in PEM, which curl's --cacert, Keychain Access and
+    iOS profile installs all read (curl rejects DER)."""
+    return _ca()[1].public_bytes(serialization.Encoding.PEM)

@@ -222,16 +222,16 @@ class ModelServerSection:
         board.setString_forType_(text, AppKit.NSPasteboardTypeString)
 
     def _export_certificate(self) -> None:
-        """Save the local CA as a .cer for other devices to install."""
+        """Save the local CA as a .pem for other devices to install."""
         from snoozy_scribe import identity
         from snoozy_scribe.server import certificate
 
-        path = cocoa_ui.save_path(f"{identity.APP_NAME} Local CA.cer", "cer")
+        path = cocoa_ui.save_path(f"{identity.APP_NAME} Local CA.pem", "pem")
         if path is None:
             return
         try:
             with open(path, "wb") as f:
-                f.write(certificate.ca_der())
+                f.write(certificate.ca_pem())
         except OSError as e:
             cocoa_ui.alert("Couldn't export the certificate", str(e))
 
