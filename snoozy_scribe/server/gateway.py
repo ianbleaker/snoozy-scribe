@@ -1,5 +1,7 @@
-"""The localhost gateway other apps call: an OpenAI-compatible API on
-127.0.0.1 that maps roles to models and proxies to the engine child.
+"""The gateway other apps call: an OpenAI-compatible API that maps roles to
+models and proxies to the engine child. It listens on 127.0.0.1, or on every
+IPv4 interface with LAN access on (#112), when every request needs the API
+key.
 
 Clients find it through `<USER_DIR>/server.json` (falling back to the fixed
 port). A request's `model` may be a role (`chat`, `stt`, `tts`), which the
@@ -20,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import secrets
 import socket
 import threading
 from collections.abc import Callable
@@ -44,7 +47,12 @@ DISCOVERY_PATH = discovery.DISCOVERY_PATH
 # Request headers not forwarded: httpx sets host and length itself, and
 # without accept-encoding the engine answers uncompressed, so bytes pass
 # through untouched.
-DROP_REQUEST_HEADERS = {"host", "content-length", "connection", "accept-encoding", "transfer-encoding"}
+# The API key is never forwarded to the engine.
+DROP_REQUEST_HEADERS = {"host", "content-length", "connection", "accept-encoding", "transfer-encoding", "authorization"}
+KEY_MESSAGE = (
+    "This server needs an API key: send `Authorization: Bearer <key>`. The key is in "
+    "Settings › Model Server, or `api_key` in server.json on the Mac running Scribe."
+)
 
 
 def error(status: int, code: str, message: str) -> JSONResponse:
@@ -84,9 +92,10 @@ def resolve_model(value: object) -> tuple[object, JSONResponse | None]:
     return repo, None
 
 
-def create_app(engine: Engine, dictate: Callable | None = None) -> FastAPI:
+def create_app(engine: Engine, dictate: Callable | None = None, api_key: str | None = None) -> FastAPI:
     """`dictate` is the app's dictation hook (see scribe_api.router), or None
-    for the standalone dev server."""
+    for the standalone dev server. `api_key` (LAN access only) is required on
+    every request while set; Gateway.set_api_key replaces it live."""
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -100,6 +109,18 @@ def create_app(engine: Engine, dictate: Callable | None = None) -> FastAPI:
 
     app = FastAPI(title="snoozy-scribe model server", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.jobs = TranscriptionJobs()
+    app.state.api_key = api_key
+
+    @app.middleware("http")
+    async def require_key(request: Request, call_next):
+        # Middleware errors are returned, not raised: the ScribeError
+        # handler doesn't run for middleware.
+        key = request.app.state.api_key
+        if key is not None:
+            sent = request.headers.get("authorization", "")
+            if not secrets.compare_digest(sent.encode(), f"Bearer {key}".encode()):
+                return error(401, "invalid_api_key", KEY_MESSAGE)
+        return await call_next(request)
 
     @app.exception_handler(ScribeError)
     async def scribe_error(_request: Request, e: ScribeError):
@@ -233,6 +254,8 @@ class Gateway:
         self.dictate = dictate
         self.engine = Engine(on_change=self._engine_changed)
         self.port: int | None = None
+        self.lan = False
+        self._app: FastAPI | None = None
         self._server: uvicorn.Server | None = None
         self._thread: threading.Thread | None = None
 
@@ -244,19 +267,46 @@ class Gateway:
     def url(self) -> str | None:
         return f"http://127.0.0.1:{self.port}" if self.port else None
 
+    @property
+    def lan_urls(self) -> list[str]:
+        """The URLs other devices use; empty unless running with LAN access."""
+        return list(self._lan_urls) if self.running and self.lan else []
+
+    _lan_urls: list[str] = []
+
+    def set_api_key(self, key: str) -> None:
+        """Swap the key without a restart; the middleware reads it per request."""
+        if self._app is not None and self.lan:
+            self._app.state.api_key = key
+            if self.running:
+                self._write_discovery()
+
     def _engine_changed(self, state: str) -> None:
         if self.running:
             self._write_discovery()
         if self.on_change is not None:
             self.on_change(state)
 
+    @staticmethod
+    def _loopback_taken(port: int) -> bool:
+        """Whether something already listens on 127.0.0.1:`port`. macOS lets a
+        0.0.0.0 bind with SO_REUSEADDR share a port another process holds on
+        127.0.0.1 (the other build's gateway), and local clients would then
+        reach that one, so a LAN bind checks first."""
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.settimeout(0.5)
+            return probe.connect_ex(("127.0.0.1", port)) == 0
+
     def _bind(self) -> socket.socket:
         wanted = models.port()
         for port in (wanted, 0):
+            if self.lan and port and self._loopback_taken(port):
+                log.warning("model server: port %d in use on this Mac, using a free port", port)
+                continue
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
-                sock.bind(("127.0.0.1", port))
+                sock.bind(("0.0.0.0" if self.lan else "127.0.0.1", port))
             except OSError as e:
                 sock.close()
                 if port == 0:
@@ -267,17 +317,23 @@ class Gateway:
         raise AssertionError("unreachable")
 
     def _write_discovery(self) -> None:
-        discovery.write(self.url, self.engine.pid)
+        if self.lan and self._app is not None:
+            discovery.write(self.url, self.engine.pid, api_key=self._app.state.api_key, lan_urls=self._lan_urls)
+        else:
+            discovery.write(self.url, self.engine.pid)
 
     def start(self) -> str:
         """Start serving on a background thread; returns the base URL."""
         if self.running:
             return self.url
         discovery.clear_stale()
+        self.lan = models.lan_access()
         sock = self._bind()
         self.port = sock.getsockname()[1]
+        self._lan_urls = discovery.lan_urls(self.port) if self.lan else []
+        self._app = create_app(self.engine, self.dictate, models.ensure_api_key() if self.lan else None)
         config = uvicorn.Config(
-            create_app(self.engine, self.dictate),
+            self._app,
             log_level="warning",
             timeout_graceful_shutdown=3,
         )
@@ -287,7 +343,7 @@ class Gateway:
         )
         self._thread.start()
         self._write_discovery()
-        log.info("model server: gateway listening on %s", self.url)
+        log.info("model server: gateway listening on %s%s", self.url, " and the local network" if self.lan else "")
         return self.url
 
     def _serve(self, server: uvicorn.Server, sock: socket.socket) -> None:
