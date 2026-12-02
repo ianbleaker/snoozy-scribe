@@ -56,6 +56,8 @@ snoozy-scribe needs two permissions (System Settings → Privacy & Security):
 - **Microphone**, to record.
 - **Accessibility**, for the global hotkeys, to paste (synthesized ⌘V) and to read the focused window title. Input Monitoring isn't needed.
 
+With the model server open to the local network, macOS may also ask once to allow **Local Network** access, for its Bonjour advert.
+
 The first transcription also asks once for access to your **Documents** folder, because the default `output_dir` is `~/Documents/snoozy-scribe/transcripts`. Allow it, or point `output_dir` somewhere else.
 
 Settings opens on its Permissions section at launch whenever one is missing (it's also under **Settings…** → Permissions in the ✎ menu). Each row has a button that shows the macOS prompt, or opens the right Settings pane once you've been asked, and its status turns to a green ✓ "granted" once you have. If a grant only takes effect after a restart, a Relaunch button appears.

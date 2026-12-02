@@ -43,6 +43,8 @@ The app bundle's executable is a small compiled launcher that runs `dictate.py` 
 
 `make-app.sh` also compiles `snoozy_scribe/defaults/Assets.xcassets` (the lilac `AccentColor`, named by `NSAccentColorName` in Info.plist, and the `Pill<Colour>` sets the dictation pill uses) into `Contents/Resources/Assets.car` with `xcrun actool`. actool comes with Xcode, not the command-line tools: with Xcode installed, point the tools at it once (`sudo xcode-select -s /Applications/Xcode.app` and `sudo xcodebuild -license accept`). Without it the build warns and skips the catalog; the app then uses the system accent and system colours. macOS applies the app's accent only while the user's accent is Multicolor.
 
+Both builders' Info.plist also declares an `NSServices` entry (right-click › Services › Should Be…, handled in `snoozy_scribe/dictation/services.py`; its `NSPortName` is the app name) and the `_snoozy-scribe._tcp` Bonjour service with `NSLocalNetworkUsageDescription`. macOS reads Services from the installed app: after `./setup.sh`, run `/System/Library/CoreServices/pbs -update` if Should Be… doesn't appear, and check it's enabled in System Settings › Keyboard › Keyboard Shortcuts › Services › Text.
+
 **Rerun `./setup.sh --rebuild-app` after moving the repo or upgrading Homebrew's Python.** With the certificate, the permission grants survive the rebuild.
 
 This is the dev build. The downloadable release build (its own bundle ID, certificate, bundled Python and Sparkle updates) is built by `packaging/` and published by CI: see [releasing.md](releasing.md).
