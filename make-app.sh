@@ -62,6 +62,12 @@ cat > "$APP/Contents/Info.plist" <<EOF
             <dict/>
         </dict>
     </array>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>$APP_NAME advertises its model server to other devices on your network when you allow local-network access in Settings.</string>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_snoozy-scribe._tcp</string>
+    </array>
     <key>NSMicrophoneUsageDescription</key>
     <string>$APP_NAME records your voice for dictation.</string>
     <key>NSAccentColorName</key>
