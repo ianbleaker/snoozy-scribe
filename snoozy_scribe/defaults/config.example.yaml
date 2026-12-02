@@ -301,6 +301,14 @@ server:
   # server.json), this Mac's own apps included, and traffic is plain HTTP.
   # Access in Settings overrides this.
   lan_access: false
+  # Turn individual endpoints off; they answer 403 and their models never
+  # load. All on by default. Settings › Model Server overrides these.
+  # endpoints:
+  #   chat: true
+  #   stt: true
+  #   tts: true
+  #   scribe_dictation: true
+  #   scribe_transcription: true
   # If this port is taken, a free one is used; clients read the actual URL
   # from server.json under Application Support.
   port: 52710

@@ -8,6 +8,10 @@ It is off by default. Set **Access** to **This Mac only** in **Settings… › M
 
 Turning it on only starts a small gateway. Models load on the first request (about 5-10 s) and unload after `server.idle_minutes` (default 10) with no requests, or from **Unload models**. The gateway keeps listening either way, so a client never has to start anything.
 
+### Turning endpoints off
+
+Under **Endpoints** in Settings › Model Server, each of Chat, Speech to text, Text to speech, Scribe dictation and Scribe session transcription can be turned off (or set `server.endpoints.<name>: false`, with names `chat`, `stt`, `tts`, `scribe_dictation`, `scribe_transcription`). All are on by default. A turned-off endpoint answers 403 `endpoint_disabled`, its role disappears from `/v1/models`, and its model is never loaded or counted toward the memory check. Chat covers `/v1/chat/completions`, `/v1/completions` and `/v1/responses`; Speech to text covers `/v1/audio/transcriptions` and `/v1/audio/translations`; Text to speech covers `/v1/audio/speech` and `/v1/audio/voices`. A request naming a turned-off role in `model` is refused on any path.
+
 ## Finding it
 
 While the server is on, Scribe writes `~/Library/Application Support/snoozy-scribe/server.json` (or `$SNOOZY_SCRIBE_HOME/server.json`):
@@ -173,6 +177,7 @@ Gateway errors are JSON, `{"error": {"code": "…", "message": "…"}}`, with a 
 | 400 | `bad_audio` | The dictation audio couldn't be decoded. |
 | 403 | `browser_request` | A Scribe endpoint got a request with an `Origin` header. |
 | 401 | `invalid_api_key` | LAN access is on and the request had no `Authorization: Bearer <key>`, or the wrong key. |
+| 403 | `endpoint_disabled` | The endpoint (or the role named in `model`) is turned off in Settings › Model Server. |
 | 403 | `path_not_allowed` | Another device sent `path` to a Scribe endpoint; upload the file as `file`. |
 | 404 | `job_not_found` | Unknown or expired transcription job id. |
 | 413 | `audio_too_long` | The dictation clip is over 300 s. |
