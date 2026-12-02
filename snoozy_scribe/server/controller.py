@@ -1,4 +1,4 @@
-"""The model server's lifecycle, shared by the menu and Settings › Models.
+"""The model server's lifecycle, driven by Settings › Model Server.
 
 Owns the Gateway (created on first start, so its web stack isn't imported
 for users who never turn the server on). Main thread only, except `stop()`,

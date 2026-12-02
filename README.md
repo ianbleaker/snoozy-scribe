@@ -72,29 +72,35 @@ The models (roughly 3–4 GB) load on first use and unload after `dictation.idle
 - **ctrl+Option+D** (`dictation.toggle_hotkey`) starts a hands-free recording; press it again to stop. The hold key does nothing meanwhile.
 - **Add selected text** can also get a hotkey (`dictation.add_selection_hotkey`).
 
-Rebind any of them in **Settings… › Hotkeys**: click **Change…**, then press the key or mouse button you want (Esc cancels, ⌫ clears Add selected text). The hold key can be any modifier, an F-key or mouse button 3 and up; the others take optional modifiers plus a key or button. Foot pedals and macro pads that send F13–F19 or extra mouse buttons work too; controllers that only show up as gamepads don't. Keys that type need a modifier, and left/right click can't be bound.
+Rebind any of them in **Settings… › Dictation › Hotkeys**: click **Change…**, then press the key or mouse button you want (Esc cancels, ⌫ clears Add selected text). The hold key can be any modifier, an F-key or mouse button 3 and up; the others take optional modifiers plus a key or button. Foot pedals and macro pads that send F13–F19 or extra mouse buttons work too; controllers that only show up as gamepads don't. Keys that type need a modifier, and left/right click can't be bound.
 
 A glass pill near the bottom of the screen shows a glowing level meter while recording, then a soft pulsing glow while transcribing. It never takes focus, so the paste lands where you were typing. Confirmations ("Added X to my-vocabulary.md") and prompts show in the same pill at the top right, under the menu bar. If the focused field is a password field, the text is left on the clipboard instead.
 
 ### Menu
 
-- **Vocabulary ▸**: one checkmark per vocabulary file; tick any number to apply them to dictation. The selection is saved in `data/dictation-state.json` (under Application Support).
-- **History ▸**: the last `dictation.history_size` results (memory only; dictated text is never written to disk). Each has "Copy cleaned" and "Copy raw", and "(fallback used)" when the cleanup model's output was rejected and the raw text was pasted instead.
-- **Fix last dictation…**: enter `wrong -> right`. Adds `wrong` as a `Misheard as` variant of `right`, then copies the corrected last dictation to the clipboard.
-- **Add term…**: `Term`, or `Term | misheard1, misheard2`.
-- **Add selected text**: copies the selection from the frontmost app and opens Add term with it.
-- **Model server**: lets other apps on this Mac use local chat, speech-to-text and text-to-speech models through Scribe (off by default; the choice is saved in `data/dictation-state.json`). The line below it shows its state, and **Unload models** frees their memory at once. Pick, download and delete its models in **Settings… › Models**. See [docs/model-server.md](docs/model-server.md).
-- **Settings…** (⌘, while the menu is open) opens the Settings window:
-  - **Models**: the model server switch, the model behind each role (with Download, progress and Cancel, and **Other repo id…** for any Hugging Face model), the memory check with **Allow loading anyway**, the model folder, and every model in the cache with a Delete button.
-  - **Hotkeys**: the **Hotkey dictation** switch (off ignores the hold and toggle hotkeys; other apps can still dictate through the model server), and the current bindings; **Change…** rebinds one (see Hotkeys above), **Clear** empties Add selected text. The switch and bindings set here are saved in `data/dictation-state.json` and override `config.yaml` until **Reset to config defaults**.
-  - **Appearance**: Theme (System, Light or Dark) and the pill's recording and transcribing colours, with an optional glow on messages, shown in a live preview.
-- **Transcribe audio…** opens the transcription GUI. **Open settings folder** opens `~/Library/Application Support/snoozy-scribe/settings`. **Edit cleanup prompt…** opens your copy of the cleanup model's instructions, `settings/prompts/dictation-cleanup.md`, creating it from the built-in prompt the first time; edits apply on the next dictation. **Launch at login** adds the app to System Settings → General → Login Items → Open at Login; if macOS asks for approval there, turn it on.
+The ✎ menu holds the things you do while dictating; everything you set up lives in Settings.
+
+- The first line shows the state ("Ready", "Recording…", …), plus "· Server on" while the model server runs.
+- **Start Dictation** / **Stop Dictation**: the same as the toggle hotkey, which it shows as its shortcut.
+- **Fix Last Dictation…**: enter `wrong -> right`. Adds `wrong` as a `Misheard as` variant of `right`, then copies the corrected last dictation to the clipboard.
+- **Add Selection to Vocabulary**: copies the selection from the frontmost app and asks which vocabulary to add it to (`Term`, or `Term | misheard1, misheard2`).
+- **Recent Dictations ▸**: the last few results (memory only; dictated text is never written to disk). Each has "Copy cleaned" and "Copy raw", and "(fallback used)" when the cleanup model's output was rejected and the raw text was pasted instead.
+- **Transcribe Audio…** (⌘T while the menu is open) opens the transcription window.
+- **Settings…** (⌘,) opens the Settings window. Its sections:
+  - **General**: Launch at login (adds the app to System Settings → General → Login Items → Open at Login; if macOS asks for approval there, turn it on), Theme, the model folder and every downloaded model with a Delete button, the old `data/models` folder while it exists, the settings folder, and (release build) Check for Updates and Repair Installation.
+  - **Dictation**: the **Hotkey dictation** switch and bindings (see Hotkeys above; **Reset to config defaults** drops the choices made here), which vocabularies apply, dictation's own Whisper model, cleanup on or off with its model, the app-and-window context and **Edit Prompt…** (your copy of the cleanup instructions, `settings/prompts/dictation-cleanup.md`, created from the built-in prompt the first time), the pill's colours with a live preview, and when models unload.
+  - **Transcription**: the Whisper model and language, vocabularies, output and drop folders, timestamps and markers, the Discord-name-to-speaker table, and the transcript cleanup model. These apply to the transcription window and to `transcribe.py`.
+  - **Vocabulary**: create, rename and delete vocabularies and edit their terms (see Vocabulary below).
+  - **Model Server**: Access (Off or This Mac only), the server's state and **Unload Models**, the model behind each role (with Download, progress and Cancel, and **Other repo id…** for any Hugging Face model), and the memory check with **Allow loading anyway**. See [docs/model-server.md](docs/model-server.md).
+  - **Permissions**: see Install.
 
 ## Config
 
-All keys sit under `dictation:` in `settings/config.yaml` (under Application Support) and are optional. The seeded config lists each with its default (the original is `snoozy_scribe/defaults/config.example.yaml`): `hotkey`, `toggle_hotkey`, `add_selection_hotkey`, `hotkey_dictation`, `idle_minutes`, `cleanup`, `cleanup_model`, `inline_fillers`, `app_context`, `overlay` and `history_size`. Dictation also uses the top-level `whisper_model`, `language`, `model_cache_dir` and `hallucination_phrases`. Every model downloads into the shared Hugging Face cache (`~/.cache/huggingface/hub` unless `model_cache_dir` says otherwise).
+Settings saves what you change in `data/dictation-state.json`, layered over `settings/config.yaml`; config.yaml is never rewritten, and every reader (the app, `transcribe.py`, `clean_transcript.py`) sees the combined result. **Reset to default** next to a choice falls back to config.yaml. Settings covers the common choices; tuning keys (VAD, mic bleed, confidence thresholds, filler and hallucination lists) are config.yaml only.
 
-The cleanup models' prompts are built in, in `snoozy_scribe/defaults/prompts/`. To change one, put a copy at `settings/prompts/<name>.md` under Application Support (**Edit cleanup prompt…** does this for dictation): a copy there always wins, so later changes to the built-in prompt don't reach you until you delete it. The log names the prompt file in use. The transcript cleanup pass (`clean_transcript.py`) reads its own optional `transcript_cleanup:` section; see [docs/session-transcription.md](docs/session-transcription.md#llm-cleanup).
+Dictation's keys sit under `dictation:` in `settings/config.yaml` (under Application Support) and are optional. The seeded config lists each with its default (the original is `snoozy_scribe/defaults/config.example.yaml`): `hotkey`, `toggle_hotkey`, `add_selection_hotkey`, `hotkey_dictation`, `whisper_model` (dictation's own; unset uses the top-level one), `idle_minutes`, `cleanup`, `cleanup_model`, `inline_fillers`, `app_context`, `overlay` and `history_size`. Dictation also uses the top-level `whisper_model`, `language`, `model_cache_dir` and `hallucination_phrases`. Every model downloads into the shared Hugging Face cache (`~/.cache/huggingface/hub` unless `model_cache_dir` says otherwise).
+
+The cleanup models' prompts are built in, in `snoozy_scribe/defaults/prompts/`. To change one, put a copy at `settings/prompts/<name>.md` under Application Support (**Settings › Dictation › Edit Prompt…** does this for dictation): a copy there always wins, so later changes to the built-in prompt don't reach you until you delete it. The log names the prompt file in use. The transcript cleanup pass (`clean_transcript.py`) reads its own optional `transcript_cleanup:` section; see [docs/session-transcription.md](docs/session-transcription.md#llm-cleanup).
 
 ## Vocabulary
 

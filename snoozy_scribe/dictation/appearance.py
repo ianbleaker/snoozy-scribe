@@ -1,4 +1,4 @@
-"""Theme and pill colours (Settings › Appearance).
+"""Theme (Settings › General) and pill colours (Settings › Dictation).
 
 Glass isn't a setting: surfaces are the system's own Liquid Glass, whose
 look follows System Settings.

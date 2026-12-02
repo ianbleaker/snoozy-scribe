@@ -4,7 +4,7 @@ snoozy-scribe can host local models for other apps on the same Mac: chat, speech
 
 ## Turning it on
 
-It is off by default. Tick **Model server** in the menu-bar menu (or turn it on in **Settings… › Models**), or set `server.enabled: true` in `settings/config.yaml` under `~/Library/Application Support/snoozy-scribe/`. The menu choice is saved and overrides the config. The menu shows the server's state (off, idle, loading…, or running with the models' approximate size) and, while models are loaded, **Unload models**.
+It is off by default. Set **Access** to **This Mac only** in **Settings… › Model Server**, or set `server.enabled: true` in `settings/config.yaml` under `~/Library/Application Support/snoozy-scribe/`. The Settings choice is saved and overrides the config. That section shows the server's state (off, idle, loading…, or running with the models' approximate size) and, while models are loaded, **Unload Models**; the menu-bar status line adds "· Server on" while it runs.
 
 Turning it on only starts a small gateway. Models load on the first request (about 5-10 s) and unload after `server.idle_minutes` (default 10) with no requests, or from **Unload models**. The gateway keeps listening either way, so a client never has to start anything.
 
@@ -39,9 +39,9 @@ Send a role as `model` rather than naming a model:
 | `stt` | `/v1/audio/transcriptions` | `mlx-community/whisper-large-v3-turbo-asr-fp16` |
 | `tts` | `/v1/audio/speech` | `mlx-community/Voxtral-4B-TTS-2603-mlx-4bit` |
 
-The user picks the model behind each role (in Settings › Models, or `server.models` in config.yaml), so every client follows when it changes. A `model` that isn't a role is passed to the engine unchanged. It must already be downloaded too.
+The user picks the model behind each role (in Settings › Model Server, or `server.models` in config.yaml), so every client follows when it changes. A `model` that isn't a role is passed to the engine unchanged. It must already be downloaded too.
 
-Models must be downloaded before use. The server never downloads one: a request for a model that isn't fully in the Hugging Face cache fails with `model_not_downloaded`, including one still downloading or a cancelled, partial download. The user picks, downloads and deletes models in **Settings… › Models** (the cache is `model_cache_dir`, else `server.model_cache_dir`, else `HF_HUB_CACHE`, else `HF_HOME/hub`, else `~/.cache/huggingface/hub`, shared with other MLX tools and with dictation and session transcription).
+Models must be downloaded before use. The server never downloads one: a request for a model that isn't fully in the Hugging Face cache fails with `model_not_downloaded`, including one still downloading or a cancelled, partial download. The user picks and downloads models in **Settings… › Model Server** and deletes them in **Settings… › General** (the cache is `model_cache_dir`, else `server.model_cache_dir`, else `HF_HUB_CACHE`, else `HF_HOME/hub`, else `~/.cache/huggingface/hub`, shared with other MLX tools and with dictation and session transcription).
 
 ## Endpoints
 
@@ -148,7 +148,7 @@ Gateway errors are JSON, `{"error": {"code": "…", "message": "…"}}`, with a 
 | --- | --- | --- |
 | 503 | `role_unassigned` | The user set this role to no model. |
 | 503 | `model_not_downloaded` | The model isn't in the cache. The message names the repo. |
-| 507 | `memory_guard` | The assigned models add up to more than 75% of the Mac's memory, so they weren't loaded. The user can pick smaller models, or tick **Allow loading anyway** in Settings › Models (`server.allow_over_memory: true` in config). |
+| 507 | `memory_guard` | The assigned models add up to more than 75% of the Mac's memory, so they weren't loaded. The user can pick smaller models, or tick **Allow loading anyway** in Settings › Model Server (`server.allow_over_memory: true` in config). |
 | 502 | `engine_start_failed` | The engine didn't start. The message names its log, `~/Library/Logs/<app name> engine.log`. |
 | 404 | `model_not_found` | `GET /v1/models/{id}` for something that is neither a role nor a model repo. |
 | 502 | `engine_unavailable` | The engine stopped answering mid-request. The next request restarts it. |

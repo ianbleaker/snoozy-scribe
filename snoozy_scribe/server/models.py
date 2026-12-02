@@ -190,7 +190,7 @@ def assigned(role: str) -> str | None:
     return default_model(role)
 
 
-# Repos the app is downloading right now (Settings › Models).
+# Repos the app is downloading right now (from Settings).
 _downloading: set[str] = set()
 _downloading_lock = threading.Lock()
 

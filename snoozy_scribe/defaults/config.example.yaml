@@ -218,7 +218,7 @@ line_format: "[{timestamp}] {speaker}: {text}"
 # Menu-bar dictation (dictate.py). Every key is optional; the values below
 # are the defaults. See README.md ("Config").
 dictation:
-  # Hotkeys can also be set in Settings… › Hotkeys by pressing them;
+  # Hotkeys can also be set in Settings… › Dictation by pressing them;
   # those are saved in data/dictation-state.json under Application Support
   # and override these.
   #
@@ -237,7 +237,7 @@ dictation:
   # add_selection_hotkey: ctrl+option+v
   # Whether the hold and toggle hotkeys dictate. false ignores them (Add
   # selected text still works, and other apps can still dictate through the
-  # model server). The switch in Settings… › Hotkeys overrides this.
+  # model server). The switch in Settings… › Dictation overrides this.
   hotkey_dictation: true
   # The Whisper and cleanup models load on first use (a dictation hotkey,
   # a dictation from another app through the model server, or "Fix last
@@ -290,7 +290,7 @@ transcript_cleanup:
 
 # Model server: a local OpenAI-compatible API other apps on this Mac call for
 # chat, speech-to-text and text-to-speech (see docs/model-server.md). Off until
-# you turn it on, here or with Model server in the menu or Settings › Models
+# you turn it on, here or with Access in Settings › Model Server
 # (that choice is saved in data/dictation-state.json and overrides this). Listens on
 # 127.0.0.1 only. Dictation and session transcription don't use it.
 server:
@@ -303,14 +303,14 @@ server:
   idle_minutes: 10
   # The server's models live in the top-level model_cache_dir, like every
   # other model. server.model_cache_dir is still read when that is unset.
-  # Download models in Settings… › Models; the server never downloads one
+  # Download models in Settings… › Model Server; the server never downloads one
   # by itself.
   # The server refuses to load models adding up to more than 75% of this
   # Mac's memory. true loads them anyway. "Allow loading anyway" in
-  # Settings › Models overrides this.
+  # Settings › Model Server overrides this.
   allow_over_memory: false
   # Which model serves each role clients ask for. Unset uses the default
-  # shown. Choices in Settings › Models override these.
+  # shown. Choices in Settings › Model Server override these.
   # models:
   #   # mlx-community/gemma-4-12B-it-4bit on Macs with less than 32 GB.
   #   chat: mlx-community/gemma-4-26b-a4b-it-4bit
