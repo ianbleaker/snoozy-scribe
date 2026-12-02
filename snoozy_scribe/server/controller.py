@@ -54,6 +54,17 @@ class ServerController:
             return f"running ≈{self._running_gb:.0f} GB" if self._running_gb is not None else "running"
         return "idle"
 
+    @property
+    def lan_access(self) -> bool:
+        return models.lan_access()
+
+    def lan_urls(self) -> list[str]:
+        """The URLs other devices use, while running with LAN access."""
+        return self._gateway.lan_urls if self.running else []
+
+    def api_key(self) -> str | None:
+        return models.api_key()
+
     def add_listener(self, fn: Callable[[], None]) -> None:
         self._listeners.append(fn)
 
@@ -106,6 +117,28 @@ class ServerController:
             self.start()
         else:
             threading.Thread(target=self.stop, name="model-server-stop", daemon=True).start()
+
+    def set_lan_access(self, on: bool) -> None:
+        """Persist the choice; a running server restarts to rebind, which
+        unloads its models and drops transcription jobs."""
+        saved = models.server_state()
+        saved["lan_access"] = on
+        update_state(server=saved)
+        if not self.running:
+            self._changed()
+            return
+
+        def restart() -> None:
+            self.stop()
+            callAfter(self.start)
+
+        threading.Thread(target=restart, name="model-server-restart", daemon=True).start()
+
+    def regenerate_api_key(self) -> None:
+        key = models.regenerate_api_key()
+        if self._gateway is not None:
+            self._gateway.set_api_key(key)
+        self._changed()
 
     def unload(self) -> None:
         """Stop the engine (freeing its memory); the next request starts it again."""
