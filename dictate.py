@@ -836,6 +836,9 @@ def load_cleaner(config: dict):
 
 
 def main() -> None:
+    from snoozy_scribe.tls import use_system_trust_store
+
+    use_system_trust_store()
     parser = argparse.ArgumentParser(description=f"{identity.APP_NAME} menu-bar dictation app.")
     parser.add_argument("--once", metavar="WAV", help="Transcribe WAV with no UI and print the result")
     parser.add_argument(

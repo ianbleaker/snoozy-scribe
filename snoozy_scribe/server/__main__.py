@@ -18,6 +18,9 @@ from snoozy_scribe.server.gateway import DISCOVERY_PATH, Gateway
 
 
 def main() -> None:
+    from snoozy_scribe.tls import use_system_trust_store
+
+    use_system_trust_store()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     paths.ensure_user_dirs()
     gateway = Gateway(on_change=lambda state: logging.info("engine: %s", state))

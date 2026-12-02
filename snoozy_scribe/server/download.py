@@ -185,6 +185,9 @@ def main() -> int:
     if len(sys.argv) != 2:
         print("usage: python -m snoozy_scribe.server.download <repo>", file=sys.stderr)
         return 2
+    from snoozy_scribe.tls import use_system_trust_store
+
+    use_system_trust_store()
     # Progress goes to stdout as JSON; keep library logs out of it.
     logging.basicConfig(level=logging.WARNING, stream=sys.stderr)
     return _child(sys.argv[1])

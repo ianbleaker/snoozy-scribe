@@ -32,6 +32,9 @@ pyobjc-framework-UserNotifications>=11.0
 # Audio decoding for session transcription (AVAudioFile/AVAudioConverter), so
 # no ffmpeg is needed except for .ogg.
 pyobjc-framework-AVFoundation>=11.0
+# HTTPS verified against the macOS trust store, for TLS-inspecting proxies
+# (snoozy_scribe/tls.py).
+truststore>=0.10,<0.11
 # Microphone capture.
 sounddevice>=0.5,<0.6
 # Model server (snoozy_scribe/server/)

@@ -39,6 +39,9 @@ def main() -> None:
     if len(sys.argv) < 3 or not sys.argv[1].isdigit():
         sys.exit("usage: python -m snoozy_scribe.server.engine_child <app pid> <module> [args]")
     parent, module = int(sys.argv[1]), sys.argv[2]
+    from snoozy_scribe.tls import use_system_trust_store
+
+    use_system_trust_store()
     threading.Thread(target=_watch, args=(parent,), name="engine-watchdog", daemon=True).start()
     sys.argv = [module, *sys.argv[3:]]
     runpy.run_module(module, run_name="__main__", alter_sys=True)
