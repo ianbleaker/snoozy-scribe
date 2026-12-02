@@ -371,10 +371,13 @@ class DictateApp(rumps.App):
         self._updater = updater.start()
         if self._updater is not None:
             # After the menu closes, so Sparkle's window comes to the front.
-            check = lambda _s: self._after_menu(lambda: updater.check_for_updates(self._updater))  # noqa: E731
-            items.append(rumps.MenuItem("Check for Updates…", callback=check))
+            items.append(rumps.MenuItem("Check for Updates…", callback=lambda _s: self._check_for_updates()))
         items.append(rumps.MenuItem("Repair Installation…", callback=lambda _s: self._after_menu(self._repair)))
         return [*items, None]
+
+    def _check_for_updates(self) -> None:
+        # After the menu closes, so Sparkle's window comes to the front.
+        self._after_menu(lambda: updater.check_for_updates(self._updater))
 
     def _repair(self) -> None:
         """Delete the installed libraries and relaunch, so the setup window
@@ -503,7 +506,13 @@ class DictateApp(rumps.App):
             status = ModelStatus(self._downloader)
             self._settings_window = SettingsWindow(
                 [
-                    GeneralSection(self._appearance, self._server, status),
+                    GeneralSection(
+                        self._appearance,
+                        self._server,
+                        status,
+                        on_check_updates=self._check_for_updates if self._updater is not None else None,
+                        on_repair=(lambda: self._after_menu(self._repair)) if identity.IS_RELEASE else None,
+                    ),
                     DictationSection(
                         self._bindings, self._appearance, status, show_section=lambda name: self._settings_window.show(name)
                     ),
