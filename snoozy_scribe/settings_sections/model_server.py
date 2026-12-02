@@ -113,19 +113,29 @@ class ModelServerSection:
         self._copy_key = cocoa_ui.button("Copy", lambda _s: self._copy(self._server.api_key()), t)
         regenerate = cocoa_ui.button("Regenerate…", lambda _s: self._regenerate(), t)
         self._key_row = cocoa_ui.row("API key", self._key, self._copy_key, regenerate)
+        self._pin = cocoa_ui.label("", secondary=True)
+        self._pin.setSelectable_(True)
+        self._pin.setFont_(AppKit.NSFont.monospacedSystemFontOfSize_weight_(11, AppKit.NSFontWeightRegular))
+        self._pin.setLineBreakMode_(AppKit.NSLineBreakByTruncatingMiddle)
+        self._copy_pin = cocoa_ui.button("Copy", lambda _s: self._copy(self._server.lan_pin()), t)
+        export = cocoa_ui.button("Export…", lambda _s: self._export_certificate(), t)
+        self._pin_row = cocoa_ui.row("Certificate", self._pin, self._copy_pin, export)
         server_group = cocoa_ui.group(
             [
                 cocoa_ui.row("Access", self._access),
                 self._address_row,
                 self._key_row,
+                self._pin_row,
                 cocoa_ui.row(self._status_label, self._unload),
             ],
             heading="Model server",
             help="Serves the models below to other apps. They load on the first request. Opening it to the local "
-            "network restarts the server and requires the API key from every app; traffic is plain HTTP.",
+            "network restarts the server and requires the API key from every app. Other devices connect over "
+            "HTTPS and find it over Bonjour; they trust it by pinning the certificate, or by installing the "
+            "exported one.",
         )
         # Hide the rows' separators with them.
-        self._lan_holders = [self._address_row.superview(), self._key_row.superview()]
+        self._lan_holders = [self._address_row.superview(), self._key_row.superview(), self._pin_row.superview()]
         siblings = list(self._lan_holders[0].superview().arrangedSubviews())
         self._lan_lines = [siblings[siblings.index(h) - 1] for h in self._lan_holders]
 
@@ -211,6 +221,20 @@ class ModelServerSection:
         board.clearContents()
         board.setString_forType_(text, AppKit.NSPasteboardTypeString)
 
+    def _export_certificate(self) -> None:
+        """Save the local CA as a .cer for other devices to install."""
+        from snoozy_scribe import identity
+        from snoozy_scribe.server import certificate
+
+        path = cocoa_ui.save_path(f"{identity.APP_NAME} Local CA.cer", "cer")
+        if path is None:
+            return
+        try:
+            with open(path, "wb") as f:
+                f.write(certificate.ca_der())
+        except OSError as e:
+            cocoa_ui.alert("Couldn't export the certificate", str(e))
+
     def _regenerate(self) -> None:
         if cocoa_ui.ask_yes_no(
             "Regenerate the API key?",
@@ -232,6 +256,9 @@ class ModelServerSection:
         key = self._server.api_key()
         self._key.setStringValue_(key or "Created when the server starts")
         self._copy_key.setEnabled_(key is not None)
+        pin = self._server.lan_pin()
+        self._pin.setStringValue_(pin or "Shown while the server runs")
+        self._copy_pin.setEnabled_(pin is not None)
         self._status_label.setStringValue_(self._server.status_label())
         self._unload.setHidden_(self._server.engine_state != "running")
 
