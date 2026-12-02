@@ -28,7 +28,7 @@ While the server is on, Scribe writes `~/Library/Application Support/snoozy-scri
 - `url`: the base URL. Append `/v1/...`.
 - `pid`: the Scribe app process.
 - `engine_pid`: the model engine process while models are loaded, else `null`.
-- `api_key` and `lan_urls`: only while LAN access is on. The key every request needs, and the URLs another device uses (this Mac's `.local` name, then its IPv4 address).
+- `api_key`, `lan_urls` and `lan_pin`: only while LAN access is on. The key every request needs, the HTTPS URLs another device uses (this Mac's `.local` name, then its IPv4 address), and the certificate's key pin (see [LAN access](#lan-access)).
 
 The file is readable only by your user (mode 0600), since it can hold the key.
 
@@ -36,15 +36,30 @@ It's rewritten when models load or unload, and deleted when the server stops. If
 
 ### LAN access
 
-Off by default: the server binds `127.0.0.1` and takes no key. Choose **This Mac and local network** under **Access** in **Settings… › Model Server** (or set `server.lan_access: true`) to let other devices in:
+Off by default: the server listens on `127.0.0.1` only and takes no key. Choose **This Mac and local network** under **Access** in **Settings… › Model Server** (or set `server.lan_access: true`) to let other devices in:
 
-- The server binds every IPv4 interface. Switching it restarts the server, which unloads its models and drops running transcription jobs.
-- Every request then needs `Authorization: Bearer <key>`, including requests from this Mac, so one rule covers every client. The key is shown (with **Copy** and **Regenerate…**) in Settings and is `api_key` in `server.json`. Regenerating takes effect at once, with no restart.
-- Settings shows the address to use; `lan_urls` in `server.json` lists it too. Not every client resolves `.local` names, so the IP form is listed as well.
-- Traffic is plain HTTP, key included. Use it on networks you trust.
+- Other devices connect over **HTTPS** on a second port, `server.lan_port` (default: `server.port` + 1, so 52711). Apps on this Mac keep using plain HTTP at `url`; the plain port is never reachable from the network. Switching LAN access restarts the server, which unloads its models and drops running transcription jobs.
+- Every request then needs `Authorization: Bearer <key>`, on either port, including requests from this Mac, so one rule covers every client. The key is shown (with **Copy** and **Regenerate…**) in Settings and is `api_key` in `server.json`. Regenerating takes effect at once, with no restart.
+- Settings shows the addresses to use; `lan_urls` in `server.json` lists them too. Not every client resolves `.local` names, so the IP form is listed as well.
+- The certificate is issued by a CA that Scribe creates on this Mac, so clients must be told to trust it. Either way works:
+  - **Pin it.** Settings › Model Server › **Certificate** shows the pin (also `lan_pin` in `server.json` and `pin` in the Bonjour record), in the form `curl --pinnedpubkey` takes. It is the SHA-256 of the certificate's public key, base64-encoded. The key is kept when the certificate is reissued for a new address, so the pin doesn't change.
+  - **Install it.** **Export…** saves the CA as a `.pem`. On another Mac, open it and set it to Always Trust in Keychain Access. On iPhone or iPad, AirDrop it, install the profile in Settings › General › VPN & Device Management, then turn it on in Settings › General › About › Certificate Trust Settings. Normal HTTPS verification then works for the `.local` name and the IP address.
+- The server is advertised over Bonjour as `_snoozy-scribe._tcp` while LAN access is on, with TXT keys `version=1`, `tls=1` and `pin=sha256//…`. Browse with `dns-sd -B _snoozy-scribe._tcp` (or `NWBrowser` / `NSNetServiceBrowser`); the resolved port is the HTTPS port.
 - `path` inputs to the Scribe endpoints are refused from other devices (403 `path_not_allowed`): upload the file as `file` instead.
-- With the macOS firewall on, macOS may ask once whether to accept incoming connections.
-- If the configured port is already taken on this Mac (the other build's server, say), a free port is used: read it from Settings or `server.json`.
+- With the macOS firewall on, macOS may ask once whether to accept incoming connections. macOS may also ask once to allow local-network access, for the Bonjour advert.
+- If a configured port is already taken on this Mac (the other build's server, say), a free port is used: read it from Settings, `server.json` or the Bonjour record.
+
+From another device:
+
+```sh
+KEY=...   # Settings › Model Server › API key
+PIN=...   # Settings › Model Server › Certificate (sha256//...)
+curl --pinnedpubkey "$PIN" -k https://my-mac.local:52711/v1/models -H "Authorization: Bearer $KEY"
+# or, with the exported CA:
+curl --cacert "snoozy-scribe Local CA.pem" https://my-mac.local:52711/v1/models -H "Authorization: Bearer $KEY"
+```
+
+`-k` only skips the CA check; `--pinnedpubkey` still refuses any other certificate.
 
 ## Roles
 
