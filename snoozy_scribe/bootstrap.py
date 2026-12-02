@@ -256,8 +256,8 @@ def activate_runtime(runtime: Path) -> None:
     os.environ["PYTHONNOUSERSITE"] = "1"
 
 
-def required_models() -> tuple[list[str], Path]:
-    """The dictation models config.yaml needs, and the model folder.
+def required_models() -> list[str]:
+    """The dictation models config.yaml needs.
 
     Whisper's `whisper_model`, plus `dictation.cleanup_model` unless
     `dictation.cleanup` is false. Session-transcription models still
@@ -271,31 +271,31 @@ def required_models() -> tuple[list[str], Path]:
         config = load_config(paths.DEFAULT_CONFIG_PATH)
     except SystemExit:
         # dictate.py shows a bad config itself.
-        return [], paths.resolve(paths.DEFAULT_MODEL_DIR)
+        return []
     repos = []
     if config.get("whisper_model"):
         repos.append(config["whisper_model"])
     dictation = config.get("dictation") or {}
     if dictation.get("cleanup", True):
         repos.append(dictation.get("cleanup_model", DEFAULT_CLEANUP_MODEL))
-    return repos, paths.resolve(config.get("model_dir", paths.DEFAULT_MODEL_DIR))
+    return repos
 
 
 def missing_models() -> tuple[list[str], Path]:
+    """Required repos with no local copy, and the hub cache they download into."""
     from snoozy_scribe import models
 
-    repos, model_dir = required_models()
-    return [r for r in repos if not models.model_is_complete(r, model_dir)], model_dir
+    return [r for r in required_models() if models.local_model_path(r) is None], models.cache_dir()[0]
 
 
 def _bytes_on_disk(folder: Path) -> int:
-    """Finished files in a model folder (unfinished ones live under .cache)."""
-    if not folder.is_dir():
+    """Bytes already downloaded for a repo: its hub-cache blobs, including
+    partial ones a resumed download continues from (snapshots only hold
+    symlinks to these)."""
+    blobs = folder / "blobs"
+    if not blobs.is_dir():
         return 0
-    return sum(
-        f.stat().st_size for f in folder.rglob("*")
-        if f.is_file() and ".cache" not in f.relative_to(folder).parts
-    )
+    return sum(f.stat().st_size for f in blobs.iterdir() if f.is_file())
 
 
 def download_models(progress) -> None:
@@ -303,7 +303,7 @@ def download_models(progress) -> None:
     from snoozy_scribe import models
     from snoozy_scribe.setup_window import SetupFailed
 
-    repos, model_dir = missing_models()
+    repos, cache = missing_models()
     if not repos:
         return
     progress.update("Checking speech models…")
@@ -311,12 +311,12 @@ def download_models(progress) -> None:
         sizes = {repo: models.download_size(repo) for repo in repos}
     except Exception as e:
         log(f"model size lookup failed: {exception_text(e)}")
-        raise SetupFailed(failure_message(exception_text(e), 0, model_dir)) from e
-    present = {repo: _bytes_on_disk(models.model_target_dir(repo, model_dir)) for repo in repos}
+        raise SetupFailed(failure_message(exception_text(e), 0, cache)) from e
+    present = {repo: _bytes_on_disk(models.repo_folder(repo)) for repo in repos}
     total = sum(sizes.values())
     remaining = max(total - sum(present.values()), 0)
     try:
-        models.check_disk_space(remaining, model_dir)
+        models.check_disk_space(remaining, cache)
     except models.NotEnoughDiskSpace as e:
         raise SetupFailed(disk_full_message(e.needed, e.free)) from e
 
@@ -332,12 +332,12 @@ def download_models(progress) -> None:
             )
 
         report(0, 0)
-        log(f"downloading {repo} into {model_dir}")
+        log(f"downloading {repo} into {cache}")
         try:
-            models.resolve_model_path(repo, model_dir, on_progress=report)
+            models.resolve_model_path(repo, on_progress=report)
         except Exception as e:
             log(f"download of {repo} failed: {exception_text(e)}")
-            raise SetupFailed(failure_message(exception_text(e), int(remaining * models.DISK_MARGIN), model_dir)) from e
+            raise SetupFailed(failure_message(exception_text(e), int(remaining * models.DISK_MARGIN), cache)) from e
         finished += sizes[repo]
     log("models downloaded")
 
