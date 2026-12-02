@@ -104,15 +104,15 @@ The cleanup models' prompts are built in, in `snoozy_scribe/defaults/prompts/`. 
 
 ## Vocabulary
 
-Vocabulary files in `settings/vocabulary/` (under Application Support) hold terms Whisper gets wrong, such as names and places. Each file is one vocabulary; dictation applies the ones ticked in the menu, session transcription the ones in config `vocabularies`. Format, merging and capture: [docs/vocabulary.md](docs/vocabulary.md).
+Vocabulary files in `settings/vocabulary/` (under Application Support) hold terms Whisper gets wrong, such as names and places. Edit them in **Settings… › Vocabulary**. Each file is one vocabulary; dictation applies the ones ticked in Settings › Dictation, session transcription the ones ticked in Settings › Transcription. Format, merging and capture: [docs/vocabulary.md](docs/vocabulary.md).
 
 ## Transcribing audio
 
-`transcribe.py` (or the GUI, from **Transcribe audio…**) turns a Craig export of a Discord session, an audio file, or a folder of audio files into a Markdown transcript, with speakers merged by time. Setup and usage: [docs/session-transcription.md](docs/session-transcription.md).
+`transcribe.py` (or the GUI, from **Transcribe Audio…**) turns a Craig export of a Discord session, an audio file, or a folder of audio files into a Markdown transcript, with speakers merged by time. Setup and usage: [docs/session-transcription.md](docs/session-transcription.md).
 
 ## Model server for other apps
 
-Scribe can serve local models to other apps over an OpenAI-compatible API on `127.0.0.1`, configured in the `server:` section of `config.yaml`. Turning it on, roles, endpoints and errors: [docs/model-server.md](docs/model-server.md).
+Scribe can serve local models to other apps over an OpenAI-compatible API on `127.0.0.1`, turned on in **Settings… › Model Server** (optionally for other devices on the local network, with an API key). Turning it on, roles, endpoints and errors: [docs/model-server.md](docs/model-server.md).
 
 ## Troubleshooting
 
