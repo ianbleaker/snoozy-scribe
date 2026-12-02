@@ -35,7 +35,7 @@ git tag v0.1.0-beta.1
 git push origin v0.1.0-beta.1
 ```
 
-The workflow builds the app (`packaging/build-release-app.sh`), the Sparkle update zip and `appcast.xml` (`packaging/make-update.sh`), and the DMG (`packaging/make-dmg.sh`), then creates a GitHub Release with all three attached and notes generated from the commits.
+The workflow builds the app (`packaging/build-release-app.sh`), the Sparkle update zip and `appcast.xml` (`packaging/make-update.sh`), and the DMG (`packaging/make-dmg.sh`), then creates a GitHub Release with all three attached and notes generated from the commits. `install.sh` (the README's `curl | sh` route) finds the app by its `snoozy-scribe-<version>.zip` asset name, so renaming that asset breaks it.
 
 - **Version and build number.** The tag sets the version (`v1.2.3` is `1.2.3`). The build number is the commit count (`git rev-list --count HEAD`). Sparkle compares build numbers, so a new release must be tagged on a later commit.
 - **Pre-releases.** A tag with a `-` (`v0.1.0-beta.1`) becomes a GitHub pre-release. GitHub's "latest release" skips pre-releases, so pre-release builds read their feed from the standing `prerelease-feed` release instead, which the workflow refreshes with each pre-release's `appcast.xml`. Pre-release installs therefore only see pre-releases.
