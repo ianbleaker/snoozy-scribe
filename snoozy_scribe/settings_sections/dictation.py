@@ -283,7 +283,10 @@ class DictationSection:
             view.heightAnchor().constraintEqualToConstant_(HEIGHT).setActive_(True)
             self._pills.append((pill, mode))
             views.append(view)
-        strip = cocoa_ui.stack(views, vertical=False, spacing=12)
+        # Stacked, not side by side: three pills in a row (~470 pt) would set
+        # the Settings window's minimum width.
+        strip = cocoa_ui.stack(views, spacing=8)
+        strip.setAlignment_(AppKit.NSLayoutAttributeTrailing)
         title = cocoa_ui.label("Preview", secondary=True)
         row = cocoa_ui.row(title, strip)
         title.setContentCompressionResistancePriority_forOrientation_(

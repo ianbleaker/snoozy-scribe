@@ -214,6 +214,16 @@ def row(title, *controls):
     spacer = AppKit.NSView.alloc().init()
     spacer.setContentHuggingPriority_forOrientation_(1, AppKit.NSLayoutConstraintOrientationHorizontal)
     leading.setContentCompressionResistancePriority_forOrientation_(250, AppKit.NSLayoutConstraintOrientationHorizontal)
+    for control in controls:
+        # A truncating value (a path, a key) gives way first, before the title.
+        if isinstance(control, AppKit.NSTextField) and control.lineBreakMode() in (
+            AppKit.NSLineBreakByTruncatingHead,
+            AppKit.NSLineBreakByTruncatingMiddle,
+            AppKit.NSLineBreakByTruncatingTail,
+        ):
+            control.setContentCompressionResistancePriority_forOrientation_(
+                240, AppKit.NSLayoutConstraintOrientationHorizontal
+            )
     return stack([leading, spacer, *controls], vertical=False, spacing=8)
 
 
@@ -263,6 +273,11 @@ def group(rows, heading: str | None = None, help: str | None = None):
         note = label(help, size=11, secondary=True)
         note.setLineBreakMode_(AppKit.NSLineBreakByWordWrapping)
         note.setMaximumNumberOfLines_(0)
+        # Wrap to the group's width instead of setting it: at the default
+        # (required-ish) resistance a long line widens the window for good.
+        note.setContentCompressionResistancePriority_forOrientation_(
+            AppKit.NSLayoutPriorityDefaultLow, AppKit.NSLayoutConstraintOrientationHorizontal
+        )
         parts.append(note)
     outer = stack(parts, spacing=6)
     _pin(box, outer)
