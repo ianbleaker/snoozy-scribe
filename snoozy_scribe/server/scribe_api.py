@@ -114,7 +114,9 @@ def router(dictate, jobs) -> APIRouter:
         except DictationUnavailable as e:
             raise ScribeError(503, "dictation_unavailable", str(e)) from e
         except BadAudio as e:
-            raise ScribeError(400, "bad_audio", str(e)) from e
+            # Name the upload, not the temp file it was saved to.
+            message = str(e).replace(str(path), form["file"].filename or "the upload") if uploaded else str(e)
+            raise ScribeError(400, "bad_audio", message) from e
         except AudioTooLong as e:
             raise ScribeError(413, "audio_too_long", str(e)) from e
         finally:
