@@ -81,6 +81,7 @@ class ModelServerSection:
             on_reset=lambda: self._reset(role),
             on_other=other,
             allow_none=True,
+            switch=(lambda: models.endpoint_enabled(role), lambda on: self._endpoint_changed(role, on)),
         )
 
     def build(self):
@@ -130,7 +131,18 @@ class ModelServerSection:
 
         for role in models.ROLES:
             self._rows[role] = self._role_row(role)
-        roles_group = cocoa_ui.group([row.view for row in self._rows.values()], heading="Roles")
+        self._scribe_boxes = {}
+        for name in ("scribe_dictation", "scribe_transcription"):
+            self._scribe_boxes[name] = cocoa_ui.checkbox(
+                models.ENDPOINTS[name],
+                lambda s, n=name: self._endpoint_changed(n, s.state() == AppKit.NSControlStateValueOn),
+                t,
+            )
+        roles_group = cocoa_ui.group(
+            [*(row.view for row in self._rows.values()), *(cocoa_ui.row(box) for box in self._scribe_boxes.values())],
+            heading="Endpoints",
+            help="Turned-off endpoints answer 403 and their models never load.",
+        )
 
         self._memory = cocoa_ui.label("", secondary=True)
         self._memory.setFont_(AppKit.NSFont.monospacedDigitSystemFontOfSize_weight_(13, AppKit.NSFontWeightRegular))
@@ -223,9 +235,18 @@ class ModelServerSection:
         self._status_label.setStringValue_(self._server.status_label())
         self._unload.setHidden_(self._server.engine_state != "running")
 
+    def _endpoint_changed(self, name: str, on: bool) -> None:
+        models.set_endpoint_enabled(name, on)
+        # mlx_vlm keeps every loaded model resident: drop one just turned off.
+        if not on and name in models.ROLES and self._server.engine_state != "stopped":
+            self._server.unload()
+        self._refresh_roles()
+
     def _refresh_roles(self) -> None:
         for row in self._rows.values():
             row.refresh()
+        for name, box in self._scribe_boxes.items():
+            box.setState_(AppKit.NSControlStateValueOn if models.endpoint_enabled(name) else AppKit.NSControlStateValueOff)
         self._refresh_memory()
 
     def _has_override(self, role: str) -> bool:
@@ -239,7 +260,8 @@ class ModelServerSection:
             self._memory.setStringValue_("Assigned models: measuring…")
             return
         total, missing, unknown = 0, False, False
-        for repo in dict.fromkeys(r for r in (models.assigned(role) for role in models.ROLES) if r):
+        enabled = [role for role in models.ROLES if models.endpoint_enabled(role)]
+        for repo in dict.fromkeys(r for r in (models.assigned(role) for role in enabled) if r):
             if status.downloaded(repo):
                 total += status.size_on_disk(repo) or 0
             elif status.remote.get(repo) is not None:

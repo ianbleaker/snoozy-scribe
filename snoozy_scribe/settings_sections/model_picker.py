@@ -203,6 +203,7 @@ class ModelPickerRow:
         on_other: Callable[[str], None] | None = None,
         allow_none: bool = False,
         none_text: str = "No model: requests for this role are refused.",
+        switch: tuple[Callable[[], bool], Callable[[bool], None]] | None = None,
     ) -> None:
         self.label = label
         self.status = status
@@ -216,6 +217,7 @@ class ModelPickerRow:
         self._allow_none = allow_none
         self._none_text = none_text
         self._error_repo: str | None = None
+        self._switch = switch
         status.watch(lambda: [*self._choices(), self._current() or ""])
 
         self.popup = AppKit.NSPopUpButton.alloc().initWithFrame_pullsDown_(AppKit.NSMakeRect(0, 0, POPUP_WIDTH, 26), False)
@@ -242,17 +244,25 @@ class ModelPickerRow:
         self.reset = cocoa_ui.button("Reset to default", lambda _s: self._reset(), targets)
         self.warning, self.warning_text = warning_line()
 
-        self.top = cocoa_ui.row(label, self.popup)
+        # With `switch` (is_on, set_on), the label is a checkbox turning the
+        # whole row (a server endpoint) on or off.
+        self.checkbox = None
+        if switch is not None:
+            self.checkbox = cocoa_ui.checkbox(
+                label, lambda s: (switch[1](s.state() == AppKit.NSControlStateValueOn), self.refresh()), targets
+            )
+        self.top = cocoa_ui.row(self.checkbox if self.checkbox is not None else label, self.popup)
         bottom = cocoa_ui.row(self.state, self.progress, self.cancel, self.download, self.reset)
         self.view = cocoa_ui.stack([self.top, bottom, self.warning], spacing=6)
         fill(self.top, self.view)
         fill(bottom, self.view)
 
-    def set_enabled(self, enabled: bool) -> None:
-        """Dim the row (a turned-off server endpoint)."""
+    def _dim(self, enabled: bool) -> None:
+        """Dim the row's controls (a turned-off server endpoint), not its checkbox."""
         for control in (self.popup, self.download, self.reset):
             control.setEnabled_(enabled)
-        self.view.setAlphaValue_(1.0 if enabled else 0.5)
+        for view in (self.popup, self.state, self.progress, self.cancel, self.download, self.reset):
+            view.setAlphaValue_(1.0 if enabled else 0.5)
 
     # --- refreshing -------------------------------------------------------------
 
@@ -317,6 +327,10 @@ class ModelPickerRow:
             state = "Not downloaded"
         self.state.setStringValue_(state)
         self.reset.setEnabled_(self._has_override())
+        if self._switch is not None:
+            on = self._switch[0]()
+            self.checkbox.setState_(AppKit.NSControlStateValueOn if on else AppKit.NSControlStateValueOff)
+            self._dim(on)
         if status.downloader.error and self._error_repo == current:
             set_warning(self.warning, self.warning_text, f"Download failed: {status.downloader.error}")
 
