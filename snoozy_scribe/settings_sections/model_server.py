@@ -1,5 +1,10 @@
-"""Settings › Models: the model server, which model serves each role, and
-whether they fit in memory.
+"""Settings › Model Server: who can reach the server, which model serves
+each role, and whether they fit in memory.
+
+Access is one choice of three (Off / This Mac only / This Mac and local
+network): a network bind includes this Mac, so "network but not this Mac"
+isn't a real state. It maps onto `server.enabled` (and, with #112,
+`server.lan_access`).
 
 Choices go to the `server` dict in data/dictation-state.json, always merged
 whole. Cache scans, Hub lookups, remote sizes and deletes run on daemon
@@ -27,9 +32,15 @@ log = logging.getLogger(__name__)
 ROLE_LABELS = {"chat": "Chat", "stt": "Speech to text", "tts": "Text to speech"}
 
 
-class ModelsSection:
-    title = "Models"
-    symbol = "cpu"
+ACCESS_OFF = "off"
+ACCESS_LOCAL = "local"
+ACCESS_LAN = "lan"
+ACCESS_ITEMS = [(ACCESS_OFF, "Off"), (ACCESS_LOCAL, "This Mac only"), (ACCESS_LAN, "This Mac and local network")]
+
+
+class ModelServerSection:
+    title = "Model Server"
+    symbol = "server.rack"
 
     def __init__(self, server: ServerController, status: ModelStatus) -> None:
         self._server = server
@@ -74,17 +85,25 @@ class ModelsSection:
 
     def build(self):
         t = self._targets
-        self._switch = AppKit.NSSwitch.alloc().init()
-        switch_target = cocoa_ui.ActionTarget(lambda _s: self._server.set_enabled(bool(self._switch.state())))
-        t.append(switch_target)
-        self._switch.setTarget_(switch_target)
-        self._switch.setAction_("perform:")
+        self._access = AppKit.NSPopUpButton.alloc().initWithFrame_pullsDown_(AppKit.NSMakeRect(0, 0, 240, 26), False)
+        self._access.setAutoenablesItems_(False)
+        for value, title in ACCESS_ITEMS:
+            self._access.addItemWithTitle_(title)
+            item = self._access.lastItem()
+            item.setRepresentedObject_(value)
+            if value == ACCESS_LAN:
+                item.setEnabled_(False)
+                item.setToolTip_("Coming with LAN access")
+        access_target = cocoa_ui.ActionTarget(lambda _s: self._access_picked())
+        t.append(access_target)
+        self._access.setTarget_(access_target)
+        self._access.setAction_("perform:")
         self._status_label = cocoa_ui.label("", secondary=True)
-        self._unload = cocoa_ui.button("Unload models", lambda _s: self._server.unload(), t)
+        self._unload = cocoa_ui.button("Unload Models", lambda _s: self._server.unload(), t)
         server_group = cocoa_ui.group(
-            [cocoa_ui.row("Model server", self._status_label, self._unload, self._switch)],
+            [cocoa_ui.row("Access", self._access), cocoa_ui.row(self._status_label, self._unload)],
             heading="Model server",
-            help="Serves the models below to other apps on this Mac. They load on the first request.",
+            help="Serves the models below to other apps. They load on the first request.",
         )
 
         for role in models.ROLES:
@@ -126,8 +145,21 @@ class ModelsSection:
 
     # --- refreshing ----------------------------------------------------------
 
+    def _access_value(self) -> str:
+        return ACCESS_LOCAL if models.enabled() else ACCESS_OFF
+
+    def _access_picked(self) -> None:
+        value = self._access.selectedItem().representedObject()
+        if value == self._access_value():
+            return
+        if value == ACCESS_OFF:
+            self._server.set_enabled(False)
+        elif value == ACCESS_LOCAL:
+            self._server.set_enabled(True)
+        self._refresh_server()
+
     def _refresh_server(self) -> None:
-        self._switch.setState_(AppKit.NSControlStateValueOn if self._server.running else AppKit.NSControlStateValueOff)
+        self._access.selectItemAtIndex_(self._access.indexOfItemWithRepresentedObject_(self._access_value()))
         self._status_label.setStringValue_(self._server.status_label())
         self._unload.setHidden_(self._server.engine_state != "running")
 
