@@ -108,16 +108,23 @@ class TranscriptionJobs:
             return self._to_dict(job)
 
     def shutdown(self) -> None:
-        """Stop a running job and remove every job's dir. The gateway is stopping."""
+        """Stop a running job and remove every job's dir. The gateway is
+        stopping, so the child is waited for (and killed if slow) rather than
+        left to clean up after itself."""
         with self._lock:
-            for job in self._jobs.values():
+            jobs = list(self._jobs.values())
+            running = self._running
+            for job in jobs:
                 if job.status in ("queued", "running"):
                     self._finish(job, "cancelled")
-                if job.run is not None:
-                    job.run.terminate()
-                shutil.rmtree(job.dir, ignore_errors=True)
             self._jobs.clear()
             self._queue.clear()
+        # Outside the lock: the reader thread takes it to report the exit.
+        if running is not None and running.run is not None:
+            running.run.stop()
+        # A running job that was just deleted is no longer in `jobs`.
+        for job_dir in {job.dir for job in jobs} | ({running.dir} if running is not None else set()):
+            shutil.rmtree(job_dir, ignore_errors=True)
 
     # --- internals (lock held) ----------------------------------------------
 

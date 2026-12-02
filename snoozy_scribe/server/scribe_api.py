@@ -19,6 +19,7 @@ import tempfile
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, Request
+from fastapi.responses import JSONResponse
 from starlette.datastructures import FormData, UploadFile
 
 from snoozy_scribe.server.errors import AudioTooLong, BadAudio, DictationUnavailable, ScribeError
@@ -119,5 +120,44 @@ def router(dictate, jobs) -> APIRouter:
         finally:
             if uploaded:
                 path.unlink(missing_ok=True)
+
+    @api.post("/transcriptions")
+    async def submit_transcription(request: Request):
+        """A Craig export or audio file through the full session pipeline
+        (transcribe.py). Job-shaped: answers 202 with the job to poll."""
+        form = await request.form()
+        # start/end/shared_mic/speaker pass through: transcribe.py validates
+        # them and reports a bad value as a failed job.
+        options = {
+            "speaker": _text(form, "speaker"),
+            "start": _text(form, "start"),
+            "end": _text(form, "end"),
+            "shared_mic": _text(form, "shared_mic"),
+            "timestamps": _choice(form, "timestamps", ("elapsed", "clock")),
+            "inaudible": _choice(form, "inaudible", ("show", "hide")),
+            "bleed_markers": _choice(form, "bleed_markers", ("show", "hide")),
+        }
+        job_dir = Path(tempfile.mkdtemp(prefix="scribe-job-"))
+        try:
+            path = await read_input(form, job_dir)
+            job = jobs.submit(path, job_dir, options)
+        except BaseException:
+            shutil.rmtree(job_dir, ignore_errors=True)
+            raise
+        return JSONResponse(jobs.to_dict(job), status_code=202)
+
+    @api.get("/transcriptions/{job_id}")
+    def get_transcription(job_id: str):
+        job = jobs.get(job_id)
+        if job is None:
+            raise ScribeError(404, "job_not_found", f"No transcription job {job_id!r}; finished jobs expire after an hour.")
+        return jobs.to_dict(job)
+
+    @api.delete("/transcriptions/{job_id}")
+    def delete_transcription(job_id: str):
+        final = jobs.delete(job_id)
+        if final is None:
+            raise ScribeError(404, "job_not_found", f"No transcription job {job_id!r}; finished jobs expire after an hour.")
+        return final
 
     return api

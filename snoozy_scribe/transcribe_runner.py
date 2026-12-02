@@ -138,6 +138,19 @@ class TranscribeRun:
         if self.running:
             self._proc.terminate()
 
+    def stop(self, timeout: float = 2.0) -> None:
+        """Terminate and wait for the child, killing it if it hasn't exited
+        within `timeout` seconds. Blocks; for shutdown, when nothing will be
+        left running to receive on_exit."""
+        if not self.running:
+            return
+        self._proc.terminate()
+        try:
+            self._proc.wait(timeout)
+        except subprocess.TimeoutExpired:
+            self._proc.kill()
+            self._proc.wait()
+
     def _read_output(self, proc: subprocess.Popen) -> None:
         assert proc.stdout is not None and proc.stderr is not None
         # stderr is drained on its own thread so a chatty tqdm can't fill the
