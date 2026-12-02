@@ -1,5 +1,5 @@
-"""Settings › Models: the model server, which model serves each role, and the
-Hugging Face cache those models live in.
+"""Settings › Models: the model server, which model serves each role, and
+whether they fit in memory.
 
 Choices go to the `server` dict in data/dictation-state.json, always merged
 whole. Cache scans, Hub lookups, remote sizes and deletes run on daemon
@@ -10,11 +10,8 @@ views or writes the state file. Main thread only, except where noted.
 from __future__ import annotations
 
 import logging
-import threading
 
 import AppKit
-import Foundation
-from PyObjCTools.AppHelper import callAfter
 
 from snoozy_scribe import cocoa_ui
 from snoozy_scribe.dictation.state import update_state
@@ -23,9 +20,6 @@ from snoozy_scribe.server.controller import ServerController
 from snoozy_scribe.settings_sections.model_picker import (
     ModelPickerRow,
     ModelStatus,
-    fill,
-    short,
-    size_text,
 )
 
 log = logging.getLogger(__name__)
@@ -44,7 +38,6 @@ class ModelsSection:
         self._targets: list = []
         self._rows: dict[str, ModelPickerRow] = {}
         self._shown = False
-        self._last_active: str | None = None
 
     # --- build ---------------------------------------------------------------
 
@@ -107,63 +100,12 @@ class ModelsSection:
             help=f"The server refuses to load models over {models.MEMORY_LIMIT:.0%} of RAM unless allowed.",
         )
 
-        self._folder = cocoa_ui.label("", secondary=True)
-        self._folder.setLineBreakMode_(AppKit.NSLineBreakByTruncatingMiddle)
-        self._folder.setSelectable_(True)
-        show = cocoa_ui.button("Show in Finder", lambda _s: self._show_folder(), t)
-        show.setImage_(cocoa_ui.symbol("folder", 13))
-        show.setImagePosition_(AppKit.NSImageLeading)
-        folder_group = cocoa_ui.group(
-            [cocoa_ui.row(self._folder, show)],
-            heading="Model folder",
-            help="Set by model_cache_dir in config.yaml.",
-        )
-        self._folder_help = folder_group.arrangedSubviews()[-1]
-
-        self._cache_group = self._cache_view()
         self._column = cocoa_ui.stack(
-            [server_group, roles_group, memory_group, folder_group, self._cache_group], spacing=20, fill=True
+            [server_group, roles_group, memory_group], spacing=20, fill=True
         )
         self._refresh_server()
         self._refresh_roles()
         return self._column
-
-    def _cache_view(self):
-        """The "Downloaded models" group from the last scan."""
-        rows = []
-        scan = self._status.scan
-        if scan is None:
-            rows.append(cocoa_ui.row(cocoa_ui.label("Reading the cache…", secondary=True)))
-        elif not scan["cached"]:
-            rows.append(cocoa_ui.row(cocoa_ui.label("No models in the cache.", secondary=True)))
-        else:
-            active = self._downloader.active_repo
-            for repo, size in scan["cached"]:
-                role = models.guess_role(repo)
-                name = cocoa_ui.label(repo)
-                name.setLineBreakMode_(AppKit.NSLineBreakByTruncatingMiddle)
-                detail = cocoa_ui.label(f"{size_text(size)} · {ROLE_LABELS.get(role, 'no role')}", size=12, secondary=True)
-                trash = AppKit.NSButton.buttonWithImage_target_action_(
-                    cocoa_ui.symbol("trash", 14, f"Delete {repo}"), None, None
-                )
-                target = cocoa_ui.ActionTarget(lambda _s, r=repo: self._delete(r))
-                self._targets.append(target)
-                trash.setTarget_(target)
-                trash.setAction_("perform:")
-                trash.setBordered_(False)
-                trash.setContentTintColor_(AppKit.NSColor.secondaryLabelColor())
-                trash.setToolTip_("Delete…")
-                trash.setEnabled_(repo != active)
-                rows.append(cocoa_ui.row(name, detail, trash))
-        return cocoa_ui.group(rows, heading="Downloaded models", help="Every model in the shared Hugging Face cache.")
-
-    def _replace_cache_view(self) -> None:
-        old = self._cache_group
-        self._cache_group = self._cache_view()
-        self._column.addArrangedSubview_(self._cache_group)
-        fill(self._cache_group, self._column)
-        self._column.removeArrangedSubview_(old)
-        old.removeFromSuperview()
 
     # --- shown / hidden ------------------------------------------------------
 
@@ -180,14 +122,7 @@ class ModelsSection:
         self._status.remove_listener(self._status_changed)
 
     def _status_changed(self) -> None:
-        active = self._downloader.active_repo
-        if active != self._last_active or self._status.scan is not self._listed_scan:
-            self._last_active = active
-            self._listed_scan = self._status.scan
-            self._replace_cache_view()  # a new scan, or a Delete disabled while its repo downloads
         self._refresh_roles()
-
-    _listed_scan: dict | None = None
 
     # --- refreshing ----------------------------------------------------------
 
@@ -235,13 +170,6 @@ class ModelsSection:
         allowed = models.allow_over_memory()
         self._allow.setState_(AppKit.NSControlStateValueOn if allowed else AppKit.NSControlStateValueOff)
         self._allow.setEnabled_(over or allowed)
-        directory, source = scan["cache_dir"]
-        self._folder.setStringValue_(str(directory).replace(str(Foundation.NSHomeDirectory()), "~", 1))
-        self._folder_help.setStringValue_(
-            f"From {source}. Change it with model_cache_dir in config.yaml."
-            if source not in ("model_cache_dir", "server.model_cache_dir")
-            else f"From {source} in config.yaml."
-        )
 
     # --- actions -------------------------------------------------------------
 
@@ -277,54 +205,6 @@ class ModelsSection:
         self._save(change)
         self._reassigned()
 
-    def _delete(self, repo: str) -> None:
-        if repo == self._downloader.active_repo:
-            return
-        if not cocoa_ui.ask_yes_no(
-            f"Delete {short(repo)}?",
-            f"This removes {repo} from the shared Hugging Face cache. Other apps that use it will need to download it again.",
-        ):
-            return
-        assigned_roles = [role for role in models.ROLES if models.assigned(role) == repo]
-        stop = bool(assigned_roles) and self._server.engine_state != "stopped"
-
-        def work() -> None:
-            if stop:
-                self._server.stop_engine()
-            try:
-                models.delete_repo(repo)
-                error = None
-            except Exception as e:
-                log.exception("models: couldn't delete %s", repo)
-                error = str(e)
-            callAfter(self._deleted, repo, assigned_roles, error)
-
-        threading.Thread(target=work, name="models-delete", daemon=True).start()
-
-    def _deleted(self, repo: str, assigned_roles: list[str], error: str | None) -> None:
-        if error:
-            AppKit.NSApp.activateIgnoringOtherApps_(True)
-            alert = AppKit.NSAlert.alloc().init()
-            alert.setMessageText_(f"Couldn't delete {short(repo)}")
-            alert.setInformativeText_(error)
-            alert.runModal()
-
-        def change(saved):
-            added = saved.get("added")
-            if isinstance(added, dict):
-                for role, repos in list(added.items()):
-                    if isinstance(repos, list):
-                        added[role] = [r for r in repos if r != repo]
-            assigned = saved.get("models")
-            if isinstance(assigned, dict):
-                for role in assigned_roles:
-                    if repo != models.default_model(role):
-                        assigned.pop(role, None)
-
-        self._save(change)
-        self._status.forget(repo)
-        self._status.rescan()
-
     def _allow_changed(self) -> None:
         allowed = self._allow.state() == AppKit.NSControlStateValueOn
 
@@ -333,13 +213,3 @@ class ModelsSection:
 
         self._save(change)
         self._refresh_memory()
-
-    def _show_folder(self) -> None:
-        directory = models.cache_dir()[0]
-        try:
-            directory.mkdir(parents=True, exist_ok=True)
-        except OSError as e:
-            log.warning("models: couldn't create %s: %s", directory, e)
-            return
-        url = Foundation.NSURL.fileURLWithPath_(str(directory))
-        AppKit.NSWorkspace.sharedWorkspace().activateFileViewerSelectingURLs_([url])

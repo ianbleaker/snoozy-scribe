@@ -66,12 +66,18 @@ def effective_config(path: Path = paths.DEFAULT_CONFIG_PATH) -> dict:
     return config
 
 
-def get(key: str, section: str | None = None, default=None):
-    """One effective value; {} config on a bad config file."""
+def effective_config_or_empty() -> dict:
+    """effective_config(), or {} when config.yaml is missing or bad (for
+    Settings, which must not exit on a bad file)."""
     try:
-        config = effective_config()
+        return effective_config()
     except SystemExit:
-        config = {}
+        return {}
+
+
+def get(key: str, section: str | None = None, default=None):
+    """One effective value; config.yaml counts as {} when it is bad."""
+    config = effective_config_or_empty()
     if section is not None:
         config = config.get(section)
         if not isinstance(config, dict):

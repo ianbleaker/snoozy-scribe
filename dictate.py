@@ -491,14 +491,17 @@ class DictateApp(rumps.App):
         if self._settings_window is None:
             from snoozy_scribe.settings_sections.appearance import AppearanceSection
             from snoozy_scribe.settings_sections.hotkeys import HotkeysSection
+            from snoozy_scribe.settings_sections.general import GeneralSection
             from snoozy_scribe.settings_sections.model_picker import ModelStatus
             from snoozy_scribe.settings_sections.models import ModelsSection
             from snoozy_scribe.settings_sections.permissions import PermissionsSection
             from snoozy_scribe.settings_window import SettingsWindow
 
+            status = ModelStatus(self._downloader)
             self._settings_window = SettingsWindow(
                 [
-                    ModelsSection(self._server, ModelStatus(self._downloader)),
+                    GeneralSection(self._appearance, self._server, status),
+                    ModelsSection(self._server, status),
                     HotkeysSection(self._bindings, self._config),
                     AppearanceSection(self._appearance),
                     PermissionsSection(tap_active=lambda: self._tap.active, can_relaunch=running_as_bundle()),
