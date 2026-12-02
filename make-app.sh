@@ -66,7 +66,7 @@ mkdir -p "$APP/Contents/Resources"
 if ! xcrun -f actool >/dev/null 2>&1; then
     echo "warning: no actool (Xcode); skipping the accent colour. With Xcode installed: sudo xcode-select -s /Applications/Xcode.app" >&2
 elif ! xcrun actool "$REPO_DIR/snoozy_scribe/defaults/Assets.xcassets" --compile "$APP/Contents/Resources" \
-        --platform macosx --minimum-deployment-target 14.0 --app-icon none \
+        --platform macosx --minimum-deployment-target 15.0 --app-icon none \
         --output-partial-info-plist /dev/null >/dev/null; then
     echo "warning: actool failed (see above); skipping the accent colour" >&2
 fi

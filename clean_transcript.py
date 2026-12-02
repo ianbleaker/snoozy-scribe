@@ -19,6 +19,9 @@ DERIVED_SUFFIXES = ("-cleaned.md", ".changes.md", ".pruned.md", ".errors.md")
 
 
 def main() -> None:
+    from snoozy_scribe.tls import use_system_trust_store
+
+    use_system_trust_store()
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("transcript", type=Path, help="Transcript .md written by transcribe.py")
     parser.add_argument(

@@ -114,7 +114,7 @@ FALLBACK_TINT_ALPHA = 0.43
 
 
 def glass_tint():
-    """The fallback surface's tint (macOS 14–25 only; real glass is never tinted)."""
+    """The fallback surface's tint (macOS 15–25 only; real glass is never tinted)."""
     return AppKit.NSColor.windowBackgroundColor().colorWithAlphaComponent_(FALLBACK_TINT_ALPHA)
 
 

@@ -199,6 +199,8 @@ class Installer:
         cmd = [
             str(UV), "pip", "sync",
             "--require-hashes",
+            # The keychain's CAs too, for TLS-inspecting proxies (tls.py).
+            "--system-certs",
             "--python", str(PYTHON),
             "--target", str(partial),
             "--no-progress",
@@ -242,6 +244,10 @@ def activate_runtime(runtime: Path) -> None:
     """Put the runtime on this process's path and on every child's."""
     if str(runtime) not in sys.path:
         sys.path.insert(0, str(runtime))
+    # truststore comes from the runtime folder.
+    from snoozy_scribe.tls import use_system_trust_store
+
+    use_system_trust_store()
     # The transcription window runs transcribe.py on the bundled python3 as
     # a child process; it needs the same code, bootstrap and runtime folders.
     os.environ["PYTHONPATH"] = os.pathsep.join(

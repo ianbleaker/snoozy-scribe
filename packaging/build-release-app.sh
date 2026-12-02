@@ -14,6 +14,11 @@
 # certificate is never trusted anywhere, so it's looked up without -v.
 set -eu
 
+# The app's floor. clang otherwise targets the build machine's macOS, and
+# a binary's minos is the oldest macOS that will load it.
+MIN_MACOS=15.0
+export MACOSX_DEPLOYMENT_TARGET="$MIN_MACOS"
+
 PACKAGING_DIR=$(cd "$(dirname "$0")" && pwd)
 REPO_DIR=$(dirname "$PACKAGING_DIR")
 . "$PACKAGING_DIR/fetch.sh"
@@ -124,7 +129,17 @@ echo "Compiling bytecode"
 "$PYTHON" -m compileall -q -j 0 --invalidation-mode unchecked-hash \
     "$PY_HOME/lib/python3.14" "$RES/app" "$RES/bootstrap" >/dev/null
 
-# 6. Info.plist. SUEnableAutomaticChecks is off here; the setup window
+# 6. The asset catalog: the lilac accent (used when the system accent is
+# Multicolor) and the pill colours, as make-app.sh compiles them. actool
+# comes with full Xcode only; unlike the dev build, a release without it
+# fails rather than shipping the system accent and fallback colours.
+echo "Compiling the asset catalog"
+xcrun actool "$REPO_DIR/snoozy_scribe/defaults/Assets.xcassets" --compile "$RES" \
+    --platform macosx --minimum-deployment-target "$MIN_MACOS" --app-icon none \
+    --output-partial-info-plist /dev/null >/dev/null \
+    || { echo "error: actool failed; the release build needs full Xcode (sudo xcode-select -s /Applications/Xcode.app)" >&2; exit 1; }
+
+# 7. Info.plist. SUEnableAutomaticChecks is off here; the setup window
 # turns automatic updates on at runtime when the user opts in.
 cat > "$CONTENTS/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -143,8 +158,12 @@ cat > "$CONTENTS/Info.plist" <<EOF
     <string>$VERSION</string>
     <key>CFBundleVersion</key>
     <string>$BUILD_NUMBER</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>$MIN_MACOS</string>
     <key>LSUIElement</key>
     <true/>
+    <key>NSAccentColorName</key>
+    <string>AccentColor</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>$APP_NAME records your voice for dictation.</string>
     <key>SUFeedURL</key>
@@ -158,7 +177,7 @@ cat > "$CONTENTS/Info.plist" <<EOF
 EOF
 plutil -lint "$CONTENTS/Info.plist" >/dev/null
 
-# 7. The launcher, against the bundled Python (not its python3-config, which
+# 8. The launcher, against the bundled Python (not its python3-config, which
 # carries the build machine's paths).
 echo "Compiling the launcher"
 clang -arch arm64 -O2 -o "$CONTENTS/MacOS/$APP_NAME" "$REPO_DIR/snoozy_scribe/launcher/snoozy-scribe.c" \
@@ -174,14 +193,30 @@ machos() {
     find "$1" -type f -print0 | xargs -0 file -F '|' | grep "^[^|]*| *$2" | cut -d'|' -f1
 }
 
-# 8. arm64 only: drop the x86_64 half of the universal binaries (Sparkle,
+# 9. arm64 only: drop the x86_64 half of the universal binaries (Sparkle,
 # PyObjC); the app can't run on Intel anyway (MLX).
 echo "Thinning universal binaries to arm64"
 machos "$CONTENTS" 'Mach-O universal' | while IFS= read -r f; do
     lipo "$f" -thin arm64 -output "$f.thin" && mv -f "$f.thin" "$f"
 done
 
-# 9. Sign inside-out, by SHA-1, never --deep, no hardened runtime: every
+# Every Mach-O must load on the floor: the two compiled here and the
+# downloaded Python, uv, Sparkle and wheels alike.
+echo "Checking every binary loads on macOS $MIN_MACOS"
+too_new=$(machos "$CONTENTS" 'Mach-O' | while IFS= read -r f; do
+    minos=$(vtool -show-build "$f" 2>/dev/null | awk '$1 == "minos" { print $2; exit }')
+    # An if, not &&: the loop's status is the substitution's, under set -e.
+    if [ -n "$minos" ] && [ "$(printf '%s\n%s\n' "$minos" "$MIN_MACOS" | sort -t. -k1,1n -k2,2n | tail -1)" != "$MIN_MACOS" ]; then
+        echo "  $minos ${f#"$APP/"}"
+    fi
+done)
+if [ -n "$too_new" ]; then
+    echo "error: these need a macOS newer than $MIN_MACOS:" >&2
+    echo "$too_new" >&2
+    exit 1
+fi
+
+# 10. Sign inside-out, by SHA-1, never --deep, no hardened runtime: every
 # Mach-O file under Resources (found by content, not extension), Sparkle's
 # nested helpers, the framework, the launcher, then the app.
 echo "Signing with \"$IDENTITY\" ($CERT_HASH)"

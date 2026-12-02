@@ -2370,6 +2370,9 @@ def transcribe_separately(
 
 def main() -> None:
     start_time = time.monotonic()
+    from snoozy_scribe.tls import use_system_trust_store
+
+    use_system_trust_store()
 
     # mlx_whisper's temperature-retry decodes (anything above the initial
     # greedy temperature-0 attempt) sample via mx.random.categorical, and

@@ -32,6 +32,9 @@ pyobjc-framework-UserNotifications>=11.0
 # Audio decoding for session transcription (AVAudioFile/AVAudioConverter), so
 # no ffmpeg is needed except for .ogg.
 pyobjc-framework-AVFoundation>=11.0
+# HTTPS verified against the macOS trust store, for TLS-inspecting proxies
+# (snoozy_scribe/tls.py).
+truststore>=0.10,<0.11
 # Microphone capture.
 sounddevice>=0.5,<0.6
 # Model server (snoozy_scribe/server/)
@@ -40,9 +43,6 @@ sounddevice>=0.5,<0.6
 mlx-vlm>=0.8.1,<0.9
 # Speech models for mlx_vlm.server's /v1/audio/* routes (Voxtral TTS).
 mlx-audio[tts]>=0.6.8,<0.7
-# Pulled in by mlx-vlm. 5.1 ships only macOS 15 arm64 wheels; 5.0 has a
-# macOS 13 one, and the app's floor (MLX's) is macOS 14.
-opencv-python>=4.12.0.88,<5.1
 # The gateway (snoozy_scribe/server/gateway.py) imports these directly; pinned
 # so an mlx-vlm release dropping them can't break it.
 fastapi>=0.115
