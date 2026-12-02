@@ -34,13 +34,13 @@ WHISPER_CHOICES = [
 def _config() -> dict:
     """The effective config, or {} if it is missing or unreadable.
 
-    load_config exits on a bad file; that must not take down a model
-    lookup on a worker thread, so it is treated as empty.
+    Loading exits on a bad file; that must not take down a model lookup
+    on a worker thread, so it is treated as empty.
     """
-    from snoozy_scribe.config import load_config
+    from snoozy_scribe.settings_store import effective_config
 
     try:
-        return load_config(paths.DEFAULT_CONFIG_PATH)
+        return effective_config()
     except SystemExit:
         return {}
 

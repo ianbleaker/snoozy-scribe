@@ -263,12 +263,12 @@ def required_models() -> list[str]:
     `dictation.cleanup` is false. Session-transcription models still
     download on first use. Needs the runtime on sys.path (yaml).
     """
-    from snoozy_scribe.config import load_config
+    from snoozy_scribe.settings_store import effective_config
     from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
 
     paths.ensure_user_dirs()
     try:
-        config = load_config(paths.DEFAULT_CONFIG_PATH)
+        config = effective_config()
     except SystemExit:
         # dictate.py shows a bad config itself.
         return []

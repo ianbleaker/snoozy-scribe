@@ -43,7 +43,7 @@ from mlx_whisper.tokenizer import LANGUAGES
 from snoozy_scribe import identity, paths, silero
 from snoozy_scribe.audio_decode import SAMPLE_RATE, av_decode_mono16k, av_open, decode_mono16k, uses_ffmpeg
 from snoozy_scribe.audio_input import AUDIO_EXTENSIONS, InputError, InputKind, detect_input
-from snoozy_scribe.config import load_config
+from snoozy_scribe.settings_store import effective_config
 from snoozy_scribe.models import resolve_model_path
 from snoozy_scribe.transcribe_runner import PROGRESS_EVENT_PREFIX
 from snoozy_scribe.text_filters import (
@@ -2662,7 +2662,7 @@ def main() -> None:
     _saves_partials = not windowed
 
     paths.ensure_user_dirs()
-    config = load_config(args.config)
+    config = effective_config(args.config)
     if config.get("speaker_map") is not None and not isinstance(config["speaker_map"], dict):
         sys.exit(f"error: speaker_map in {args.config} must be a mapping of Discord name to speaker name")
     if args.prune_cache is not None:

@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 from snoozy_scribe import paths
-from snoozy_scribe.config import load_config
+from snoozy_scribe.settings_store import effective_config
 
 DERIVED_SUFFIXES = ("-cleaned.md", ".changes.md", ".pruned.md", ".errors.md")
 
@@ -59,7 +59,7 @@ def main() -> None:
         sys.exit(f"error: {transcript.name}: {e}")
 
     paths.ensure_user_dirs()
-    config = load_config(args.config)
+    config = effective_config(args.config)
     settings = config.get("transcript_cleanup") or {}
     model = settings.get("model", DEFAULT_CLEANUP_MODEL)
 

@@ -28,7 +28,7 @@ import rumps
 from PyObjCTools.AppHelper import callAfter
 
 from snoozy_scribe import identity, paths
-from snoozy_scribe.config import load_config
+from snoozy_scribe.settings_store import effective_config
 from snoozy_scribe.dictation import updater
 from snoozy_scribe.dictation.appearance import AppearanceSettings
 from snoozy_scribe.dictation.context import context_line, frontmost_context
@@ -811,7 +811,7 @@ def run_once(wav_path: str) -> None:
     from snoozy_scribe.dictation import pipeline
 
     paths.ensure_user_dirs()
-    config = load_config(paths.DEFAULT_CONFIG_PATH)
+    config = effective_config()
     settings = pipeline.load_settings(config)
     vocabs = VocabState(notify=print).current_vocabs()
     audio = np.array(load_audio(wav_path), dtype=np.float32)
@@ -865,7 +865,7 @@ def main() -> None:
 
     try:
         paths.ensure_user_dirs()
-        config = load_config(paths.DEFAULT_CONFIG_PATH)
+        config = effective_config()
         app = DictateApp(config)
     except (SystemExit, ValueError, OSError) as e:
         # ValueError: a bad or clashing hotkey string in config.yaml.
