@@ -340,10 +340,7 @@ class GeneralSection:
     def _deleted(self, repo: str, assigned_roles: list[str], error: str | None) -> None:
         if error:
             AppKit.NSApp.activateIgnoringOtherApps_(True)
-            alert = AppKit.NSAlert.alloc().init()
-            alert.setMessageText_(f"Couldn't delete {short(repo)}")
-            alert.setInformativeText_(error)
-            alert.runModal()
+            cocoa_ui.alert(f"Couldn't delete {short(repo)}", error)
 
         saved = models.server_state()
         added = saved.get("added")

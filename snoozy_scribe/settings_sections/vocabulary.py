@@ -62,13 +62,6 @@ def _ask_name(title: str, message: str, default: str = "") -> str | None:
     return field.stringValue().strip() or None
 
 
-def _alert(title: str, message: str) -> None:
-    alert = AppKit.NSAlert.alloc().init()
-    alert.setMessageText_(title)
-    alert.setInformativeText_(message)
-    alert.runModal()
-
-
 class _Node(AppKit.NSObject):
     """An outline item. AppKit compares items by pointer, so nodes are built
     once per reload and kept in Python."""
@@ -629,7 +622,7 @@ class VocabularySection:
         if problem is None and name in vocab.list_vocabularies():
             problem = f"{name} already exists."
         if problem:
-            _alert("Can't use that name", problem)
+            cocoa_ui.alert("Can't use that name", problem)
             return None
         return name
 
@@ -640,7 +633,7 @@ class VocabularySection:
         try:
             vocab.create_vocabulary(name)
         except OSError as e:
-            _alert("Couldn't create the vocabulary", str(e))
+            cocoa_ui.alert("Couldn't create the vocabulary", str(e))
             return
         self._selected = None
         self._reload_list(select=name)
@@ -655,7 +648,7 @@ class VocabularySection:
         try:
             vocab.trash_vocabulary(self._name)
         except OSError as e:
-            _alert("Couldn't move it to the Trash", str(e))
+            cocoa_ui.alert("Couldn't move it to the Trash", str(e))
             return
         self._name = None
         self._doc = None
@@ -671,7 +664,7 @@ class VocabularySection:
         try:
             vocab.rename_vocabulary(self._name, name)
         except OSError as e:
-            _alert("Couldn't rename it", str(e))
+            cocoa_ui.alert("Couldn't rename it", str(e))
             return
         self._name = name
         self._reload_list(select=name)
@@ -685,7 +678,7 @@ class VocabularySection:
         try:
             vocab.duplicate_vocabulary(self._name, name)
         except (OSError, vocab.VocabularyParseError) as e:
-            _alert("Couldn't duplicate it", str(e))
+            cocoa_ui.alert("Couldn't duplicate it", str(e))
             return
         self._selected = None
         self._reload_list(select=name)
