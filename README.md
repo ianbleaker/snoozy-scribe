@@ -66,7 +66,7 @@ The grants are tied to the app's signature, so they survive updates and moving t
 
 ## Using it
 
-The models load in the background at launch (about 30 s); ✎… shows while they do. They stay in memory (roughly 3–4 GB) so dictation is fast.
+The models (roughly 3–4 GB) load on first use and unload after `dictation.idle_minutes` (default 15) with no dictation, so an idle app holds no model memory. Recording starts at once; the first dictation after a while waits a few seconds longer while they load. They also preload when the Mac wakes or the screen unlocks. The menu shows "Ready (models load on use)" while they're unloaded.
 
 ### Hotkeys
 
