@@ -164,6 +164,27 @@ cat > "$CONTENTS/Info.plist" <<EOF
     <true/>
     <key>NSAccentColorName</key>
     <string>AccentColor</string>
+    <!-- Right-click › Services › Should Be… (snoozy_scribe/dictation/services.py). -->
+    <key>NSServices</key>
+    <array>
+        <dict>
+            <key>NSMenuItem</key>
+            <dict>
+                <key>default</key>
+                <string>Should Be…</string>
+            </dict>
+            <key>NSMessage</key>
+            <string>shouldBe</string>
+            <key>NSPortName</key>
+            <string>$APP_NAME</string>
+            <key>NSSendTypes</key>
+            <array>
+                <string>public.utf8-plain-text</string>
+            </array>
+            <key>NSRequiredContext</key>
+            <dict/>
+        </dict>
+    </array>
     <key>NSMicrophoneUsageDescription</key>
     <string>$APP_NAME records your voice for dictation.</string>
     <key>SUFeedURL</key>

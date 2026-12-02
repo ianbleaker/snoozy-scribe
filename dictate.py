@@ -35,6 +35,8 @@ from snoozy_scribe.dictation.hotkey_bindings import HotkeyBindings, config_hotke
 from snoozy_scribe.dictation.hotkeys import HotkeyTap, menu_key_equivalent
 from snoozy_scribe.dictation.permissions import all_granted, running_as_bundle
 from snoozy_scribe.dictation.recorder import SAMPLE_RATE, Recorder
+from snoozy_scribe.dictation.services import ServiceProvider
+from snoozy_scribe.dictation.services import register as register_services
 from snoozy_scribe.dictation.vocab_state import VocabState
 from snoozy_scribe.server.controller import ServerController
 from snoozy_scribe.server.errors import AudioTooLong, BadAudio, DictationUnavailable
@@ -270,6 +272,10 @@ class DictateApp(rumps.App):
         if running_as_bundle() and not all_granted():
             # NSApp isn't running until app.run(), so show on the first tick.
             self._after_menu(lambda: self._open_settings_window("Permissions"))
+        if running_as_bundle():
+            # Services route to the bundle named by Info.plist's NSPortName.
+            self._services = ServiceProvider(should_be=lambda text: self._after_menu(lambda: self._should_be(text)))
+            register_services(self._services)
 
         # Quitting must stop the engine child, remove server.json and stop a
         # model download. The notification center holds its observer weakly,
@@ -484,6 +490,15 @@ class DictateApp(rumps.App):
             notify("No text selected.")
             return
         self._add_term_dialog(" ".join(selection.split()))
+
+    def _should_be(self, heard: str) -> None:
+        """Services › Should Be…: the selection is what Whisper heard; save
+        what it should be, with the selection as a Misheard as variant."""
+        answer = self._ask("Should Be", f"Heard as:\n{heard}\n\nWhat it should be:")
+        if answer is None:
+            return
+        right, target = answer
+        self._write_term(target, right, [heard])
 
     def _open_transcribe_window(self) -> None:
         # Created once and kept: closing it mid-run only hides it.
