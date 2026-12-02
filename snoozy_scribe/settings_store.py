@@ -1,0 +1,109 @@
+"""Settings choices layered over config.yaml.
+
+Settings saves what the user changes into the `settings` dict of
+data/dictation-state.json, shaped like config.yaml. `effective_config()`
+merges it over config.yaml, and every reader of the default config (the
+app, transcribe.py, clean_transcript.py, the transcribe window) goes
+through it, so a choice made in Settings applies everywhere. config.yaml
+itself is never written: it stays the user's hand-edited defaults.
+
+Merge rules: the `dictation` and `transcript_cleanup` sections merge one
+level deep; every other key is replaced whole, so removing a speaker or a
+vocabulary works. A `language` of "auto" means the key is absent (auto-
+detect), since storing None would delete the override instead. A config
+file other than the default one is returned as-is.
+
+`set_override` and the listeners run on the main thread.
+"""
+
+from __future__ import annotations
+
+import copy
+from collections.abc import Callable
+from pathlib import Path
+
+from snoozy_scribe import paths
+from snoozy_scribe.config import load_config
+from snoozy_scribe.dictation.state import load_state, update_state
+
+KEY = "settings"
+MERGED_SECTIONS = ("dictation", "transcript_cleanup")
+AUTO_LANGUAGE = "auto"
+
+_listeners: list[Callable[[], None]] = []
+
+
+def overrides() -> dict:
+    """The saved Settings choices, or {}."""
+    saved = load_state().get(KEY)
+    return saved if isinstance(saved, dict) else {}
+
+
+def _is_default(path: Path) -> bool:
+    try:
+        return Path(path).expanduser().resolve() == paths.DEFAULT_CONFIG_PATH.resolve()
+    except OSError:
+        return False
+
+
+def effective_config(path: Path = paths.DEFAULT_CONFIG_PATH) -> dict:
+    """config.yaml at `path`, with Settings' overrides applied when it is the
+    default config. Exits like load_config on a missing or bad file."""
+    config = load_config(path)
+    if not _is_default(path):
+        return config
+    config = copy.deepcopy(config)
+    for key, value in overrides().items():
+        if key in MERGED_SECTIONS and isinstance(value, dict):
+            section = config.get(key)
+            merged = dict(section) if isinstance(section, dict) else {}
+            merged.update(value)
+            config[key] = merged
+        else:
+            config[key] = copy.deepcopy(value)
+    if config.get("language") == AUTO_LANGUAGE:
+        config.pop("language")
+    return config
+
+
+def get(key: str, section: str | None = None, default=None):
+    """One effective value; {} config on a bad config file."""
+    try:
+        config = effective_config()
+    except SystemExit:
+        config = {}
+    if section is not None:
+        config = config.get(section)
+        if not isinstance(config, dict):
+            return default
+    return config.get(key, default)
+
+
+def set_override(key: str, value, section: str | None = None) -> None:
+    """Save one choice; None removes it, falling back to config.yaml."""
+    saved = copy.deepcopy(overrides())
+    if section is None:
+        target = saved
+    else:
+        target = saved.get(section)
+        if not isinstance(target, dict):
+            target = {}
+        saved[section] = target
+    if value is None:
+        target.pop(key, None)
+    else:
+        target[key] = value
+    if section is not None and not target:
+        saved.pop(section, None)
+    update_state(**{KEY: saved or None})
+    for fn in list(_listeners):
+        fn()
+
+
+def add_listener(fn: Callable[[], None]) -> None:
+    _listeners.append(fn)
+
+
+def remove_listener(fn: Callable[[], None]) -> None:
+    if fn in _listeners:
+        _listeners.remove(fn)
