@@ -3,8 +3,8 @@ each role, and whether they fit in memory.
 
 Access is one choice of three (Off / This Mac only / This Mac and local
 network): a network bind includes this Mac, so "network but not this Mac"
-isn't a real state. It maps onto `server.enabled` (and, with #112,
-`server.lan_access`).
+isn't a real state. It maps onto `server.enabled` and `server.lan_access` (#112); Off
+keeps `lan_access` for next time.
 
 Choices go to the `server` dict in data/dictation-state.json, always merged
 whole. Cache scans, Hub lookups, remote sizes and deletes run on daemon
@@ -91,20 +91,42 @@ class ModelServerSection:
             self._access.addItemWithTitle_(title)
             item = self._access.lastItem()
             item.setRepresentedObject_(value)
-            if value == ACCESS_LAN:
-                item.setEnabled_(False)
-                item.setToolTip_("Coming with LAN access")
         access_target = cocoa_ui.ActionTarget(lambda _s: self._access_picked())
         t.append(access_target)
         self._access.setTarget_(access_target)
         self._access.setAction_("perform:")
         self._status_label = cocoa_ui.label("", secondary=True)
         self._unload = cocoa_ui.button("Unload Models", lambda _s: self._server.unload(), t)
-        server_group = cocoa_ui.group(
-            [cocoa_ui.row("Access", self._access), cocoa_ui.row(self._status_label, self._unload)],
-            heading="Model server",
-            help="Serves the models below to other apps. They load on the first request.",
+        self._address = cocoa_ui.label("", secondary=True)
+        self._address.setSelectable_(True)
+        self._address_more = cocoa_ui.label("", size=11, secondary=True)
+        self._address_more.setSelectable_(True)
+        self._copy_address = cocoa_ui.button("Copy", lambda _s: self._copy(self._first_url()), t)
+        self._address_row = cocoa_ui.row(
+            "Address", cocoa_ui.stack([self._address, self._address_more], spacing=2), self._copy_address
         )
+        self._key = cocoa_ui.label("", secondary=True)
+        self._key.setSelectable_(True)
+        self._key.setFont_(AppKit.NSFont.monospacedSystemFontOfSize_weight_(11, AppKit.NSFontWeightRegular))
+        self._key.setLineBreakMode_(AppKit.NSLineBreakByTruncatingMiddle)
+        self._copy_key = cocoa_ui.button("Copy", lambda _s: self._copy(self._server.api_key()), t)
+        regenerate = cocoa_ui.button("Regenerate…", lambda _s: self._regenerate(), t)
+        self._key_row = cocoa_ui.row("API key", self._key, self._copy_key, regenerate)
+        server_group = cocoa_ui.group(
+            [
+                cocoa_ui.row("Access", self._access),
+                self._address_row,
+                self._key_row,
+                cocoa_ui.row(self._status_label, self._unload),
+            ],
+            heading="Model server",
+            help="Serves the models below to other apps. They load on the first request. Opening it to the local "
+            "network restarts the server and requires the API key from every app; traffic is plain HTTP.",
+        )
+        # Hide the rows' separators with them.
+        self._lan_holders = [self._address_row.superview(), self._key_row.superview()]
+        siblings = list(self._lan_holders[0].superview().arrangedSubviews())
+        self._lan_lines = [siblings[siblings.index(h) - 1] for h in self._lan_holders]
 
         for role in models.ROLES:
             self._rows[role] = self._role_row(role)
@@ -146,20 +168,58 @@ class ModelServerSection:
     # --- refreshing ----------------------------------------------------------
 
     def _access_value(self) -> str:
-        return ACCESS_LOCAL if models.enabled() else ACCESS_OFF
+        if not models.enabled():
+            return ACCESS_OFF
+        return ACCESS_LAN if models.lan_access() else ACCESS_LOCAL
 
     def _access_picked(self) -> None:
         value = self._access.selectedItem().representedObject()
         if value == self._access_value():
             return
         if value == ACCESS_OFF:
+            # lan_access is kept for next time.
             self._server.set_enabled(False)
-        elif value == ACCESS_LOCAL:
-            self._server.set_enabled(True)
+        else:
+            lan = value == ACCESS_LAN
+            if models.lan_access() != lan:
+                self._server.set_lan_access(lan)  # restarts a running server
+            if not models.enabled():
+                self._server.set_enabled(True)
         self._refresh_server()
 
+    def _first_url(self) -> str | None:
+        urls = self._server.lan_urls()
+        return urls[0] if urls else None
+
+    @staticmethod
+    def _copy(text: str | None) -> None:
+        if not text:
+            return
+        board = AppKit.NSPasteboard.generalPasteboard()
+        board.clearContents()
+        board.setString_forType_(text, AppKit.NSPasteboardTypeString)
+
+    def _regenerate(self) -> None:
+        if cocoa_ui.ask_yes_no(
+            "Regenerate the API key?",
+            "Apps and devices using the current key will stop working until they get the new one.",
+        ):
+            self._server.regenerate_api_key()
+
     def _refresh_server(self) -> None:
-        self._access.selectItemAtIndex_(self._access.indexOfItemWithRepresentedObject_(self._access_value()))
+        access = self._access_value()
+        self._access.selectItemAtIndex_(self._access.indexOfItemWithRepresentedObject_(access))
+        lan = access == ACCESS_LAN
+        for view in (*self._lan_holders, *self._lan_lines):
+            view.setHidden_(not lan)
+        urls = self._server.lan_urls()
+        self._address.setStringValue_(urls[0] if urls else "Shown while the server runs")
+        self._address_more.setStringValue_("\n".join(urls[1:]))
+        self._address_more.setHidden_(len(urls) < 2)
+        self._copy_address.setEnabled_(bool(urls))
+        key = self._server.api_key()
+        self._key.setStringValue_(key or "Created when the server starts")
+        self._copy_key.setEnabled_(key is not None)
         self._status_label.setStringValue_(self._server.status_label())
         self._unload.setHidden_(self._server.engine_state != "running")
 
