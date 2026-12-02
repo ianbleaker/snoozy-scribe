@@ -68,7 +68,9 @@ won't fire inside a correct `sky-ward`.
 
 The dictation app's menu has **Fix Last Dictation…** and **Add Selection to
 Vocabulary** (see the [README](../README.md#menu)); type a new term straight
-into Settings › Vocabulary with **+ Term**.
+into Settings › Vocabulary with **+ Term**. In any app, right-click a
+misheard word or phrase and choose **Services › Should Be…** to save it as a
+`Misheard as` variant of the term you type.
 
 The capture dialogs ask which file to write, with one button per vocabulary file, ticked or not. New terms go under a `## Inbox` heading at the end of that file
 for you to re-file later. Edits to vocabulary files take effect on the next

@@ -94,6 +94,8 @@ The ✎ menu holds the things you do while dictating; everything you set up live
   - **Model Server**: Access (Off or This Mac only), the server's state and **Unload Models**, the model behind each role (with Download, progress and Cancel, and **Other repo id…** for any Hugging Face model), and the memory check with **Allow loading anyway**. See [docs/model-server.md](docs/model-server.md).
   - **Permissions**: see Install.
 
+Outside the menu, right-click selected text in any app and choose **Services › Should Be…**: the selection is what Whisper heard, you type what it should be and pick a vocabulary, and it is saved as a `Misheard as` variant of that term. If it isn't listed, turn it on in System Settings › Keyboard › Keyboard Shortcuts › Services › Text.
+
 ## Config
 
 Settings saves what you change in `data/dictation-state.json`, layered over `settings/config.yaml`; config.yaml is never rewritten, and every reader (the app, `transcribe.py`, `clean_transcript.py`) sees the combined result. **Reset to default** next to a choice falls back to config.yaml. Settings covers the common choices; tuning keys (VAD, mic bleed, confidence thresholds, filler and hallucination lists) are config.yaml only.
