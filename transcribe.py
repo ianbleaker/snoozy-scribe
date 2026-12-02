@@ -1781,7 +1781,6 @@ class RunSettings:
     """Everything main() resolves from args and config before the input."""
 
     model_repo: str
-    model_dir: Path
     language: str | None
     compression_ratio_threshold: float
     logprob_threshold: float
@@ -1915,7 +1914,7 @@ def resolve_whisper_model(settings: RunSettings) -> Path:
         print("  Downloading model (first run)...")
         _progress_events.step("Downloading Whisper model (first run)")
 
-    model_path = resolve_model_path(settings.model_repo, settings.model_dir, on_download=announce_download)
+    model_path = resolve_model_path(settings.model_repo, on_download=announce_download)
     print()
     return model_path
 
@@ -2695,7 +2694,6 @@ def main() -> None:
     partial_max_age_days = _config_number(config, "partial_max_age_days", 30)
     if partial_max_age_days < 0:
         sys.exit(f"error: config `partial_max_age_days` must be 0 or more, got {partial_max_age_days!r}")
-    model_dir = paths.resolve(config.get("model_dir", paths.DEFAULT_MODEL_DIR))
     speaker_map = config.get("speaker_map") or {}
     vad_min_silence_ms = _config_number(config, "vad_min_silence_ms", 800)
     vad_min_speech_ms = _config_number(config, "vad_min_speech_ms", 250)
@@ -2798,7 +2796,6 @@ def main() -> None:
 
     settings = RunSettings(
         model_repo=model_repo,
-        model_dir=model_dir,
         language=language,
         compression_ratio_threshold=compression_ratio_threshold,
         logprob_threshold=logprob_threshold,

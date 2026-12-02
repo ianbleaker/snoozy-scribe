@@ -831,8 +831,7 @@ def load_cleaner(config: dict):
     dictation = config.get("dictation") or {}
     if not dictation.get("cleanup", True):
         return None
-    model_dir = paths.resolve(config.get("model_dir", paths.DEFAULT_MODEL_DIR))
-    return Cleaner(resolve_model_path(dictation.get("cleanup_model", DEFAULT_CLEANUP_MODEL), model_dir))
+    return Cleaner(resolve_model_path(dictation.get("cleanup_model", DEFAULT_CLEANUP_MODEL)))
 
 
 def main() -> None:

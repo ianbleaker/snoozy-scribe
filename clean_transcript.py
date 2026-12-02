@@ -62,11 +62,10 @@ def main() -> None:
     config = load_config(args.config)
     settings = config.get("transcript_cleanup") or {}
     model = settings.get("model", DEFAULT_CLEANUP_MODEL)
-    model_dir = paths.resolve(config.get("model_dir", paths.DEFAULT_MODEL_DIR))
 
     start_time = time.monotonic()
     print(f"Loading {model}…")
-    llm = LocalLLM(resolve_model_path(model, model_dir, on_download=lambda: print(f"Downloading {model}…")))
+    llm = LocalLLM(resolve_model_path(model, on_download=lambda: print(f"Downloading {model}…")))
     result = clean_transcript(
         llm,
         transcript,

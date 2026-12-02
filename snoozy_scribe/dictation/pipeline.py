@@ -14,7 +14,7 @@ import mlx_whisper
 import numpy as np
 from mlx_whisper.transcribe import ModelHolder
 
-from snoozy_scribe import audio_decode, paths, silero
+from snoozy_scribe import audio_decode, silero
 from snoozy_scribe.dictation.recorder import SAMPLE_RATE
 from snoozy_scribe.models import resolve_model_path
 from snoozy_scribe.text_filters import (
@@ -55,9 +55,8 @@ class PipelineSettings:
 def load_settings(config: dict) -> PipelineSettings:
     """Build settings from the loaded config, downloading the Whisper model if needed."""
     dictation = config.get("dictation") or {}
-    model_dir = paths.resolve(config.get("model_dir", paths.DEFAULT_MODEL_DIR))
     return PipelineSettings(
-        whisper_model_dir=resolve_model_path(config["whisper_model"], model_dir),
+        whisper_model_dir=resolve_model_path(config["whisper_model"]),
         language=config.get("language"),
         hallucination_patterns=compile_hallucination_patterns(
             config.get("hallucination_phrases", DEFAULT_HALLUCINATION_PHRASES)
