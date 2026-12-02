@@ -69,6 +69,11 @@ def av_decode_mono16k(audio_path: Path, start: float = 0.0, length: float | None
     if converter is None:
         raise RuntimeError(f"failed to decode {audio_path}: no converter from {source} to 16 kHz mono")
     converter.setDownmix_(True)
+    # Default resampler settings on purpose (#117): they roll off above about
+    # 3 kHz where ffmpeg doesn't, but higher quality settings didn't bring
+    # transcripts closer to ffmpeg's in two measured windows. Small input
+    # changes just reshuffle Whisper on borderline words. Judge any change
+    # here by reading transcripts, not by a diff.
     in_buffer = AVFoundation.AVAudioPCMBuffer.alloc().initWithPCMFormat_frameCapacity_(source, _AV_READ_FRAMES)
     out_buffer = AVFoundation.AVAudioPCMBuffer.alloc().initWithPCMFormat_frameCapacity_(target, _AV_OUT_FRAMES)
     read_error: list = []
