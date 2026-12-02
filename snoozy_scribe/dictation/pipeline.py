@@ -56,7 +56,8 @@ def load_settings(config: dict) -> PipelineSettings:
     """Build settings from the loaded config, downloading the Whisper model if needed."""
     dictation = config.get("dictation") or {}
     return PipelineSettings(
-        whisper_model_dir=resolve_model_path(config["whisper_model"]),
+        # Dictation's own model (Settings › Dictation), else the session one.
+        whisper_model_dir=resolve_model_path(dictation.get("whisper_model") or config["whisper_model"]),
         language=config.get("language"),
         hallucination_patterns=compile_hallucination_patterns(
             config.get("hallucination_phrases", DEFAULT_HALLUCINATION_PHRASES)

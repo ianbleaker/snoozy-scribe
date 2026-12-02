@@ -1,0 +1,131 @@
+"""Small controls shared by the Dictation and Transcription sections.
+
+Each keeps its ActionTarget/delegate in the caller's `targets` list, like
+cocoa_ui's buttons. Main thread only.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+import AppKit
+
+from snoozy_scribe import cocoa_ui
+from snoozy_scribe.vocabulary import list_vocabularies
+
+ON = AppKit.NSControlStateValueOn
+OFF = AppKit.NSControlStateValueOff
+
+
+def switch(fn: Callable[[bool], None], targets: list) -> AppKit.NSSwitch:
+    """An NSSwitch calling `fn(on)`."""
+    control = AppKit.NSSwitch.alloc().init()
+    target = cocoa_ui.ActionTarget(lambda _s: fn(control.state() == ON))
+    targets.append(target)
+    control.setTarget_(target)
+    control.setAction_("perform:")
+    return control
+
+
+def set_on(control, on: bool) -> None:
+    control.setState_(ON if on else OFF)
+
+
+class NumberField:
+    """A short text field holding a number in [minimum, maximum].
+
+    `on_commit(value)` runs when editing ends with a valid number; anything
+    else reverts to the last good value.
+    """
+
+    def __init__(
+        self,
+        on_commit: Callable[[float | int], None],
+        targets: list,
+        *,
+        minimum: float,
+        maximum: float,
+        integer: bool = True,
+        width: float = 64,
+    ) -> None:
+        self._on_commit = on_commit
+        self._min = minimum
+        self._max = maximum
+        self._integer = integer
+        self._value: float | int | None = None
+        self.field = cocoa_ui.text_field()
+        self.field.setAlignment_(AppKit.NSTextAlignmentRight)
+        self.field.setTranslatesAutoresizingMaskIntoConstraints_(False)
+        self.field.widthAnchor().constraintEqualToConstant_(width).setActive_(True)
+        target = cocoa_ui.ActionTarget(lambda _s: self._commit())
+        targets.append(target)
+        self.field.setTarget_(target)
+        self.field.setAction_("perform:")
+        # The action fires on Return and on losing focus after an edit.
+        self.field.cell().setSendsActionOnEndEditing_(True)
+
+    def set_value(self, value) -> None:
+        try:
+            number = int(value) if self._integer else float(value)
+        except (TypeError, ValueError):
+            number = None
+        self._value = number
+        self.field.setStringValue_("" if number is None else f"{number:g}" if not self._integer else str(number))
+
+    def _commit(self) -> None:
+        text = self.field.stringValue().strip()
+        try:
+            number = int(text) if self._integer else float(text)
+        except ValueError:
+            number = None
+        if number is None or not self._min <= number <= self._max:
+            self.set_value(self._value)
+            return
+        if number != self._value:
+            self._value = number
+            self._on_commit(number)
+
+
+class VocabularyChecklist:
+    """One checkbox per vocabulary file; rebuilt by `rebuild()`.
+
+    `selected()` returns the ticked names and `set_selected(name, on)` saves
+    one. With no vocabularies it shows a note and, when given, a button
+    running `on_empty`.
+    """
+
+    def __init__(
+        self,
+        selected: Callable[[], list[str]],
+        set_selected: Callable[[str, bool], None],
+        targets: list,
+        on_empty: Callable[[], None] | None = None,
+    ) -> None:
+        self._selected = selected
+        self._set_selected = set_selected
+        self._targets = targets
+        self._on_empty = on_empty
+        self.view = cocoa_ui.stack([], spacing=6)
+        self._names: list[str] | None = None
+        self._boxes: dict[str, AppKit.NSButton] = {}
+
+    def rebuild(self) -> None:
+        names = list_vocabularies()
+        if names != self._names:
+            self._names = names
+            for view in list(self.view.arrangedSubviews()):
+                self.view.removeArrangedSubview_(view)
+                view.removeFromSuperview()
+            self._boxes = {}
+            if not names:
+                parts = [cocoa_ui.label("No vocabularies yet.", secondary=True)]
+                if self._on_empty is not None:
+                    parts.append(cocoa_ui.button("Open Vocabulary", lambda _s: self._on_empty(), self._targets))
+                self.view.addArrangedSubview_(cocoa_ui.stack(parts, vertical=False, spacing=8))
+            for name in names:
+                box = cocoa_ui.checkbox(name, lambda s, n=name: self._set_selected(n, s.state() == ON), self._targets)
+                self._boxes[name] = box
+                self.view.addArrangedSubview_(box)
+        chosen = set(self._selected())
+        for name, box in self._boxes.items():
+            set_on(box, name in chosen)

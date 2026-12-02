@@ -489,8 +489,7 @@ class DictateApp(rumps.App):
     def _open_settings_window(self, section: str | None = None) -> None:
         # Built on first open; kept, so sections keep their state.
         if self._settings_window is None:
-            from snoozy_scribe.settings_sections.appearance import AppearanceSection
-            from snoozy_scribe.settings_sections.hotkeys import HotkeysSection
+            from snoozy_scribe.settings_sections.dictation import DictationSection
             from snoozy_scribe.settings_sections.general import GeneralSection
             from snoozy_scribe.settings_sections.model_picker import ModelStatus
             from snoozy_scribe.settings_sections.models import ModelsSection
@@ -501,9 +500,10 @@ class DictateApp(rumps.App):
             self._settings_window = SettingsWindow(
                 [
                     GeneralSection(self._appearance, self._server, status),
+                    DictationSection(
+                        self._bindings, self._appearance, status, show_section=lambda name: self._settings_window.show(name)
+                    ),
                     ModelsSection(self._server, status),
-                    HotkeysSection(self._bindings, self._config),
-                    AppearanceSection(self._appearance),
                     PermissionsSection(tap_active=lambda: self._tap.active, can_relaunch=running_as_bundle()),
                 ]
             )
@@ -513,12 +513,9 @@ class DictateApp(rumps.App):
         subprocess.run(["open", str(paths.SETTINGS_DIR)], check=False)
 
     def _open_cleanup_prompt(self, _sender) -> None:
-        # The first edit copies the built-in prompt; from then on the copy overrides it.
-        override = paths.PROMPTS_DIR / "dictation-cleanup.md"
-        if not override.exists():
-            override.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(paths.DEFAULTS_DIR / "prompts" / "dictation-cleanup.md", override)
-        subprocess.run(["open", str(override)], check=False)
+        from snoozy_scribe.dictation.cleanup import open_prompt_override
+
+        open_prompt_override("dictation-cleanup.md")
 
     def _toggle_login(self, sender) -> None:
         # Read the status fresh: the user may have changed it in System Settings.

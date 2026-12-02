@@ -259,7 +259,7 @@ def activate_runtime(runtime: Path) -> None:
 def required_models() -> list[str]:
     """The dictation models config.yaml needs.
 
-    Whisper's `whisper_model`, plus `dictation.cleanup_model` unless
+    Dictation's Whisper model (`dictation.whisper_model`, else `whisper_model`), plus `dictation.cleanup_model` unless
     `dictation.cleanup` is false. Session-transcription models still
     download on first use. Needs the runtime on sys.path (yaml).
     """
@@ -273,9 +273,10 @@ def required_models() -> list[str]:
         # dictate.py shows a bad config itself.
         return []
     repos = []
-    if config.get("whisper_model"):
-        repos.append(config["whisper_model"])
     dictation = config.get("dictation") or {}
+    whisper = dictation.get("whisper_model") or config.get("whisper_model")
+    if whisper:
+        repos.append(whisper)
     if dictation.get("cleanup", True):
         repos.append(dictation.get("cleanup_model", DEFAULT_CLEANUP_MODEL))
     return repos

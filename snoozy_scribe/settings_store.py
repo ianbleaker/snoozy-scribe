@@ -66,6 +66,15 @@ def effective_config(path: Path = paths.DEFAULT_CONFIG_PATH) -> dict:
     return config
 
 
+def base_config() -> dict:
+    """config.yaml alone, without Settings' overrides, or {} when missing or
+    bad: what "Reset to default" returns to."""
+    try:
+        return load_config(paths.DEFAULT_CONFIG_PATH)
+    except SystemExit:
+        return {}
+
+
 def effective_config_or_empty() -> dict:
     """effective_config(), or {} when config.yaml is missing or bad (for
     Settings, which must not exit on a bad file)."""

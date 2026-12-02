@@ -11,6 +11,11 @@ the output looks like it isn't a light edit of the input.
 
 from __future__ import annotations
 
+import shutil
+import subprocess
+
+from snoozy_scribe import paths
+
 # DEFAULT_CLEANUP_MODEL is re-exported for dictate.py's load_cleaner().
 from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL, LocalLLM, _words, load_prompt, word_similarity
 
@@ -53,3 +58,13 @@ class Cleaner(LocalLLM):
         if cleaned == "EMPTY":
             return "", False
         return cleaned, False
+
+
+def open_prompt_override(name: str = "dictation-cleanup.md") -> None:
+    """Open the user's copy of a cleanup prompt in the default editor. The
+    first edit copies the built-in prompt; from then on the copy overrides it."""
+    override = paths.PROMPTS_DIR / name
+    if not override.exists():
+        override.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(paths.DEFAULTS_DIR / "prompts" / name, override)
+    subprocess.run(["open", str(override)], check=False)
