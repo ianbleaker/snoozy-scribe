@@ -1,6 +1,6 @@
 # Model server
 
-snoozy-scribe can host local models for other apps on the same Mac: chat, speech-to-text and text-to-speech behind one OpenAI-compatible API on `127.0.0.1`. It also exposes Scribe's own dictation and session-transcription pipelines (see [Scribe endpoints](#scribe-endpoints)). This page is for authors of those client apps.
+snoozy-scribe can host local models for other apps on the same Mac: chat, speech-to-text and text-to-speech behind one OpenAI-compatible API on `127.0.0.1`, and optionally other devices on the local network (see [LAN access](#lan-access)). It also exposes Scribe's own dictation and session-transcription pipelines (see [Scribe endpoints](#scribe-endpoints)). This page is for authors of those client apps.
 
 ## Turning it on
 
@@ -24,10 +24,23 @@ While the server is on, Scribe writes `~/Library/Application Support/snoozy-scri
 - `url`: the base URL. Append `/v1/...`.
 - `pid`: the Scribe app process.
 - `engine_pid`: the model engine process while models are loaded, else `null`.
+- `api_key` and `lan_urls`: only while LAN access is on. The key every request needs, and the URLs another device uses (this Mac's `.local` name, then its IPv4 address).
+
+The file is readable only by your user (mode 0600), since it can hold the key.
 
 It's rewritten when models load or unload, and deleted when the server stops. If Scribe crashes, the engine exits by itself within a few seconds and the next launch removes the leftover file. Read `url` from it. If it is missing, try the fixed default `http://127.0.0.1:52710`: the server binds that port (or `server.port`) unless another program holds it, in which case it picks a free port and only `server.json` has it. A missing file plus a refused connection means the server is off or Scribe isn't running.
 
-The server binds `127.0.0.1` only and takes no API key.
+### LAN access
+
+Off by default: the server binds `127.0.0.1` and takes no key. Choose **This Mac and local network** under **Access** in **Settings… › Model Server** (or set `server.lan_access: true`) to let other devices in:
+
+- The server binds every IPv4 interface. Switching it restarts the server, which unloads its models and drops running transcription jobs.
+- Every request then needs `Authorization: Bearer <key>`, including requests from this Mac, so one rule covers every client. The key is shown (with **Copy** and **Regenerate…**) in Settings and is `api_key` in `server.json`. Regenerating takes effect at once, with no restart.
+- Settings shows the address to use; `lan_urls` in `server.json` lists it too. Not every client resolves `.local` names, so the IP form is listed as well.
+- Traffic is plain HTTP, key included. Use it on networks you trust.
+- `path` inputs to the Scribe endpoints are refused from other devices (403 `path_not_allowed`): upload the file as `file` instead.
+- With the macOS firewall on, macOS may ask once whether to accept incoming connections.
+- If the configured port is already taken on this Mac (the other build's server, say), a free port is used: read it from Settings or `server.json`.
 
 ## Roles
 
@@ -63,6 +76,9 @@ URL=$(python3 -c 'import json,os; print(json.load(open(os.path.expanduser("~/Lib
 curl -N "$URL/v1/chat/completions" -H 'content-type: application/json' \
   -d '{"model": "chat", "stream": true, "messages": [{"role": "user", "content": "Hallo!"}]}'
 curl "$URL/v1/audio/transcriptions" -F model=stt -F file=@clip.wav
+# With LAN access on, add the key to every request:
+KEY=$(python3 -c 'import json,os; print(json.load(open(os.path.expanduser("~/Library/Application Support/snoozy-scribe/server.json")))["api_key"])')
+curl "$URL/v1/models" -H "Authorization: Bearer $KEY"
 ```
 
 Requests are served one at a time, so concurrent clients queue.
@@ -156,6 +172,8 @@ Gateway errors are JSON, `{"error": {"code": "…", "message": "…"}}`, with a 
 | 400 | `input_not_found` | `path` isn't absolute, doesn't exist or can't be read (see the privacy note under [Scribe endpoints](#scribe-endpoints)). |
 | 400 | `bad_audio` | The dictation audio couldn't be decoded. |
 | 403 | `browser_request` | A Scribe endpoint got a request with an `Origin` header. |
+| 401 | `invalid_api_key` | LAN access is on and the request had no `Authorization: Bearer <key>`, or the wrong key. |
+| 403 | `path_not_allowed` | Another device sent `path` to a Scribe endpoint; upload the file as `file`. |
 | 404 | `job_not_found` | Unknown or expired transcription job id. |
 | 413 | `audio_too_long` | The dictation clip is over 300 s. |
 | 503 | `dictation_unavailable` | No Scribe app hosts the server (the standalone dev server), or the dictation models failed to load (the message says which). |
