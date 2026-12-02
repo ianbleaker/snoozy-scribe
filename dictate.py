@@ -37,7 +37,6 @@ from snoozy_scribe.dictation.hotkey_bindings import HotkeyBindings, config_hotke
 from snoozy_scribe.dictation.hotkeys import HotkeyTap
 from snoozy_scribe.dictation.permissions import all_granted, running_as_bundle
 from snoozy_scribe.dictation.recorder import SAMPLE_RATE, Recorder
-from snoozy_scribe.dictation.state import load_state, update_state
 from snoozy_scribe.dictation.vocab_state import VocabState, get_selected_vocabularies, set_vocabulary_selected
 from snoozy_scribe.server.controller import ServerController
 from snoozy_scribe.server.errors import AudioTooLong, BadAudio, DictationUnavailable
