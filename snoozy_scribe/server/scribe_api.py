@@ -23,6 +23,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from starlette.datastructures import FormData, UploadFile
 
+from snoozy_scribe.server import models
 from snoozy_scribe.server.errors import AudioTooLong, BadAudio, DictationUnavailable, ScribeError
 
 
@@ -44,6 +45,14 @@ def is_remote(request: Request) -> bool:
         return not ipaddress.ip_address(client.host).is_loopback
     except ValueError:
         return True
+
+
+def _require(endpoint: str):
+    def check() -> None:
+        if not models.endpoint_enabled(endpoint):
+            raise ScribeError(403, "endpoint_disabled", models.endpoint_disabled_message(endpoint))
+
+    return Depends(check)
 
 
 def _copy_upload(upload: UploadFile, dest) -> None:
@@ -112,7 +121,7 @@ def router(dictate, jobs) -> APIRouter:
     `jobs` is the gateway's TranscriptionJobs."""
     api = APIRouter(prefix="/scribe/v1", dependencies=[Depends(reject_browser)])
 
-    @api.post("/dictations")
+    @api.post("/dictations", dependencies=[_require("scribe_dictation")])
     async def dictation(request: Request):
         """A short clip through the app's dictation pipeline (vocabulary,
         cleanup prompt and guard). Sync: answers with the text."""
@@ -140,7 +149,7 @@ def router(dictate, jobs) -> APIRouter:
             if uploaded:
                 path.unlink(missing_ok=True)
 
-    @api.post("/transcriptions")
+    @api.post("/transcriptions", dependencies=[_require("scribe_transcription")])
     async def submit_transcription(request: Request):
         """A Craig export or audio file through the full session pipeline
         (transcribe.py). Job-shaped: answers 202 with the job to poll."""
@@ -165,14 +174,14 @@ def router(dictate, jobs) -> APIRouter:
             raise
         return JSONResponse(jobs.to_dict(job), status_code=202)
 
-    @api.get("/transcriptions/{job_id}")
+    @api.get("/transcriptions/{job_id}", dependencies=[_require("scribe_transcription")])
     def get_transcription(job_id: str):
         job = jobs.get(job_id)
         if job is None:
             raise ScribeError(404, "job_not_found", f"No transcription job {job_id!r}; finished jobs expire after an hour.")
         return jobs.to_dict(job)
 
-    @api.delete("/transcriptions/{job_id}")
+    @api.delete("/transcriptions/{job_id}", dependencies=[_require("scribe_transcription")])
     def delete_transcription(job_id: str):
         final = jobs.delete(job_id)
         if final is None:

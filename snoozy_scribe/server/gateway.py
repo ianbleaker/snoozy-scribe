@@ -59,6 +59,21 @@ def error(status: int, code: str, message: str) -> JSONResponse:
     return JSONResponse({"error": {"code": code, "message": message}}, status_code=status)
 
 
+# OpenAI paths (under /v1/) that belong to one endpoint; others are unaffected.
+ENDPOINT_PATHS = {
+    "chat/completions": "chat",
+    "completions": "chat",
+    "responses": "chat",
+    "audio/transcriptions": "stt",
+    "audio/translations": "stt",
+    "audio/speech": "tts",
+}
+
+
+def disabled(endpoint: str) -> JSONResponse:
+    return error(403, "endpoint_disabled", models.endpoint_disabled_message(endpoint))
+
+
 def resolve_model(value: object) -> tuple[object, JSONResponse | None]:
     """Swap a role for its assigned model and check that model is downloaded.
 
@@ -69,6 +84,8 @@ def resolve_model(value: object) -> tuple[object, JSONResponse | None]:
     if not isinstance(value, str):
         return value, None
     if value in models.ROLES:
+        if not models.endpoint_enabled(value):
+            return value, disabled(value)
         repo = models.assigned(value)
         if not repo:
             return value, error(503, "role_unassigned", f"No model is assigned to the {value!r} role.")
@@ -144,11 +161,14 @@ def create_app(engine: Engine, dictate: Callable | None = None, api_key: str | N
 
     @app.get("/v1/models")
     def list_models():
-        return {"object": "list", "data": [model_entry(role, models.assigned(role)) for role in models.ROLES]}
+        roles = [role for role in models.ROLES if models.endpoint_enabled(role)]
+        return {"object": "list", "data": [model_entry(role, models.assigned(role)) for role in roles]}
 
     @app.get("/v1/models/{model_id:path}")
     def get_model(model_id: str):
         if model_id in models.ROLES:
+            if not models.endpoint_enabled(model_id):
+                return disabled(model_id)
             return model_entry(model_id, models.assigned(model_id))
         if "/" in model_id:
             # A concrete repo: passthrough requests may name one.
@@ -157,10 +177,15 @@ def create_app(engine: Engine, dictate: Callable | None = None, api_key: str | N
 
     @app.get("/v1/audio/voices")
     def list_voices(language: str | None = None):
+        if not models.endpoint_enabled("tts"):
+            return disabled("tts")
         return {"voices": models.voices(models.assigned("tts"), language)}
 
     @app.api_route("/v1/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
     async def proxy(path: str, request: Request):
+        endpoint = ENDPOINT_PATHS.get(path.strip("/"))
+        if endpoint is not None and not models.endpoint_enabled(endpoint):
+            return disabled(endpoint)
         headers = {k: v for k, v in request.headers.items() if k.lower() not in DROP_REQUEST_HEADERS}
         content_type = request.headers.get("content-type", "")
         send_kwargs: dict = {}

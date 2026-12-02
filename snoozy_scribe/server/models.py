@@ -109,6 +109,36 @@ def allow_over_memory() -> bool:
     return server_config().get("allow_over_memory") is True
 
 
+# Endpoints Settings › Model Server can turn off, with their labels.
+ENDPOINTS = {
+    "chat": "Chat",
+    "stt": "Speech to text",
+    "tts": "Text to speech",
+    "scribe_dictation": "Scribe dictation",
+    "scribe_transcription": "Scribe session transcription",
+}
+
+
+def endpoint_enabled(name: str) -> bool:
+    """Whether an endpoint answers: Settings choice > config.yaml > on."""
+    for source in (server_state().get("endpoints"), server_config().get("endpoints")):
+        if isinstance(source, dict) and name in source:
+            return bool(source[name])
+    return True
+
+
+def set_endpoint_enabled(name: str, on: bool) -> None:
+    saved = server_state()
+    endpoints = saved.get("endpoints") if isinstance(saved.get("endpoints"), dict) else {}
+    endpoints[name] = on
+    saved["endpoints"] = endpoints
+    update_state(server=saved)
+
+
+def endpoint_disabled_message(name: str) -> str:
+    return f"The {ENDPOINTS[name]} endpoint is turned off in Settings › Model Server."
+
+
 def lan_access() -> bool:
     """Whether other devices may reach the gateway: Settings choice > config.yaml > no."""
     state = server_state()

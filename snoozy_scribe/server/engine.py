@@ -179,7 +179,9 @@ class Engine:
     def _check_memory(self) -> None:
         if models.allow_over_memory():
             return
-        repos = [repo for repo in (models.assigned(role) for role in models.ROLES) if repo]
+        # A turned-off endpoint's model is never loaded, so it doesn't count.
+        roles = [role for role in models.ROLES if models.endpoint_enabled(role)]
+        repos = [repo for repo in (models.assigned(role) for role in roles) if repo]
         total, ram, over = models.memory_check(repos)
         if over:
             raise MemoryGuardError(total, ram, repos)
