@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import re
 import tempfile
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from snoozy_scribe.paths import VOCABULARY_DIR
@@ -286,12 +287,18 @@ def add_term(
             block.append("")
         lines[insert_at:insert_at] = block
 
+    _atomic_write(path, "\n".join(lines) + "\n")
+
+
+def _atomic_write(path: Path, text: str) -> None:
+    """Write `text` to `path` atomically, only if it still parses; otherwise
+    raise VocabularyParseError and leave the file untouched."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     tmp = Path(tmp_name)
     try:
         with os.fdopen(fd, "w") as f:
-            f.write("\n".join(lines) + "\n")
+            f.write(text)
         try:
             parse_vocabulary(tmp)
         except VocabularyParseError as e:
@@ -299,3 +306,206 @@ def add_term(
         os.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
+
+
+# --- the document model (Settings › Vocabulary) -----------------------------
+#
+# The editor reads and writes whole files through these, keeping category
+# and term order and every bullet (including labels it doesn't know), so a
+# save only normalises whitespace and blank lines. parse_vocabulary's result
+# is the same before and after.
+
+MISHEARD_LABEL = "Misheard as"
+_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _-]*$")
+
+
+@dataclass
+class Term:
+    name: str
+    bullets: list[tuple[str, str]] = field(default_factory=list)
+
+    def _misheard_index(self) -> int | None:
+        return next((i for i, (label, _v) in enumerate(self.bullets) if label.lower() == "misheard as"), None)
+
+    def misheard(self) -> list[str]:
+        """The raw `Misheard as` items, e.g. ["Aldrick", "Bertram -> Bertrand"]."""
+        index = self._misheard_index()
+        if index is None:
+            return []
+        return [item.strip() for item in self.bullets[index][1].split(",") if item.strip()]
+
+    def set_misheard(self, items: list[str]) -> None:
+        items = [item.strip() for item in items if item.strip()]
+        index = self._misheard_index()
+        if not items:
+            if index is not None:
+                del self.bullets[index]
+            return
+        value = ", ".join(items)
+        if index is None:
+            self.bullets.insert(0, (MISHEARD_LABEL, value))
+        else:
+            self.bullets[index] = (self.bullets[index][0], value)
+
+    def fields(self) -> list[tuple[int, str, str]]:
+        """(bullet index, label, value) for every bullet but `Misheard as`."""
+        return [(i, label, value) for i, (label, value) in enumerate(self.bullets) if label.lower() != "misheard as"]
+
+
+@dataclass
+class Category:
+    name: str | None  # None: terms before the first `## ` heading
+    terms: list[Term] = field(default_factory=list)
+
+
+@dataclass
+class VocabDocument:
+    title: str | None
+    categories: list[Category] = field(default_factory=list)
+
+    def terms(self):
+        for category in self.categories:
+            yield from category.terms
+
+    def find(self, name: str) -> tuple[Category, Term] | None:
+        for category in self.categories:
+            for term in category.terms:
+                if term.name == name:
+                    return category, term
+        return None
+
+
+def load_document(path: Path) -> VocabDocument:
+    """Parse a vocabulary file into a VocabDocument. Accepts exactly what
+    parse_vocabulary accepts and raises VocabularyParseError on the same files."""
+    parse_vocabulary(path)  # same errors, same messages
+    doc = VocabDocument(title=None)
+    current: Category | None = None
+    term: Term | None = None
+    for raw_line in path.read_text().splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith("### "):
+            if current is None:
+                current = Category(None)
+                doc.categories.append(current)
+            term = Term(line[len("### "):].strip())
+            current.terms.append(term)
+        elif line.startswith("## "):
+            current = Category(line[len("## "):].strip())
+            doc.categories.append(current)
+            term = None
+        elif line.startswith("# "):
+            if doc.title is None:
+                doc.title = line[len("# "):].strip()
+        elif line.startswith("- ") and term is not None:
+            label, value = line[len("- "):].split(":", 1)
+            term.bullets.append((label.strip(), value.strip()))
+    return doc
+
+
+def render_document(doc: VocabDocument) -> str:
+    lines: list[str] = []
+    if doc.title:
+        lines += [f"# {doc.title}", ""]
+    for category in doc.categories:
+        if category.name is not None:
+            lines += [f"## {category.name}", ""]
+        for term in category.terms:
+            lines.append(f"### {term.name}")
+            lines += [f"- {label}: {value}".rstrip() for label, value in term.bullets]
+            lines.append("")
+    while lines and not lines[-1]:
+        lines.pop()
+    return "\n".join(lines) + "\n"
+
+
+def save_document(path: Path, doc: VocabDocument) -> None:
+    """Write `doc` atomically; raises VocabularyParseError (file untouched)
+    if the result wouldn't parse."""
+    _atomic_write(path, render_document(doc))
+
+
+def check_term_name(name: str) -> None:
+    """Raise ValueError for a term name that would break the format."""
+    _check_text("term", name)
+    if name.startswith("#"):
+        raise ValueError(f"term {name!r} starts with '#'")
+
+
+def check_variant(item: str) -> None:
+    """Raise ValueError for a `Misheard as` item: `variant` or `variant -> replacement`."""
+    parts = [p.strip() for p in _VARIANT_ARROW.split(item.strip(), maxsplit=1)]
+    for part in parts:
+        _check_text("variant", part, allow_comma=False)
+
+
+def check_field(label: str, value: str) -> None:
+    _check_text("field label", label, allow_comma=False)
+    if ":" in label:
+        raise ValueError(f"field label {label!r} contains ':'")
+    if label.lower() == "misheard as":
+        raise ValueError("use the Misheard as field for variants")
+    if "\n" in value or "\r" in value:
+        raise ValueError("field value contains a newline")
+
+
+def valid_vocabulary_name(name: str) -> str | None:
+    """Why `name` can't name a vocabulary file, or None."""
+    if not _NAME.match(name):
+        return "Use letters, digits, spaces, - and _, starting with a letter or digit."
+    if name.endswith(".example"):
+        return "Names ending in .example are reserved for examples."
+    return None
+
+
+def create_vocabulary(name: str) -> Path:
+    path = vocabulary_path(name)
+    if path.exists():
+        raise FileExistsError(f"{name} already exists")
+    _atomic_write(path, f"# {name}\n\n{INBOX_HEADING}\n")
+    return path
+
+
+def _rename_in_selections(old: str, new: str | None) -> None:
+    """Swap (or drop, with new=None) a vocabulary name in dictation's ticks and
+    in Settings › Transcription's list."""
+    from snoozy_scribe import settings_store
+    from snoozy_scribe.dictation.vocab_state import get_selected_vocabularies
+    from snoozy_scribe.dictation.state import update_state
+
+    ticked = get_selected_vocabularies()
+    if old in ticked:
+        names = {n for n in ticked if n != old} | ({new} if new else set())
+        update_state(vocabularies=sorted(names))
+    saved = settings_store.overrides().get("vocabularies")
+    if isinstance(saved, list) and old in saved:
+        names = {n for n in saved if n != old} | ({new} if new else set())
+        settings_store.set_override("vocabularies", sorted(names))
+
+
+def rename_vocabulary(old: str, new: str) -> None:
+    source, target = vocabulary_path(old), vocabulary_path(new)
+    if target.exists():
+        raise FileExistsError(f"{new} already exists")
+    os.rename(source, target)
+    _rename_in_selections(old, new)
+
+
+def duplicate_vocabulary(name: str, new: str) -> None:
+    target = vocabulary_path(new)
+    if target.exists():
+        raise FileExistsError(f"{new} already exists")
+    _atomic_write(target, vocabulary_path(name).read_text())
+
+
+def trash_vocabulary(name: str) -> None:
+    """Move the file to the Trash and untick it everywhere."""
+    import Foundation
+
+    url = Foundation.NSURL.fileURLWithPath_(str(vocabulary_path(name)))
+    ok, _result, error = Foundation.NSFileManager.defaultManager().trashItemAtURL_resultingItemURL_error_(url, None, None)
+    if not ok:
+        raise OSError(str(error.localizedDescription()) if error else f"couldn't move {name} to the Trash")
+    _rename_in_selections(name, None)
