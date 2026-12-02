@@ -500,6 +500,7 @@ class DictateApp(rumps.App):
             from snoozy_scribe.settings_sections.model_server import ModelServerSection
             from snoozy_scribe.settings_sections.permissions import PermissionsSection
             from snoozy_scribe.settings_sections.transcription import TranscriptionSection
+            from snoozy_scribe.settings_sections.vocabulary import VocabularySection
             from snoozy_scribe.settings_window import SettingsWindow
 
             status = ModelStatus(self._downloader)
@@ -516,6 +517,7 @@ class DictateApp(rumps.App):
                         self._bindings, self._appearance, status, show_section=lambda name: self._settings_window.show(name)
                     ),
                     TranscriptionSection(status),
+                    VocabularySection(),
                     ModelServerSection(self._server, status),
                     PermissionsSection(tap_active=lambda: self._tap.active, can_relaunch=running_as_bundle()),
                 ]
