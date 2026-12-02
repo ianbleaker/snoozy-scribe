@@ -24,6 +24,12 @@ A menu-bar app for local push-to-talk dictation on the Mac: hold a key, speak, r
 4. A setup window installs the app's components and downloads the speech models, with progress. Leave **Keep snoozy-scribe up to date automatically** on to get updates as they're released. When it finishes, the app restarts and ✎ appears in the menu bar.
 5. Grant the two permissions when Settings opens on its Permissions section (see [Permissions](#permissions)).
 
+Or install from Terminal, which skips the Open Anyway step: it downloads the latest release into `/Applications` and opens it, then continue from step 4. Rerun it to reinstall; settings and models are kept.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ianbleaker/snoozy-scribe/main/install.sh | sh
+```
+
 Updates arrive by themselves (or use **Check for Updates…** in the ✎ menu) and keep your permissions, settings and models.
 
 ### Where things live
