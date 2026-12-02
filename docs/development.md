@@ -66,15 +66,15 @@ grep -o '^[^ #][^ ]*==[^ ]*' requirements.lock > /tmp/lockvenv/pins.txt
 /tmp/lockvenv/bin/pip uninstall -y torch sympy mpmath networkx setuptools numba llvmlite
 /tmp/lockvenv/bin/pip freeze > requirements.lock
 /tmp/lockvenv/bin/pip install uv
-MACOSX_DEPLOYMENT_TARGET=14.0 /tmp/lockvenv/bin/uv pip compile requirements.lock --no-deps --generate-hashes \
+MACOSX_DEPLOYMENT_TARGET=15.0 /tmp/lockvenv/bin/uv pip compile requirements.lock --no-deps --generate-hashes \
     --python-version 3.14 --python-platform aarch64-apple-darwin -o requirements.lock
 ```
 
-The last step adds sha256 hashes to every pin without changing a version, so installs are reproducible: `setup.sh` installs with `--require-hashes`, and the packaged app's first launch syncs the same lock with `uv`. `MACOSX_DEPLOYMENT_TARGET=14.0` matches the app's minimum macOS (mlx publishes wheels for macOS 14 and later); without it uv targets macOS 13 and fails. The lock holds the hashes of every wheel for each pin, so each Mac still installs the wheel built for its own macOS version.
+The last step adds sha256 hashes to every pin without changing a version, so installs are reproducible: `setup.sh` installs with `--require-hashes`, and the packaged app's first launch syncs the same lock with `uv`. `MACOSX_DEPLOYMENT_TARGET=15.0` matches the app's minimum macOS; without it uv targets macOS 13 and fails. The lock holds the hashes of every wheel for each pin, so each Mac still installs the wheel built for its own macOS version.
 
 numba and llvmlite come out too: mlx-whisper only uses them for word timestamps, which we never request, and `snoozy_scribe/whisper_stubs.py` stands in for them at import. Requesting `word_timestamps=True` would raise. scipy, which mlx-whisper also wants only for word timestamps, stays in the lock: mlx-audio (the model server's speech models) needs it, and the stub only applies when it is missing.
 
-When a resolve fails because a pin in the constraints file conflicts with a new requirement (adding `mlx-vlm` and `mlx-audio` moved mlx, transformers, certifi, filelock and typer, among others), drop that package's line from `pins.txt` and rerun the install, rather than pinning around it in `requirements.txt`. Before hashing, check that every new pin has a cp314, abi3 or pure-Python wheel for macOS 14 arm64: add `--only-binary :all:` to the `uv pip compile` step once and see what it rejects. rumps is the known exception (an sdist that builds without a compiler). `opencv-python` is capped below 5.1 for this reason.
+When a resolve fails because a pin in the constraints file conflicts with a new requirement (adding `mlx-vlm` and `mlx-audio` moved mlx, transformers, certifi, filelock and typer, among others), drop that package's line from `pins.txt` and rerun the install, rather than pinning around it in `requirements.txt`. Before hashing, check that every new pin has a cp314, abi3 or pure-Python wheel for macOS 15 arm64: add `--only-binary :all: --no-binary rumps` to the `uv pip compile` step once and see what it rejects. rumps is the known exception (an sdist that builds without a compiler).
 
 The model server's dependencies (`mlx-vlm`, `mlx-audio[tts]`, with fastapi, uvicorn, httpx, opencv, scipy and datasets) took `.venv` from 488MB to 1.1GB.
 

@@ -4,7 +4,7 @@ A menu-bar app for local push-to-talk dictation on the Mac: hold a key, speak, r
 
 ## Requirements
 
-- A Mac with Apple Silicon, on macOS 14 or later.
+- A Mac with Apple Silicon, on macOS 15 or later.
 - About 5 GB of free disk space: the first launch downloads the app's libraries and speech models (about 4 GB).
 - ffmpeg, only to transcribe `.ogg` recordings (`brew install ffmpeg`). Other formats are decoded by macOS.
 
