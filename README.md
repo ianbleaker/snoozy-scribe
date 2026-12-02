@@ -40,7 +40,7 @@ Your settings and data live outside the repo, in `~/Library/Application Support/
 settings/config.yaml           your config
 settings/vocabulary/<name>.md  vocabularies
 settings/prompts/<name>.md     optional prompt overrides (see Config)
-data/models/                   downloaded model weights
+data/models/                   model weights from older versions (still used until deleted)
 data/input/                    drop folder for Craig exports
 data/cache/partial/            per-track segment cache for session transcription
 data/dictation-state.json      menu and Settings choices (vocabularies, hotkeys, model server, appearance)
@@ -92,7 +92,7 @@ A glass pill near the bottom of the screen shows a glowing level meter while rec
 
 ## Config
 
-All keys sit under `dictation:` in `settings/config.yaml` (under Application Support) and are optional. The seeded config lists each with its default (the original is `snoozy_scribe/defaults/config.example.yaml`): `hotkey`, `toggle_hotkey`, `add_selection_hotkey`, `hotkey_dictation`, `idle_minutes`, `cleanup`, `cleanup_model`, `inline_fillers`, `app_context`, `overlay` and `history_size`. Dictation also uses the top-level `whisper_model`, `language`, `model_dir` and `hallucination_phrases`.
+All keys sit under `dictation:` in `settings/config.yaml` (under Application Support) and are optional. The seeded config lists each with its default (the original is `snoozy_scribe/defaults/config.example.yaml`): `hotkey`, `toggle_hotkey`, `add_selection_hotkey`, `hotkey_dictation`, `idle_minutes`, `cleanup`, `cleanup_model`, `inline_fillers`, `app_context`, `overlay` and `history_size`. Dictation also uses the top-level `whisper_model`, `language`, `model_cache_dir` and `hallucination_phrases`. Every model downloads into the shared Hugging Face cache (`~/.cache/huggingface/hub` unless `model_cache_dir` says otherwise).
 
 The cleanup models' prompts are built in, in `snoozy_scribe/defaults/prompts/`. To change one, put a copy at `settings/prompts/<name>.md` under Application Support (**Edit cleanup prompt…** does this for dictation): a copy there always wins, so later changes to the built-in prompt don't reach you until you delete it. The log names the prompt file in use. The transcript cleanup pass (`clean_transcript.py`) reads its own optional `transcript_cleanup:` section; see [docs/session-transcription.md](docs/session-transcription.md#llm-cleanup).
 

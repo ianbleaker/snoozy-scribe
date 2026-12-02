@@ -64,13 +64,13 @@ The syntax is `--shared-mic USERNAME@START[-END]=NAME1,NAME2[,...]`, with times 
 
 Whisper's stock silence phrases ("Thanks for watching!", "Subtitles by the Amara.org community", `www.` URLs) are stripped from each segment before merging; edit the list with `hallucination_phrases` in `settings/config.yaml`.
 
-On first run, the configured Whisper model is downloaded into `model_dir` (`data/models/` by default) and reused on subsequent runs.
+On first run, the configured Whisper model is downloaded into the shared Hugging Face cache (`model_cache_dir`, else `~/.cache/huggingface/hub`) and reused on subsequent runs. A copy an older version downloaded into `data/models/` is used from there until that folder is deleted.
 
 Config keys:
 
 - `output_dir` — directory transcript Markdown files are written to. Defaults to `~/Documents/snoozy-scribe/transcripts`. `--output-dir` (and the GUI's "Output folder") overrides it per run. The segment cache is always `data/cache/partial/`.
 - `input_dir` — directory to drop Craig `.zip` exports into for automatic pickup. Defaults to `./data/input`.
-- `model_dir` — where model weights are downloaded. Defaults to `./data/models`.
+- `model_cache_dir` — the Hugging Face hub cache models download into. Unset uses `server.model_cache_dir`, else `HF_HUB_CACHE`, else `HF_HOME/hub`, else `~/.cache/huggingface/hub`.
 - `vad_min_silence_ms` — minimum pause (in milliseconds) that splits speech into separate regions before transcription. Defaults to `800`.
 - `timestamp_format` — `strftime()` format for each line's timestamp. Defaults to `"%H:%M:%S"`.
 - `timestamp_mode` — `"elapsed"` stamps each line with time since the start of the recording, so the first segment reads `00:00:00`; `"clock"` stamps it with the real wall-clock time it was recorded. Defaults to `"elapsed"`. Overridden by `--elapsed-timestamps` / `--clock-timestamps`.

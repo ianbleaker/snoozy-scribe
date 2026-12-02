@@ -41,7 +41,7 @@ Send a role as `model` rather than naming a model:
 
 The user picks the model behind each role (in Settings › Models, or `server.models` in config.yaml), so every client follows when it changes. A `model` that isn't a role is passed to the engine unchanged. It must already be downloaded too.
 
-Models must be downloaded before use. The server never downloads one: a request for a model that isn't fully in the Hugging Face cache fails with `model_not_downloaded`, including one still downloading or a cancelled, partial download. The user picks, downloads and deletes models in **Settings… › Models** (the cache is `server.model_cache_dir`, else `HF_HUB_CACHE`, else `HF_HOME/hub`, else `~/.cache/huggingface/hub`, shared with other MLX tools).
+Models must be downloaded before use. The server never downloads one: a request for a model that isn't fully in the Hugging Face cache fails with `model_not_downloaded`, including one still downloading or a cancelled, partial download. The user picks, downloads and deletes models in **Settings… › Models** (the cache is `model_cache_dir`, else `server.model_cache_dir`, else `HF_HUB_CACHE`, else `HF_HOME/hub`, else `~/.cache/huggingface/hub`, shared with other MLX tools and with dictation and session transcription).
 
 ## Endpoints
 
