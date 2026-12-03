@@ -41,7 +41,7 @@ from snoozy_scribe.dictation.vocab_state import VocabState
 from snoozy_scribe.server.controller import ServerController
 from snoozy_scribe.server.errors import AudioTooLong, BadAudio, DictationUnavailable
 from snoozy_scribe.server.download import Downloader
-from snoozy_scribe.config import ConfigError
+from snoozy_scribe.config import ConfigError, setting
 from snoozy_scribe.settings_store import effective_config
 from snoozy_scribe.transcribe_window import TranscribeWindow
 from snoozy_scribe.vocabulary import (
@@ -196,11 +196,11 @@ class DictateApp(rumps.App):
         self._models = "unloaded"
         self._settings = None
         self._cleaner = None
-        self._idle_seconds = 60 * float(dictation.get("idle_minutes", 15))
-        self._app_context = bool(dictation.get("app_context", True))
+        self._idle_seconds = 60 * float(setting(config, "idle_minutes", "dictation"))
+        self._app_context = bool(setting(config, "app_context", "dictation"))
         self._context: dict | None = None
         # Newest first: dicts with raw, clean, used_fallback. Memory only.
-        self._history: deque[dict] = deque(maxlen=int(dictation.get("history_size", 20)))
+        self._history: deque[dict] = deque(maxlen=int(setting(config, "history_size", "dictation")))
         self._history_serial = 0
         # Control thread only: None, "hold" or "toggle".
         self._mode: str | None = None
@@ -667,10 +667,9 @@ class DictateApp(rumps.App):
             return
         old_models = self._model_choices(self._config)
         self._config = config
-        dictation = config.get("dictation") or {}
-        self._idle_seconds = 60 * float(dictation.get("idle_minutes", 15))
-        self._app_context = bool(dictation.get("app_context", True))
-        size = int(dictation.get("history_size", 20))
+        self._idle_seconds = 60 * float(setting(config, "idle_minutes", "dictation"))
+        self._app_context = bool(setting(config, "app_context", "dictation"))
+        size = int(setting(config, "history_size", "dictation"))
         if size != self._history.maxlen:
             self._history = deque(self._history, maxlen=size)
             self._rebuild_history()

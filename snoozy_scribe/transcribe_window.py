@@ -23,6 +23,7 @@ from PyObjCTools.AppHelper import callAfter
 
 from snoozy_scribe import cocoa_ui, identity, paths
 from snoozy_scribe.audio_input import AUDIO_EXTENSIONS, InputError, InputKind, detect_input
+from snoozy_scribe.config import setting
 from snoozy_scribe.models import WHISPER_CHOICES
 from snoozy_scribe.settings_store import effective_config_or_empty
 from snoozy_scribe.transcribe_runner import TranscribeRun, build_argv, traceback_from
@@ -208,13 +209,13 @@ class TranscribeWindow:
 
         self.elapsed_check = checkbox(
             "Elapsed timestamps (uncheck for wall-clock time)",
-            config.get("timestamp_mode", "elapsed") == "elapsed",
+            setting(config, "timestamp_mode") == "elapsed",
         )
         self.inaudible_check = checkbox(
-            "Show [inaudible] placeholders", bool(config.get("show_inaudible_placeholders", False))
+            "Show [inaudible] placeholders", bool(setting(config, "show_inaudible_placeholders"))
         )
-        self.bleed_check = checkbox("Mark possible mic bleed", bool(config.get("show_bleed_markers", False)))
-        self.save_log_check = checkbox("Save log next to the transcript", bool(config.get("save_gui_log", True)))
+        self.bleed_check = checkbox("Mark possible mic bleed", bool(setting(config, "show_bleed_markers")))
+        self.save_log_check = checkbox("Save log next to the transcript", bool(setting(config, "save_gui_log")))
 
         empty = AppKit.NSGridCell.emptyContentView
         rows = [

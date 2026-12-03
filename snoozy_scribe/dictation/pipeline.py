@@ -15,6 +15,7 @@ import numpy as np
 from mlx_whisper.transcribe import ModelHolder
 
 from snoozy_scribe import audio_decode, silero
+from snoozy_scribe.config import setting
 from snoozy_scribe.dictation.recorder import SAMPLE_RATE
 from snoozy_scribe.models import resolve_model_path
 from snoozy_scribe.text_filters import (
@@ -63,8 +64,8 @@ def load_settings(config: dict) -> PipelineSettings:
             config.get("hallucination_phrases", DEFAULT_HALLUCINATION_PHRASES)
         ),
         inline_fillers=dictation.get("inline_fillers", DEFAULT_INLINE_FILLERS),
-        vad_min_silence_ms=int(config.get("vad_min_silence_ms", 800)),
-        vad_min_speech_ms=int(config.get("vad_min_speech_ms", 250)),
+        vad_min_silence_ms=int(setting(config, "vad_min_silence_ms")),
+        vad_min_speech_ms=int(setting(config, "vad_min_speech_ms")),
     )
 
 

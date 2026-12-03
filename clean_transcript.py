@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 from snoozy_scribe import paths
-from snoozy_scribe.config import ConfigError
+from snoozy_scribe.config import ConfigError, setting
 from snoozy_scribe.settings_store import effective_config
 
 DERIVED_SUFFIXES = ("-cleaned.md", ".changes.md", ".pruned.md", ".errors.md")
@@ -47,9 +47,7 @@ def main() -> None:
     from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL, LocalLLM
     from snoozy_scribe.models import resolve_model_path
     from snoozy_scribe.transcript_cleanup import (
-        DEFAULT_CHUNK_LINES,
         DEFAULT_MAX_DROP_WORDS,
-        DEFAULT_MIN_SIMILARITY,
         clean_transcript,
         parse_transcript,
     )
@@ -74,8 +72,8 @@ def main() -> None:
         llm,
         transcript,
         model,
-        chunk_lines=settings.get("chunk_lines", DEFAULT_CHUNK_LINES),
-        min_similarity=settings.get("min_similarity", DEFAULT_MIN_SIMILARITY),
+        chunk_lines=setting(config, "chunk_lines", "transcript_cleanup"),
+        min_similarity=setting(config, "min_similarity", "transcript_cleanup"),
         max_drop_words=settings.get("max_drop_words", DEFAULT_MAX_DROP_WORDS),
     )
     elapsed = time.monotonic() - start_time

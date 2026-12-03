@@ -43,7 +43,7 @@ from mlx_whisper.tokenizer import LANGUAGES
 from snoozy_scribe import identity, paths, silero
 from snoozy_scribe.audio_decode import SAMPLE_RATE, av_decode_mono16k, av_open, decode_mono16k, uses_ffmpeg
 from snoozy_scribe.audio_input import AUDIO_EXTENSIONS, InputError, InputKind, detect_input
-from snoozy_scribe.config import ConfigError
+from snoozy_scribe.config import DEFAULTS, ConfigError, setting
 from snoozy_scribe.settings_store import effective_config
 from snoozy_scribe.models import resolve_model_path
 from snoozy_scribe.transcribe_runner import PROGRESS_EVENT_PREFIX
@@ -2696,8 +2696,8 @@ def main() -> None:
     if partial_max_age_days < 0:
         sys.exit(f"error: config `partial_max_age_days` must be 0 or more, got {partial_max_age_days!r}")
     speaker_map = config.get("speaker_map") or {}
-    vad_min_silence_ms = _config_number(config, "vad_min_silence_ms", 800)
-    vad_min_speech_ms = _config_number(config, "vad_min_speech_ms", 250)
+    vad_min_silence_ms = _config_number(config, "vad_min_silence_ms", DEFAULTS["vad_min_silence_ms"])
+    vad_min_speech_ms = _config_number(config, "vad_min_speech_ms", DEFAULTS["vad_min_speech_ms"])
     merge_gap_ms = _config_number(config, "merge_gap_ms", 2000)
     timestamp_format = config.get("timestamp_format", "%H:%M:%S")
     line_format = config.get("line_format", "[{timestamp}] {speaker}: {text}")
@@ -2723,12 +2723,12 @@ def main() -> None:
     show_inaudible_placeholders = (
         args.show_inaudible
         if args.show_inaudible is not None
-        else config.get("show_inaudible_placeholders", False)
+        else setting(config, "show_inaudible_placeholders")
     )
     show_bleed_markers = (
         args.show_bleed_markers
         if args.show_bleed_markers is not None
-        else config.get("show_bleed_markers", False)
+        else setting(config, "show_bleed_markers")
     )
     bleed_thresholds = {
         key: _config_number(config, key, default)
@@ -2739,7 +2739,7 @@ def main() -> None:
             ("bleed_max_offset_s", 2),
         )
     }
-    timestamp_mode = config.get("timestamp_mode", "elapsed")
+    timestamp_mode = setting(config, "timestamp_mode")
     if timestamp_mode not in ("clock", "elapsed"):
         sys.exit(f"error: config `timestamp_mode` must be 'clock' or 'elapsed', got {timestamp_mode!r}")
     if args.elapsed_timestamps is not None:
