@@ -26,7 +26,7 @@ import objc
 from snoozy_scribe import cocoa_ui, identity
 
 SIDEBAR_WIDTH = 200
-SECTION_MARGIN = 20
+SECTION_MARGIN = cocoa_ui.SECTION_SPACING
 ROW_HEIGHT = 28
 
 # Glass shell (macOS 26+).
@@ -190,7 +190,7 @@ class SettingsWindow:
             | AppKit.NSWindowStyleMaskFullSizeContentView
         )
         window = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
-            AppKit.NSMakeRect(0, 0, 780, 560), style, AppKit.NSBackingStoreBuffered, False
+            AppKit.NSMakeRect(0, 0, *cocoa_ui.SETTINGS_WINDOW_SIZE), style, AppKit.NSBackingStoreBuffered, False
         )
         window.setTitle_(f"{identity.APP_NAME} Settings")
         window.setTitlebarAppearsTransparent_(True)
@@ -247,7 +247,7 @@ class SettingsWindow:
         toolbar.setDisplayMode_(AppKit.NSToolbarDisplayModeIconOnly)
         window.setToolbar_(toolbar)
         window.setToolbarStyle_(AppKit.NSWindowToolbarStyleUnified)
-        window.setContentSize_((780, 560))
+        window.setContentSize_(cocoa_ui.SETTINGS_WINDOW_SIZE)
 
     def _build_glass(self, window, scroll) -> None:
         """The whole window is Liquid Glass (like Quick Look). The sidebar sits
@@ -261,7 +261,7 @@ class SettingsWindow:
         window.setTitleVisibility_(AppKit.NSWindowTitleHidden)
         self._table.setBackgroundColor_(AppKit.NSColor.clearColor())
 
-        glass = objc.lookUpClass("NSGlassEffectView").alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, 780, 560))
+        glass = objc.lookUpClass("NSGlassEffectView").alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, *cocoa_ui.SETTINGS_WINDOW_SIZE))
         glass.setStyle_(GLASS_STYLE)
         glass.setCornerRadius_(WINDOW_RADIUS)
         if GLASS_TINT:
@@ -291,7 +291,7 @@ class SettingsWindow:
         header.trailingAnchor().constraintLessThanOrEqualToAnchor_(scroll.trailingAnchor()).setActive_(True)
         scroll.widthAnchor().constraintEqualToConstant_(SIDEBAR_WIDTH - 2 * SIDEBAR_PADDING).setActive_(True)
         window.setContentView_(glass)
-        window.setContentSize_((780, 560))
+        window.setContentSize_(cocoa_ui.SETTINGS_WINDOW_SIZE)
 
     def _sidebar_header(self):
         """The app's mark and name, under the traffic lights."""
