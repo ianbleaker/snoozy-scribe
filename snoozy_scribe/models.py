@@ -18,6 +18,7 @@ from huggingface_hub import HfApi, snapshot_download
 from tqdm.std import tqdm
 
 from snoozy_scribe import paths
+from snoozy_scribe.settings_store import effective_config_or_empty
 
 # Headroom over the summed repo file sizes for the disk-space check.
 DISK_MARGIN = 1.10
@@ -31,23 +32,9 @@ WHISPER_CHOICES = [
 ]
 
 
-def _config() -> dict:
-    """The effective config, or {} if it is missing or unreadable.
-
-    Loading exits on a bad file; that must not take down a model lookup
-    on a worker thread, so it is treated as empty.
-    """
-    from snoozy_scribe.settings_store import effective_config
-
-    try:
-        return effective_config()
-    except SystemExit:
-        return {}
-
-
 def cache_dir() -> tuple[Path, str]:
     """The hub cache models are downloaded into, and where that choice came from."""
-    config = _config()
+    config = effective_config_or_empty()
     if config.get("model_cache_dir"):
         return paths.resolve(config["model_cache_dir"]), "model_cache_dir"
     server = config.get("server")
@@ -93,7 +80,7 @@ def cache_complete(repo: str) -> bool:
 
 def legacy_model_dir() -> Path:
     """The folder older versions downloaded models into (config `model_dir`)."""
-    return paths.resolve(_config().get("model_dir", paths.DEFAULT_MODEL_DIR))
+    return paths.resolve(effective_config_or_empty().get("model_dir", paths.DEFAULT_MODEL_DIR))
 
 
 def local_model_path(repo: str) -> Path | None:

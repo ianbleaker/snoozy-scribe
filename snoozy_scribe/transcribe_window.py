@@ -24,6 +24,7 @@ from PyObjCTools.AppHelper import callAfter
 from snoozy_scribe import cocoa_ui, identity, paths
 from snoozy_scribe.audio_input import AUDIO_EXTENSIONS, InputError, InputKind, detect_input
 from snoozy_scribe.models import WHISPER_CHOICES
+from snoozy_scribe.settings_store import effective_config_or_empty
 from snoozy_scribe.transcribe_runner import TranscribeRun, build_argv, traceback_from
 
 
@@ -40,16 +41,6 @@ INPUT_FILETYPES = ["zip", *(ext.lstrip(".") for ext in sorted(AUDIO_EXTENSIONS))
 
 _ON = AppKit.NSControlStateValueOn
 _OFF = AppKit.NSControlStateValueOff
-
-
-def _load_config() -> dict:
-    """The effective config (config.yaml plus Settings), or {} if unreadable."""
-    from snoozy_scribe.settings_store import effective_config
-
-    try:
-        return effective_config()
-    except SystemExit:
-        return {}
 
 
 def _hstack(views, fill: bool = False):
@@ -127,7 +118,7 @@ class TranscribeWindow:
 
     def _build(self) -> None:
         paths.ensure_user_dirs()
-        config = _load_config()
+        config = effective_config_or_empty()
         self._input_dir = paths.resolve(config.get("input_dir", paths.DEFAULT_INPUT_DIR))
         default_output_dir = paths.resolve(config.get("output_dir", paths.DEFAULT_OUTPUT_DIR))
         model_repos = [repo for _, repo in MODELS]

@@ -20,7 +20,7 @@ import threading
 from pathlib import Path
 
 from snoozy_scribe import paths
-from snoozy_scribe.config import load_config
+from snoozy_scribe.config import ConfigError, load_config
 from snoozy_scribe.dictation.state import load_state, update_state
 from snoozy_scribe.models import cache_complete, cache_dir, repo_folder  # noqa: F401 (re-exported)
 
@@ -56,12 +56,12 @@ KNOWN_VOICES: dict[str, dict[str, list[str]]] = {
 def server_config() -> dict:
     """config.yaml's `server:` section, or {} if missing or unreadable.
 
-    load_config exits on a bad file; that must not take down a request
-    handler or timer thread, so it is logged and treated as empty.
+    A bad file must not take down a request handler or timer thread, so it
+    is logged and treated as empty.
     """
     try:
         config = load_config(paths.DEFAULT_CONFIG_PATH)
-    except SystemExit as e:
+    except ConfigError as e:
         log.warning("model server: ignoring config: %s", e)
         return {}
     section = config.get("server")

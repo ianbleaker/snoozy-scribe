@@ -19,12 +19,15 @@ file other than the default one is returned as-is.
 from __future__ import annotations
 
 import copy
+import logging
 from collections.abc import Callable
 from pathlib import Path
 
 from snoozy_scribe import paths
-from snoozy_scribe.config import load_config
+from snoozy_scribe.config import ConfigError, load_config
 from snoozy_scribe.dictation.state import load_state, update_state
+
+log = logging.getLogger(__name__)
 
 KEY = "settings"
 MERGED_SECTIONS = ("dictation", "transcript_cleanup")
@@ -48,7 +51,7 @@ def _is_default(path: Path) -> bool:
 
 def effective_config(path: Path = paths.DEFAULT_CONFIG_PATH) -> dict:
     """config.yaml at `path`, with Settings' overrides applied when it is the
-    default config. Exits like load_config on a missing or bad file."""
+    default config. Raises ConfigError like load_config on a missing or bad file."""
     config = load_config(path)
     if not _is_default(path):
         return config
@@ -71,16 +74,17 @@ def base_config() -> dict:
     bad: what "Reset to default" returns to."""
     try:
         return load_config(paths.DEFAULT_CONFIG_PATH)
-    except SystemExit:
+    except ConfigError:
         return {}
 
 
 def effective_config_or_empty() -> dict:
-    """effective_config(), or {} when config.yaml is missing or bad (for
-    Settings, which must not exit on a bad file)."""
+    """effective_config(), or {} (logged) when config.yaml is missing or bad:
+    for Settings and worker threads, which must not fail on a bad file."""
     try:
         return effective_config()
-    except SystemExit:
+    except ConfigError as e:
+        log.warning("ignoring config: %s", e)
         return {}
 
 

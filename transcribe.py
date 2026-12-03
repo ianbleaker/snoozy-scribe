@@ -43,6 +43,7 @@ from mlx_whisper.tokenizer import LANGUAGES
 from snoozy_scribe import identity, paths, silero
 from snoozy_scribe.audio_decode import SAMPLE_RATE, av_decode_mono16k, av_open, decode_mono16k, uses_ffmpeg
 from snoozy_scribe.audio_input import AUDIO_EXTENSIONS, InputError, InputKind, detect_input
+from snoozy_scribe.config import ConfigError
 from snoozy_scribe.settings_store import effective_config
 from snoozy_scribe.models import resolve_model_path
 from snoozy_scribe.transcribe_runner import PROGRESS_EVENT_PREFIX
@@ -2893,9 +2894,10 @@ if __name__ == "__main__":
         print(message)
         _progress_events.emit(phase="error", message=message)
         sys.exit(130)
-    except InputError as e:
-        # An .ogg track with no ffmpeg installed, found once a Craig export
-        # is unpacked or a file is first probed.
+    except (InputError, ConfigError) as e:
+        # InputError: an .ogg track with no ffmpeg installed, found once a
+        # Craig export is unpacked or a file is first probed.
+        # ConfigError: config.yaml is missing or bad.
         message = f"error: {e}"
         _progress_events.emit(phase="error", message=message)
         sys.exit(message)

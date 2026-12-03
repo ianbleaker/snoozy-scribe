@@ -41,6 +41,7 @@ from snoozy_scribe.dictation.vocab_state import VocabState
 from snoozy_scribe.server.controller import ServerController
 from snoozy_scribe.server.errors import AudioTooLong, BadAudio, DictationUnavailable
 from snoozy_scribe.server.download import Downloader
+from snoozy_scribe.config import ConfigError
 from snoozy_scribe.settings_store import effective_config
 from snoozy_scribe.transcribe_window import TranscribeWindow
 from snoozy_scribe.vocabulary import (
@@ -661,7 +662,7 @@ class DictateApp(rumps.App):
         """Apply Settings › Dictation choices live. Main thread."""
         try:
             config = effective_config()
-        except SystemExit as e:
+        except ConfigError as e:
             log.warning("settings: ignoring change, config unreadable: %s", e)
             return
         old_models = self._model_choices(self._config)
@@ -812,7 +813,10 @@ def run_once(wav_path: str) -> None:
     from snoozy_scribe.dictation import pipeline
 
     paths.ensure_user_dirs()
-    config = effective_config()
+    try:
+        config = effective_config()
+    except ConfigError as e:
+        sys.exit(f"error: {e}")
     settings = pipeline.load_settings(config)
     vocabs = VocabState(notify=print).current_vocabs()
     audio = np.array(load_audio(wav_path), dtype=np.float32)
@@ -868,11 +872,13 @@ def main() -> None:
         paths.ensure_user_dirs()
         config = effective_config()
         app = DictateApp(config)
-    except (SystemExit, ValueError, OSError) as e:
+    except (ConfigError, ValueError, OSError) as e:
+        # ConfigError: config.yaml is missing or bad.
         # ValueError: a bad or clashing hotkey string in config.yaml.
         # OSError: the Application Support folder couldn't be created or seeded.
-        log.error("%s", e)
-        rumps.alert(title=f"{identity.APP_NAME} can't start", message=str(e))
+        message = f"error: {e}" if isinstance(e, ConfigError) else str(e)
+        log.error("%s", message)
+        rumps.alert(title=f"{identity.APP_NAME} can't start", message=message)
         sys.exit(1)
     app.run()
 
