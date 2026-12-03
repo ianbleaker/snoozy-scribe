@@ -79,12 +79,15 @@ def disabled(endpoint: str) -> JSONResponse:
     return error(403, "endpoint_disabled", models.endpoint_disabled_message(endpoint))
 
 
-def resolve_model(value: object) -> tuple[object, JSONResponse | None]:
+def resolve_model(value: object, remote: bool) -> tuple[object, JSONResponse | None]:
     """Swap a role for its assigned model and check that model is downloaded.
 
     Returns (model to send, error response or None). A non-role value passes
     through unchanged, but if it names a Hub repo it must be cached too: the
-    gateway never lets a request trigger a download.
+    gateway never lets a request trigger a download. A local path is
+    accepted only when `remote` is false, matching scribe_api.read_input's
+    `path` rule: another device must not make the engine load this Mac's
+    folders.
     """
     if not isinstance(value, str):
         return value, None
@@ -96,7 +99,11 @@ def resolve_model(value: object) -> tuple[object, JSONResponse | None]:
             return value, error(503, "role_unassigned", f"No model is assigned to the {value!r} role.")
     else:
         repo = value
-        if "/" not in repo or Path(repo).expanduser().exists():
+        if Path(repo).expanduser().exists():
+            if remote:
+                return value, error(403, "path_not_allowed", "`model` may name a local path only from this Mac.")
+            return value, None
+        if "/" not in repo:
             return value, None
     if models.is_downloading(repo):
         return repo, error(
@@ -237,7 +244,9 @@ def create_app(
                 else:
                     files.append((key, (value.filename, await value.read(), value.content_type)))
             if "model" in data:
-                model, failure = await asyncio.to_thread(resolve_model, data["model"][0])
+                model, failure = await asyncio.to_thread(
+                    resolve_model, data["model"][0], scribe_api.is_remote(request)
+                )
                 if failure:
                     return failure
                 data["model"] = [model]
@@ -252,7 +261,9 @@ def create_app(
                 except ValueError:
                     payload = None
                 if isinstance(payload, dict) and "model" in payload:
-                    model, failure = await asyncio.to_thread(resolve_model, payload["model"])
+                    model, failure = await asyncio.to_thread(
+                        resolve_model, payload["model"], scribe_api.is_remote(request)
+                    )
                     if failure:
                         return failure
                     if model != payload["model"]:
