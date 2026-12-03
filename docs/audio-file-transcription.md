@@ -111,7 +111,7 @@ The prompt is built in (`snoozy_scribe/defaults/prompts/transcript-cleanup.md`).
 The group holds only the per-run inputs, a subset of the CLI's options:
 
 - Audio input — a Craig `.zip` or export folder, an audio file, or a folder of audio files ("File…" or "Folder…"). Leave it blank to pick up the oldest `.zip` in `input_dir`, as the CLI does. The line under it shows what was detected: Craig export, single audio file, or the number of audio files in a folder.
-- Transcribe each file separately (`--separate`) — only for a folder of audio files. While it's on, Output name, Time window and Shared mic are disabled.
+- Transcribe each file separately (`--separate`) — only for a folder of audio files. While it's checked, Output name, Time window and Shared mic are disabled.
 - Output name (`--output-name`)
 - Time window — start and end as `HH:MM:SS` (`--start` / `--end`). Leave both blank to transcribe the whole recording.
 - Shared mic (`--shared-mic`) — several entries separated by `;`

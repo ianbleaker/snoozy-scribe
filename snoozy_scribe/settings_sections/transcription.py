@@ -21,7 +21,7 @@ from snoozy_scribe import cocoa_ui, paths, settings_store
 from snoozy_scribe import models as local_models
 from snoozy_scribe.config import ConfigError, setting, transcription_settings
 from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
-from snoozy_scribe.settings_sections.controls import ON, VocabularyChecklist, set_on, switch
+from snoozy_scribe.settings_sections.controls import ON, VocabularyChecklist, set_on
 from snoozy_scribe.settings_sections.model_picker import ModelPickerRow, ModelStatus, set_warning, warning_line
 from snoozy_scribe.settings_sections.transcribe_run import TranscribeRunGroup
 from snoozy_scribe.settings_sections.transcription_advanced import TranscriptionAdvanced
@@ -175,13 +175,15 @@ class TranscriptionSection:
             self._checks[key] = cocoa_ui.checkbox(
                 title, lambda s, k=key: settings_store.set_override(k, s.state() == ON), t
             )
-        self._laughter = switch(lambda on: settings_store.set_override("collapse_laughter", on), t)
+        self._laughter = cocoa_ui.checkbox(
+            "Collapse group laughter", lambda s: settings_store.set_override("collapse_laughter", s.state() == ON), t
+        )
         rows = [
             output_row,
             input_row,
             cocoa_ui.row("Timestamps", cocoa_ui.stack([self._elapsed, self._clock], vertical=False, spacing=16)),
             *(cocoa_ui.row(box) for box in self._checks.values()),
-            cocoa_ui.row("Collapse group laughter", self._laughter),
+            cocoa_ui.row(self._laughter),
         ]
         return cocoa_ui.group(
             rows,

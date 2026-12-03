@@ -29,7 +29,7 @@ from snoozy_scribe import cocoa_ui
 from snoozy_scribe.audio_input import AUDIO_EXTENSIONS, InputError, InputKind, detect_input
 from snoozy_scribe.config import ConfigError, transcription_settings
 from snoozy_scribe.models import transcription_model
-from snoozy_scribe.settings_sections.controls import ON, set_on, switch
+from snoozy_scribe.settings_sections.controls import ON, set_on
 from snoozy_scribe.settings_sections.model_picker import set_warning, warning_line
 from snoozy_scribe.settings_store import effective_config_or_empty
 from snoozy_scribe.transcribe_runner import TranscribeRun, build_argv, traceback_from
@@ -121,7 +121,7 @@ class TranscribeRunGroup:
             )
         self._detected_row = cocoa_ui.stack([self.detected_label, self._input_warning], spacing=0)
 
-        self.separate_switch = switch(lambda _on: self._apply_input_rules(), t)
+        self.separate_check = cocoa_ui.checkbox("Transcribe each file separately", lambda _s: self._apply_input_rules(), t)
         self.output_entry = _sized_field("Blank = slugified title", FIELD_WIDTH)
         self.start_entry = _sized_field("Start (HH:MM:SS)", TIME_WIDTH)
         self.end_entry = _sized_field("End (HH:MM:SS)", TIME_WIDTH)
@@ -132,7 +132,7 @@ class TranscribeRunGroup:
             [
                 input_row,
                 self._detected_row,
-                cocoa_ui.row("Transcribe each file separately", self.separate_switch),
+                cocoa_ui.row(self.separate_check),
                 cocoa_ui.row("Output name", self.output_entry),
                 cocoa_ui.row("Time window", self.start_entry, cocoa_ui.label("to"), self.end_entry),
                 cocoa_ui.row("Shared mic", self.shared_mic_entry),
@@ -196,7 +196,7 @@ class TranscribeRunGroup:
             self.start_entry,
             self.end_entry,
             self.shared_mic_entry,
-            self.separate_switch,
+            self.separate_check,
             self.speaker_entry,
             self.start_button,
         ):
@@ -238,16 +238,16 @@ class TranscribeRunGroup:
         self._apply_input_rules()
 
     def _separate(self) -> bool:
-        return self._input_kind is InputKind.LOOSE_FOLDER and self.separate_switch.state() == ON
+        return self._input_kind is InputKind.LOOSE_FOLDER and self.separate_check.state() == ON
 
     def _apply_input_rules(self) -> None:
         """Enable only the fields that apply to the detected input."""
         if self._proc is not None:
             return
         if self._input_kind is not InputKind.LOOSE_FOLDER:
-            set_on(self.separate_switch, False)
+            set_on(self.separate_check, False)
         separate = self._separate()
-        self.separate_switch.setEnabled_(self._input_kind is InputKind.LOOSE_FOLDER)
+        self.separate_check.setEnabled_(self._input_kind is InputKind.LOOSE_FOLDER)
         self.speaker_entry.setEnabled_(self._input_kind is InputKind.SINGLE_FILE or separate)
         for widget in (self.output_entry, self.start_entry, self.end_entry, self.shared_mic_entry):
             widget.setEnabled_(not separate)
