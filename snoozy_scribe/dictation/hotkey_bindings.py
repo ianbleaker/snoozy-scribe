@@ -26,6 +26,7 @@ from snoozy_scribe.dictation.hotkeys import (
     parse_binding,
 )
 from snoozy_scribe.dictation.state import load_state, update_state
+from snoozy_scribe.listeners import Listeners
 
 log = logging.getLogger(__name__)
 
@@ -107,7 +108,7 @@ class HotkeyBindings:
         self._can_capture = can_capture
         self._prompt = prompt
         self._notify = notify
-        self._listeners: list[Callable[[], None]] = []
+        self._listeners = Listeners()
         # Bumped per capture, so a superseded capture's result is ignored.
         self._serial = 0
         # The role being captured, or None.
@@ -122,15 +123,13 @@ class HotkeyBindings:
         return self._bindings[role]
 
     def add_listener(self, fn: Callable[[], None]) -> None:
-        self._listeners.append(fn)
+        self._listeners.add(fn)
 
     def remove_listener(self, fn: Callable[[], None]) -> None:
-        if fn in self._listeners:
-            self._listeners.remove(fn)
+        self._listeners.remove(fn)
 
     def _changed(self) -> None:
-        for fn in list(self._listeners):
-            fn()
+        self._listeners.notify()
 
     # --- changing ------------------------------------------------------------
 

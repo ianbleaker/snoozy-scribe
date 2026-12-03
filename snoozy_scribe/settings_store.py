@@ -26,6 +26,7 @@ from pathlib import Path
 from snoozy_scribe import paths
 from snoozy_scribe.config import ConfigError, load_config
 from snoozy_scribe.dictation.state import load_state, update_state
+from snoozy_scribe.listeners import Listeners
 
 log = logging.getLogger(__name__)
 
@@ -33,7 +34,7 @@ KEY = "settings"
 MERGED_SECTIONS = ("dictation", "transcript_cleanup")
 AUTO_LANGUAGE = "auto"
 
-_listeners: list[Callable[[], None]] = []
+_listeners = Listeners()
 
 
 def overrides() -> dict:
@@ -115,14 +116,12 @@ def set_override(key: str, value, section: str | None = None) -> None:
     if section is not None and not target:
         saved.pop(section, None)
     update_state(**{KEY: saved or None})
-    for fn in list(_listeners):
-        fn()
+    _listeners.notify()
 
 
 def add_listener(fn: Callable[[], None]) -> None:
-    _listeners.append(fn)
+    _listeners.add(fn)
 
 
 def remove_listener(fn: Callable[[], None]) -> None:
-    if fn in _listeners:
-        _listeners.remove(fn)
+    _listeners.remove(fn)

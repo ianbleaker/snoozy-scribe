@@ -14,6 +14,7 @@ from collections.abc import Callable
 
 from PyObjCTools.AppHelper import callAfter
 
+from snoozy_scribe.listeners import Listeners
 from snoozy_scribe.server import models
 
 log = logging.getLogger(__name__)
@@ -27,7 +28,7 @@ class ServerController:
         self._notify = notify
         self._dictate = dictate
         self._gateway = None
-        self._listeners: list[Callable[[], None]] = []
+        self._listeners = Listeners()
         # Assigned models' size while the engine runs; measured off the main thread.
         self._running_gb: float | None = None
 
@@ -69,15 +70,13 @@ class ServerController:
         return self._gateway.lan_pin if self.running and self._gateway.lan else None
 
     def add_listener(self, fn: Callable[[], None]) -> None:
-        self._listeners.append(fn)
+        self._listeners.add(fn)
 
     def remove_listener(self, fn: Callable[[], None]) -> None:
-        if fn in self._listeners:
-            self._listeners.remove(fn)
+        self._listeners.remove(fn)
 
     def _changed(self) -> None:
-        for fn in list(self._listeners):
-            fn()
+        self._listeners.notify()
 
     # --- changing ------------------------------------------------------------
 

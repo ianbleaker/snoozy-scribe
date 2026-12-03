@@ -21,6 +21,8 @@ import threading
 import time
 from collections.abc import Callable
 
+from snoozy_scribe.listeners import Listeners
+
 log = logging.getLogger(__name__)
 
 PROGRESS_SECONDS = 0.5
@@ -83,7 +85,7 @@ class Downloader:
     def __init__(self) -> None:
         self._proc: subprocess.Popen | None = None
         self._cancelled = False
-        self._listeners: list[Callable[[], None]] = []
+        self._listeners = Listeners()
         self.active_repo: str | None = None
         self.done = 0
         self.total = 0
@@ -94,15 +96,13 @@ class Downloader:
         return self.done, self.total
 
     def add_listener(self, fn: Callable[[], None]) -> None:
-        self._listeners.append(fn)
+        self._listeners.add(fn)
 
     def remove_listener(self, fn: Callable[[], None]) -> None:
-        if fn in self._listeners:
-            self._listeners.remove(fn)
+        self._listeners.remove(fn)
 
     def _changed(self) -> None:
-        for fn in list(self._listeners):
-            fn()
+        self._listeners.notify()
 
     def start(self, repo: str) -> None:
         from snoozy_scribe.server import models
