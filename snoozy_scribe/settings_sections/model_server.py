@@ -112,7 +112,7 @@ class ModelServerSection:
         )
         self._access.setAutoenablesItems_(False)
         self._status_label = cocoa_ui.label("", secondary=True)
-        self._unload = cocoa_ui.button("Unload Models", lambda _s: self._server.unload(), t)
+        self._unload = cocoa_ui.button("Unload models", lambda _s: self._server.unload(), t)
         self._address = cocoa_ui.label("", secondary=True)
         self._address.setSelectable_(True)
         self._address_more = cocoa_ui.label("", size=11, secondary=True)
