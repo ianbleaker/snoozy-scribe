@@ -1,15 +1,22 @@
-"""The dictation pill: a glass capsule near the bottom of the screen.
+"""The dictation pill and the toasts: glass capsules on their own panels.
 
-The glass is the clear style. Recording shows a glowing level bar with a
+The glass is the clear style. `Overlay` is the dictation pill near the
+bottom centre of the screen: recording shows a glowing level bar with a
 tight centre glow behind it that follows the voice, leaving the rest of the
-glass plain; transcribing shows a slow centre glow; neither has text. The same panel
-shows toasts and prompts at the top right, under the menu bar, where the
-user is looking after using the menu. Styled per the snoozy design
-language's snoozy-scribe section; colours come from AppearanceSettings.
+glass plain; transcribing shows a slow centre glow; neither has text.
 
-A borderless, non-activating panel that ignores the mouse, so it never takes
-focus and the paste still lands in the app being dictated into. All methods
-must be called on the main thread.
+`Toasts` is a separate panel for messages, capture prompts and loading
+notices, in the screen corner AppearanceSettings.toast_position names (top
+right by default, under the menu bar). Both can show at once, so a loading
+notice is visible while the user records. A message lasts MESSAGE_SECONDS, a
+prompt until the next message, a loading notice until its load ends; a
+message or prompt covers a loading notice, which returns when it expires.
+Styled per the snoozy design language's snoozy-scribe section; colours come
+from AppearanceSettings.
+
+Each panel is borderless, non-activating and ignores the mouse, so it never
+takes focus and the paste still lands in the app being dictated into. All
+methods must be called on the main thread.
 """
 
 from __future__ import annotations
@@ -28,8 +35,9 @@ HEIGHT = 40
 RECORDING_WIDTH = 160
 TRANSCRIBING_WIDTH = 120
 BOTTOM_MARGIN = 90
-# Toasts sit under the menu bar's right end, near the app's menu-bar icon.
-TOP_RIGHT_MARGIN = 12
+# Toasts sit this far inside the screen's visible frame (under the menu bar
+# at the top).
+TOAST_MARGIN = 12
 BAR_WIDTH = 96
 BAR_HEIGHT = 6
 TEXT_PADDING = 20
@@ -235,90 +243,67 @@ class Pill:
         )
 
 
-class Overlay:
-    def __init__(self, level: Callable[[], float], settings) -> None:
-        self._level = level
-        # rumps creates NSApplication only in run(); windows need it first.
-        AppKit.NSApplication.sharedApplication()
-        style = AppKit.NSWindowStyleMaskBorderless | AppKit.NSWindowStyleMaskNonactivatingPanel
-        panel = AppKit.NSPanel.alloc().initWithContentRect_styleMask_backing_defer_(
-            AppKit.NSMakeRect(0, 0, RECORDING_WIDTH, HEIGHT), style, AppKit.NSBackingStoreBuffered, False
-        )
-        panel.setLevel_(AppKit.NSFloatingWindowLevel)
-        panel.setIgnoresMouseEvents_(True)
-        panel.setHidesOnDeactivate_(False)
-        panel.setCollectionBehavior_(
-            AppKit.NSWindowCollectionBehaviorCanJoinAllSpaces
-            | AppKit.NSWindowCollectionBehaviorStationary
-            | AppKit.NSWindowCollectionBehaviorFullScreenAuxiliary
-        )
-        panel.setOpaque_(False)
-        panel.setBackgroundColor_(AppKit.NSColor.clearColor())
-        # The glass draws its own edge and shadow.
-        panel.setHasShadow_(False)
+def _floating_panel() -> AppKit.NSPanel:
+    """A borderless, non-activating, mouse-ignoring panel holding a Pill."""
+    # rumps creates NSApplication only in run(); windows need it first.
+    AppKit.NSApplication.sharedApplication()
+    style = AppKit.NSWindowStyleMaskBorderless | AppKit.NSWindowStyleMaskNonactivatingPanel
+    panel = AppKit.NSPanel.alloc().initWithContentRect_styleMask_backing_defer_(
+        AppKit.NSMakeRect(0, 0, RECORDING_WIDTH, HEIGHT), style, AppKit.NSBackingStoreBuffered, False
+    )
+    panel.setLevel_(AppKit.NSFloatingWindowLevel)
+    panel.setIgnoresMouseEvents_(True)
+    panel.setHidesOnDeactivate_(False)
+    panel.setCollectionBehavior_(
+        AppKit.NSWindowCollectionBehaviorCanJoinAllSpaces
+        | AppKit.NSWindowCollectionBehaviorStationary
+        | AppKit.NSWindowCollectionBehaviorFullScreenAuxiliary
+    )
+    panel.setOpaque_(False)
+    panel.setBackgroundColor_(AppKit.NSColor.clearColor())
+    # The glass draws its own edge and shadow.
+    panel.setHasShadow_(False)
+    return panel
 
+
+class _PillPanel:
+    """A floating panel holding one Pill, restyled when appearance changes."""
+
+    def __init__(self, settings) -> None:
+        self._settings = settings
+        self._panel = _floating_panel()
         self._pill = Pill(settings)
-        self._pill.view.setFrame_(panel.contentView().bounds())
-        panel.contentView().addSubview_(self._pill.view)
-        settings.add_listener(self._restyle)
+        self._pill.view.setFrame_(self._panel.contentView().bounds())
+        self._panel.contentView().addSubview_(self._pill.view)
+        settings.add_listener(self._appearance_changed)
 
-        self._panel = panel
-        self._timer = rumps.Timer(lambda _t: self._pill.set_level(self._level() * LEVEL_GAIN), 0.05)
-        # Toast expiry via callLater: a rumps.Timer fires as soon as it starts.
-        # Bumping the serial cancels a pending expiry.
-        self._message_serial = 0
-        self._message_showing = False
-
-    def _restyle(self) -> None:
+    def _appearance_changed(self) -> None:
         self._pill.restyle()
 
     def _size(self, width: float) -> None:
         self._panel.setContentSize_((width, HEIGHT))
         self._pill.layout(width)
 
-    def _place(self, top_right: bool = False) -> None:
+
+class Overlay(_PillPanel):
+    """The dictation pill: recording and transcribing, bottom centre."""
+
+    def __init__(self, level: Callable[[], float], settings) -> None:
+        super().__init__(settings)
+        self._level = level
+        self._timer = rumps.Timer(lambda _t: self._pill.set_level(self._level() * LEVEL_GAIN), 0.05)
+
+    def _place(self) -> None:
         screen = AppKit.NSScreen.mainScreen()
         if screen is None:
             return
         frame = screen.visibleFrame()
         size = self._panel.frame().size
-        if top_right:
-            x = frame.origin.x + frame.size.width - size.width - TOP_RIGHT_MARGIN
-            y = frame.origin.y + frame.size.height - size.height - TOP_RIGHT_MARGIN
-        else:
-            x = frame.origin.x + (frame.size.width - size.width) / 2
-            y = frame.origin.y + BOTTOM_MARGIN
+        x = frame.origin.x + (frame.size.width - size.width) / 2
+        y = frame.origin.y + BOTTOM_MARGIN
         self._panel.setFrameOrigin_((x, y))
 
-    def _end_message(self) -> None:
-        self._message_serial += 1
-        self._message_showing = False
-
-    def _message_expired(self, serial: int) -> None:
-        if serial == self._message_serial:
-            self.hide()
-
-    def _show_text(self, text: str) -> None:
-        self._end_message()
-        self._size(self._pill.show_text(text))
-        self._place(top_right=True)
-        self._panel.orderFrontRegardless()
-
-    def show_message(self, text: str) -> None:
-        """Show `text` briefly, like a toast. Recording or transcribing replaces it."""
-        if self._timer.is_alive():
-            return  # don't cover the recording meter
-        self._show_text(text)
-        self._message_showing = True
-        callLater(MESSAGE_SECONDS, self._message_expired, self._message_serial)
-
-    def show_prompt(self, text: str) -> None:
-        """Show `text` until the next message or hide(), e.g. while waiting for a key."""
-        if not self._timer.is_alive():
-            self._show_text(text)
-
     def show_recording(self) -> None:
-        self._end_message()
         self._size(self._pill.show_recording())
         self._place()
         self._panel.orderFrontRegardless()
@@ -327,18 +312,91 @@ class Overlay:
 
     def show_transcribing(self) -> None:
         self._timer.stop()
-        self._end_message()
         self._size(self._pill.show_transcribing())
         self._place()
         self._panel.orderFrontRegardless()
 
-    def hide_status(self) -> None:
-        """Hide the recording/transcribing pill, but let a toast finish."""
-        if not self._message_showing:
-            self.hide()
-
     def hide(self) -> None:
         self._timer.stop()
-        self._end_message()
+        self._pill.mode = None
+        self._panel.orderOut_(None)
+
+
+class Toasts(_PillPanel):
+    """Messages, prompts and loading notices, at the chosen screen corner."""
+
+    def __init__(self, settings) -> None:
+        super().__init__(settings)
+        # Message expiry via callLater: a rumps.Timer fires as soon as it
+        # starts. Bumping the serial cancels a pending expiry.
+        self._serial = 0
+        # What the panel shows: None (hidden), "message", "prompt" or "loading".
+        self._owner: str | None = None
+        # Active loads, kind -> text, oldest first.
+        self._loads: dict[str, str] = {}
+
+    def _appearance_changed(self) -> None:
+        super()._appearance_changed()
+        if self._owner is not None:
+            self._place()
+
+    def _place(self) -> None:
+        screen = AppKit.NSScreen.mainScreen()
+        if screen is None:
+            return
+        frame = screen.visibleFrame()
+        size = self._panel.frame().size
+        position = self._settings.toast_position
+        if position.endswith("left"):
+            x = frame.origin.x + TOAST_MARGIN
+        else:
+            x = frame.origin.x + frame.size.width - size.width - TOAST_MARGIN
+        if position.startswith("bottom"):
+            y = frame.origin.y + TOAST_MARGIN
+        else:
+            y = frame.origin.y + frame.size.height - size.height - TOAST_MARGIN
+        self._panel.setFrameOrigin_((x, y))
+
+    def _show_text(self, text: str, owner: str) -> None:
+        self._serial += 1
+        self._owner = owner
+        self._size(self._pill.show_text(text))
+        self._place()
+        self._panel.orderFrontRegardless()
+
+    def _settle(self) -> None:
+        """Show the newest active load's text, or hide when there is none."""
+        if self._loads:
+            self._show_text(next(reversed(self._loads.values())), "loading")
+        else:
+            self.hide()
+
+    def _message_expired(self, serial: int) -> None:
+        if serial == self._serial:
+            self._settle()
+
+    def show_message(self, text: str) -> None:
+        """Show `text` briefly, like a toast."""
+        self._show_text(text, "message")
+        callLater(MESSAGE_SECONDS, self._message_expired, self._serial)
+
+    def show_prompt(self, text: str) -> None:
+        """Show `text` until the next message or hide(), e.g. while waiting for a key."""
+        self._show_text(text, "prompt")
+
+    def show_loading(self, kind: str, text: str) -> None:
+        """Show `text` until end_loading(kind); a message or prompt covers it."""
+        self._loads.pop(kind, None)
+        self._loads[kind] = text
+        if self._owner in (None, "loading"):
+            self._show_text(text, "loading")
+
+    def end_loading(self, kind: str) -> None:
+        if self._loads.pop(kind, None) is not None and self._owner == "loading":
+            self._settle()
+
+    def hide(self) -> None:
+        self._serial += 1
+        self._owner = None
         self._pill.mode = None
         self._panel.orderOut_(None)
