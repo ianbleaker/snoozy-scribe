@@ -14,9 +14,6 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 
-from huggingface_hub import snapshot_download
-from tqdm.std import tqdm
-
 from snoozy_scribe import paths
 from snoozy_scribe.config import setting
 from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
@@ -144,6 +141,8 @@ def model_is_complete(model_repo: str, model_dir: Path) -> bool:
 def _dry_run_files(repo: str, cache: Path | str | None) -> list:
     """snapshot_download's dry run for `repo`: one entry per file, with
     `file_size` and `is_cached`. Asks the network; raises on error."""
+    from huggingface_hub import snapshot_download
+
     return snapshot_download(repo, cache_dir=cache, dry_run=True)
 
 
@@ -168,7 +167,7 @@ def check_disk_space(needed: int, path: Path) -> None:
 RECONSTRUCT_BAR = "huggingface_hub.snapshot_download"
 
 
-def progress_tqdm(on_progress: Callable[[int, int], None], *, bar: str) -> type[tqdm]:
+def progress_tqdm(on_progress: Callable[[int, int], None], *, bar: str) -> type:
     """A silent tqdm class for snapshot_download's `tqdm_class`.
 
     snapshot_download creates two byte bars from it: the network transfer bar
@@ -184,7 +183,7 @@ def progress_tqdm(on_progress: Callable[[int, int], None], *, bar: str) -> type[
     tqdm base, which is passed bar names).
     """
     if bar == "written":
-        base = tqdm
+        from tqdm.std import tqdm as base
     elif bar == "reconstruct":
         from huggingface_hub.utils import tqdm as base
     else:
@@ -236,5 +235,7 @@ def resolve_model_path(
         return found
     if on_download is not None:
         on_download()
+    from huggingface_hub import snapshot_download
+
     kwargs = {"tqdm_class": progress_tqdm(on_progress, bar="written")} if on_progress is not None else {}
     return Path(snapshot_download(repo_id=model_repo, cache_dir=str(cache_dir()[0]), **kwargs))
