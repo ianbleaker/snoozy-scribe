@@ -41,6 +41,7 @@ from snoozy_scribe.dictation.vocab_state import VocabState
 from snoozy_scribe.server.controller import ServerController
 from snoozy_scribe.server.errors import AudioTooLong, BadAudio, DictationUnavailable
 from snoozy_scribe.server.download import Downloader
+from snoozy_scribe.config import ConfigError, setting
 from snoozy_scribe.settings_store import effective_config
 from snoozy_scribe.transcribe_window import TranscribeWindow
 from snoozy_scribe.vocabulary import (
@@ -195,11 +196,11 @@ class DictateApp(rumps.App):
         self._models = "unloaded"
         self._settings = None
         self._cleaner = None
-        self._idle_seconds = 60 * float(dictation.get("idle_minutes", 15))
-        self._app_context = bool(dictation.get("app_context", True))
+        self._idle_seconds = 60 * float(setting(config, "idle_minutes", "dictation"))
+        self._app_context = bool(setting(config, "app_context", "dictation"))
         self._context: dict | None = None
         # Newest first: dicts with raw, clean, used_fallback. Memory only.
-        self._history: deque[dict] = deque(maxlen=int(dictation.get("history_size", 20)))
+        self._history: deque[dict] = deque(maxlen=int(setting(config, "history_size", "dictation")))
         self._history_serial = 0
         # Control thread only: None, "hold" or "toggle".
         self._mode: str | None = None
@@ -649,27 +650,22 @@ class DictateApp(rumps.App):
     @staticmethod
     def _model_choices(config: dict) -> tuple:
         """What decides which models dictation loads."""
-        dictation = config.get("dictation") or {}
-        return (
-            dictation.get("whisper_model") or config.get("whisper_model"),
-            bool(dictation.get("cleanup", True)),
-            dictation.get("cleanup_model"),
-            config.get("language"),
-        )
+        from snoozy_scribe.models import dictation_models
+
+        return (*dictation_models(config), config.get("language"))
 
     def _settings_changed(self) -> None:
         """Apply Settings › Dictation choices live. Main thread."""
         try:
             config = effective_config()
-        except SystemExit as e:
+        except ConfigError as e:
             log.warning("settings: ignoring change, config unreadable: %s", e)
             return
         old_models = self._model_choices(self._config)
         self._config = config
-        dictation = config.get("dictation") or {}
-        self._idle_seconds = 60 * float(dictation.get("idle_minutes", 15))
-        self._app_context = bool(dictation.get("app_context", True))
-        size = int(dictation.get("history_size", 20))
+        self._idle_seconds = 60 * float(setting(config, "idle_minutes", "dictation"))
+        self._app_context = bool(setting(config, "app_context", "dictation"))
+        size = int(setting(config, "history_size", "dictation"))
         if size != self._history.maxlen:
             self._history = deque(self._history, maxlen=size)
             self._rebuild_history()
@@ -750,13 +746,13 @@ class DictateApp(rumps.App):
                     AudioTooLong(f"The clip is {seconds:.0f} s long; dictation takes up to {API_MAX_SECONDS} s.")
                 )
                 return
-            vocabs = self._vocab.current_vocabs()
-            raw = pipeline.transcribe_clip(audio, vocabs, self._settings)
-            clean, used_fallback = raw, False
-            if cleanup and self._cleaner is not None and raw:
-                clean, used_fallback = self._cleaner.clean(
-                    raw, list(merge_vocabularies(vocabs)), context_line(context)
-                )
+            raw, clean, used_fallback = pipeline.transcribe_and_clean(
+                audio,
+                self._vocab.current_vocabs(),
+                self._settings,
+                self._cleaner if cleanup else None,
+                context_line(context),
+            )
         except Exception as e:
             log.exception("api dictation failed")
             future.set_exception(e)
@@ -778,13 +774,9 @@ class DictateApp(rumps.App):
     def _process(self, audio, context: dict | None) -> None:
         from snoozy_scribe.dictation import pipeline
 
-        vocabs = self._vocab.current_vocabs()
-        raw = pipeline.transcribe_clip(audio, vocabs, self._settings)
-        clean, used_fallback = raw, False
-        if self._cleaner is not None and raw:
-            clean, used_fallback = self._cleaner.clean(
-                raw, list(merge_vocabularies(vocabs)), context_line(context)
-            )
+        raw, clean, used_fallback = pipeline.transcribe_and_clean(
+            audio, self._vocab.current_vocabs(), self._settings, self._cleaner, context_line(context)
+        )
         # The app only: the window title can be an email subject or a document name.
         log.info(
             "dictated %.1fs into %s, fallback=%s",
@@ -804,35 +796,31 @@ class DictateApp(rumps.App):
 
 def run_once(wav_path: str) -> None:
     """Run the dictation pipeline on a file with no UI, for testing."""
-    import numpy as np
-
-    from snoozy_scribe import whisper_stubs  # noqa: F401  (must precede mlx_whisper)
-    from mlx_whisper.audio import load_audio
-
+    # pipeline imports whisper_stubs before mlx_whisper.
     from snoozy_scribe.dictation import pipeline
 
     paths.ensure_user_dirs()
-    config = effective_config()
+    try:
+        config = effective_config()
+    except ConfigError as e:
+        sys.exit(f"error: {e}")
     settings = pipeline.load_settings(config)
     vocabs = VocabState(notify=print).current_vocabs()
-    audio = np.array(load_audio(wav_path), dtype=np.float32)
-    raw = pipeline.transcribe_clip(audio, vocabs, settings)
-    print(f"RAW: {raw}")
+    audio = pipeline.decode_audio_file(Path(wav_path))
     cleaner = load_cleaner(config)
+    raw, clean, used_fallback = pipeline.transcribe_and_clean(audio, vocabs, settings, cleaner)
+    print(f"RAW: {raw}")
     if cleaner is not None:
-        clean, used_fallback = cleaner.clean(raw, list(merge_vocabularies(vocabs)))
         print(f"CLEAN: {clean}" + ("  (fallback used)" if used_fallback else ""))
 
 
 def load_cleaner(config: dict):
     """The cleanup model, or None when `dictation.cleanup` is false."""
-    from snoozy_scribe.dictation.cleanup import DEFAULT_CLEANUP_MODEL, Cleaner
-    from snoozy_scribe.models import resolve_model_path
+    from snoozy_scribe.dictation.cleanup import Cleaner
+    from snoozy_scribe.models import dictation_models, resolve_model_path
 
-    dictation = config.get("dictation") or {}
-    if not dictation.get("cleanup", True):
-        return None
-    return Cleaner(resolve_model_path(dictation.get("cleanup_model", DEFAULT_CLEANUP_MODEL)))
+    repo = dictation_models(config)[1]
+    return None if repo is None else Cleaner(resolve_model_path(repo))
 
 
 def main() -> None:
@@ -868,11 +856,13 @@ def main() -> None:
         paths.ensure_user_dirs()
         config = effective_config()
         app = DictateApp(config)
-    except (SystemExit, ValueError, OSError) as e:
+    except (ConfigError, ValueError, OSError) as e:
+        # ConfigError: config.yaml is missing or bad.
         # ValueError: a bad or clashing hotkey string in config.yaml.
         # OSError: the Application Support folder couldn't be created or seeded.
-        log.error("%s", e)
-        rumps.alert(title=f"{identity.APP_NAME} can't start", message=str(e))
+        message = f"error: {e}" if isinstance(e, ConfigError) else str(e)
+        log.error("%s", message)
+        rumps.alert(title=f"{identity.APP_NAME} can't start", message=message)
         sys.exit(1)
     app.run()
 

@@ -24,6 +24,7 @@ from pathlib import Path
 
 from snoozy_scribe import identity, paths
 from snoozy_scribe.server import models
+from snoozy_scribe.sysutil import format_gb, stop_process
 
 log = logging.getLogger(__name__)
 
@@ -43,10 +44,9 @@ class EngineStartError(Exception):
 
 class MemoryGuardError(Exception):
     def __init__(self, total: int, ram: int, repos: list[str]) -> None:
-        gb = lambda n: f"{n / 1024**3:.1f} GB"  # noqa: E731
         message = (
-            f"The assigned models need {gb(total)}, more than {int(models.MEMORY_LIMIT * 100)}% "
-            f"of this Mac's {gb(ram)} of memory ({', '.join(repos)}). Assign smaller models, "
+            f"The assigned models need {format_gb(total)}, more than {int(models.MEMORY_LIMIT * 100)}% "
+            f"of this Mac's {format_gb(ram)} of memory ({', '.join(repos)}). Assign smaller models, "
             "or set server.allow_over_memory: true in config.yaml."
         )
         super().__init__(message)
@@ -163,7 +163,7 @@ class Engine:
             if proc is not None and proc.poll() is None and self._base_url and self._state == "running":
                 return self._base_url
             if proc is not None:
-                self._terminate(proc)
+                stop_process(proc, STOP_GRACE_SECONDS)
             self._check_memory()
             self._set_state("starting")
             try:
@@ -228,7 +228,7 @@ class Engine:
             if _healthy(base_url):
                 break
             if time.monotonic() > deadline:
-                self._terminate(proc)
+                stop_process(proc, STOP_GRACE_SECONDS)
                 raise EngineStartError(f"The model engine didn't start within {int(timeout)} s. See {LOG_PATH}.")
             time.sleep(HEALTH_INTERVAL)
 
@@ -268,22 +268,13 @@ class Engine:
 
     # -- stop ------------------------------------------------------------
 
-    def _terminate(self, proc: subprocess.Popen) -> None:
-        if proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.wait(STOP_GRACE_SECONDS)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
-
     def stop(self) -> None:
         """Stop the engine (terminate, then kill after 5 s). Safe to call anytime."""
         proc = self._proc
         self._proc = None
         self._base_url = None
         if proc is not None:
-            self._terminate(proc)
+            stop_process(proc, STOP_GRACE_SECONDS)
             log.info("model server: engine stopped")
         self._set_state("stopped")
 

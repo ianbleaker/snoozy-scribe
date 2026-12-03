@@ -16,6 +16,7 @@ from collections.abc import Callable
 import AppKit
 
 from snoozy_scribe.dictation.state import load_state, update_state
+from snoozy_scribe.listeners import Listeners
 
 THEMES = ("system", "light", "dark")
 COLOR_IDS = ("accent", "pink", "red", "orange", "mint", "sky", "graphite")
@@ -56,7 +57,7 @@ class AppearanceSettings:
     """Reads the saved choices and applies the theme at once."""
 
     def __init__(self) -> None:
-        self._listeners: list[Callable[[], None]] = []
+        self._listeners = Listeners()
         saved = load_state().get("appearance")
         saved = saved if isinstance(saved, dict) else {}
         self._values = {key: saved[key] if _valid(key, saved.get(key)) else default for key, default in DEFAULTS.items()}
@@ -69,11 +70,10 @@ class AppearanceSettings:
         raise AttributeError(key)
 
     def add_listener(self, fn: Callable[[], None]) -> None:
-        self._listeners.append(fn)
+        self._listeners.add(fn)
 
     def remove_listener(self, fn: Callable[[], None]) -> None:
-        if fn in self._listeners:
-            self._listeners.remove(fn)
+        self._listeners.remove(fn)
 
     def set(self, **changes) -> None:
         for key, value in changes.items():
@@ -85,8 +85,7 @@ class AppearanceSettings:
         saved.update(changes)
         update_state(appearance=saved)
         self._apply()
-        for fn in list(self._listeners):
-            fn()
+        self._listeners.notify()
 
     def _apply(self) -> None:
         name = {"light": AppKit.NSAppearanceNameAqua, "dark": AppKit.NSAppearanceNameDarkAqua}.get(self._values["theme"])

@@ -16,10 +16,9 @@ from pathlib import Path
 import tqdm
 import yaml
 
+from snoozy_scribe.config import DEFAULTS
 from snoozy_scribe.local_llm import LocalLLM, _words, load_prompt, prompt_source, word_similarity
 
-DEFAULT_CHUNK_LINES = 30
-DEFAULT_MIN_SIMILARITY = 0.8
 DEFAULT_MAX_DROP_WORDS = 6
 
 # Same literal as transcribe.py's LAUGHTER_MARKER; not imported, since that
@@ -149,8 +148,8 @@ def clean_transcript(
     llm: LocalLLM,
     path: Path,
     model: str,
-    chunk_lines: int = DEFAULT_CHUNK_LINES,
-    min_similarity: float = DEFAULT_MIN_SIMILARITY,
+    chunk_lines: int = DEFAULTS["transcript_cleanup"]["chunk_lines"],
+    min_similarity: float = DEFAULTS["transcript_cleanup"]["min_similarity"],
     max_drop_words: int = DEFAULT_MAX_DROP_WORDS,
 ) -> dict:
     """Clean `path`, write the `-cleaned.md` and `.changes.md` files next to

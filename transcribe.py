@@ -43,6 +43,7 @@ from mlx_whisper.tokenizer import LANGUAGES
 from snoozy_scribe import identity, paths, silero
 from snoozy_scribe.audio_decode import SAMPLE_RATE, av_decode_mono16k, av_open, decode_mono16k, uses_ffmpeg
 from snoozy_scribe.audio_input import AUDIO_EXTENSIONS, InputError, InputKind, detect_input
+from snoozy_scribe.config import DEFAULTS, ConfigError, transcription_settings
 from snoozy_scribe.settings_store import effective_config
 from snoozy_scribe.models import resolve_model_path
 from snoozy_scribe.transcribe_runner import PROGRESS_EVENT_PREFIX
@@ -61,8 +62,6 @@ from snoozy_scribe.vocabulary import (
     vocabulary_path,
 )
 
-VAD_SAMPLE_RATE = 16000
-assert VAD_SAMPLE_RATE == SAMPLE_RATE, "VAD and the shared decoder must agree on the sample rate"
 
 # Arbitrary fixed epoch used as merge_tracks()'s timestamp base in "elapsed"
 # timestamp mode, so the first segment lands at 00:00:00 instead of the real
@@ -649,7 +648,7 @@ def crop_track(audio_path: Path, start: float, length: float, dest_dir: Path, us
         with wave.open(str(dest_path), "wb") as out:
             out.setnchannels(1)
             out.setsampwidth(2)
-            out.setframerate(VAD_SAMPLE_RATE)
+            out.setframerate(SAMPLE_RATE)
             out.writeframes(pcm.tobytes())
         return dest_path
     cmd = [
@@ -667,7 +666,7 @@ def crop_track(audio_path: Path, start: float, length: float, dest_dir: Path, us
     return dest_path
 
 
-# 10ms frames at VAD_SAMPLE_RATE; dedup_bleed() converts seconds to frame
+# 10ms frames at SAMPLE_RATE; dedup_bleed() converts seconds to frame
 # indices as `int(seconds * 100)`.
 ENVELOPE_FRAME_SAMPLES = 160
 
@@ -717,7 +716,7 @@ def detect_speech_regions(
     for entry in timestamps:
         regions.append(entry["start"])
         regions.append(entry["end"])
-    duration = len(wav) / VAD_SAMPLE_RATE
+    duration = len(wav) / SAMPLE_RATE
     return regions, duration, compute_envelope(wav)
 
 
@@ -733,7 +732,7 @@ def speech_frames(regions: list[float]) -> int:
     -> mel frames) so this estimate and mlx_whisper's reported frame count
     for each region agree exactly.
     """
-    samples = [round(ts * VAD_SAMPLE_RATE) for ts in regions]
+    samples = [round(ts * SAMPLE_RATE) for ts in regions]
     return sum(
         (end - start) // HOP_LENGTH for start, end in zip(samples[::2], samples[1::2])
     )
@@ -879,7 +878,7 @@ def transcribe_track(
         for start, end in regions[regions_done:]:
             if cancelled is not None and cancelled.is_set():
                 raise TranscriptionCancelled()
-            region_audio = audio[round(start * VAD_SAMPLE_RATE):round(end * VAD_SAMPLE_RATE)]
+            region_audio = audio[round(start * SAMPLE_RATE):round(end * SAMPLE_RATE)]
             result = mlx_whisper.transcribe(
                 region_audio,
                 path_or_hf_repo=str(model_path),
@@ -2673,9 +2672,13 @@ def main() -> None:
         return
     if not args.model and "whisper_model" not in config:
         sys.exit(f"error: whisper_model is missing from {args.config} and --model wasn't passed")
+    try:
+        shared = transcription_settings(config)
+    except ConfigError as e:
+        sys.exit(f"error: {e}")
 
-    model_repo = args.model or config.get("whisper_model")
-    language = args.language or config.get("language")
+    model_repo = args.model or shared.whisper_model
+    language = args.language or shared.language
     if language is not None and language not in LANGUAGES:
         sys.exit(f"error: unknown language code '{language}'")
     compression_ratio_threshold = (
@@ -2689,14 +2692,14 @@ def main() -> None:
         else config.get("logprob_threshold", LOGPROB_THRESHOLD)
     )
     best_of = args.best_of if args.best_of is not None else config.get("best_of")
-    input_dir = paths.resolve(config.get("input_dir", paths.DEFAULT_INPUT_DIR))
-    output_dir = paths.resolve(config.get("output_dir", paths.DEFAULT_OUTPUT_DIR))
+    input_dir = shared.input_dir
+    output_dir = shared.output_dir
     partial_max_age_days = _config_number(config, "partial_max_age_days", 30)
     if partial_max_age_days < 0:
         sys.exit(f"error: config `partial_max_age_days` must be 0 or more, got {partial_max_age_days!r}")
     speaker_map = config.get("speaker_map") or {}
-    vad_min_silence_ms = _config_number(config, "vad_min_silence_ms", 800)
-    vad_min_speech_ms = _config_number(config, "vad_min_speech_ms", 250)
+    vad_min_silence_ms = _config_number(config, "vad_min_silence_ms", DEFAULTS["vad_min_silence_ms"])
+    vad_min_speech_ms = _config_number(config, "vad_min_speech_ms", DEFAULTS["vad_min_speech_ms"])
     merge_gap_ms = _config_number(config, "merge_gap_ms", 2000)
     timestamp_format = config.get("timestamp_format", "%H:%M:%S")
     line_format = config.get("line_format", "[{timestamp}] {speaker}: {text}")
@@ -2722,12 +2725,12 @@ def main() -> None:
     show_inaudible_placeholders = (
         args.show_inaudible
         if args.show_inaudible is not None
-        else config.get("show_inaudible_placeholders", False)
+        else shared.show_inaudible_placeholders
     )
     show_bleed_markers = (
         args.show_bleed_markers
         if args.show_bleed_markers is not None
-        else config.get("show_bleed_markers", False)
+        else shared.show_bleed_markers
     )
     bleed_thresholds = {
         key: _config_number(config, key, default)
@@ -2738,9 +2741,7 @@ def main() -> None:
             ("bleed_max_offset_s", 2),
         )
     }
-    timestamp_mode = config.get("timestamp_mode", "elapsed")
-    if timestamp_mode not in ("clock", "elapsed"):
-        sys.exit(f"error: config `timestamp_mode` must be 'clock' or 'elapsed', got {timestamp_mode!r}")
+    timestamp_mode = shared.timestamp_mode
     if args.elapsed_timestamps is not None:
         timestamp_mode = "elapsed" if args.elapsed_timestamps else "clock"
 
@@ -2893,9 +2894,10 @@ if __name__ == "__main__":
         print(message)
         _progress_events.emit(phase="error", message=message)
         sys.exit(130)
-    except InputError as e:
-        # An .ogg track with no ffmpeg installed, found once a Craig export
-        # is unpacked or a file is first probed.
+    except (InputError, ConfigError) as e:
+        # InputError: an .ogg track with no ffmpeg installed, found once a
+        # Craig export is unpacked or a file is first probed.
+        # ConfigError: config.yaml is missing or bad.
         message = f"error: {e}"
         _progress_events.emit(phase="error", message=message)
         sys.exit(message)

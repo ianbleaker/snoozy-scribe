@@ -23,10 +23,10 @@ from snoozy_scribe import cocoa_ui, paths, settings_store
 from snoozy_scribe import models as local_models
 from snoozy_scribe.dictation.appearance import THEMES, AppearanceSettings
 from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
-from snoozy_scribe.dictation.state import update_state
 from snoozy_scribe.login_item import login_item_enabled, set_login_item
 from snoozy_scribe.server import models
 from snoozy_scribe.server.controller import ServerController
+from snoozy_scribe.sysutil import folder_bytes
 from snoozy_scribe.settings_sections.model_picker import (
     ModelStatus,
     fill,
@@ -56,22 +56,9 @@ def _show_in_finder(directory) -> None:
     AppKit.NSWorkspace.sharedWorkspace().activateFileViewerSelectingURLs_([url])
 
 
-def _folder_bytes(folder) -> int:
-    """Bytes under `folder` (worker thread)."""
-    total = 0
-    for f in folder.rglob("*"):
-        try:
-            if f.is_file() and not f.is_symlink():
-                total += f.stat().st_size
-        except OSError:
-            pass
-    return total
-
-
 def model_users() -> dict[str, list[str]]:
     """Repo -> what uses it, from the effective config and the server roles."""
     config = settings_store.effective_config_or_empty()
-    dictation = config.get("dictation") if isinstance(config.get("dictation"), dict) else {}
     cleanup = config.get("transcript_cleanup") if isinstance(config.get("transcript_cleanup"), dict) else {}
     users: dict[str, list[str]] = {}
 
@@ -79,10 +66,10 @@ def model_users() -> dict[str, list[str]]:
         if repo:
             users.setdefault(str(repo), []).append(label)
 
-    add(dictation.get("whisper_model") or config.get("whisper_model"), "Dictation")
-    if dictation.get("cleanup", True):
-        add(dictation.get("cleanup_model", DEFAULT_CLEANUP_MODEL), "Dictation cleanup")
-    add(config.get("whisper_model"), "Transcription")
+    dictation_whisper, dictation_cleanup = local_models.dictation_models(config)
+    add(dictation_whisper, "Dictation")
+    add(dictation_cleanup, "Dictation cleanup")
+    add(local_models.transcription_model(config), "Transcription")
     add(cleanup.get("model", DEFAULT_CLEANUP_MODEL), "Transcript cleanup")
     for role in models.ROLES:
         add(models.assigned(role), ROLE_LABELS[role])
@@ -281,7 +268,7 @@ class GeneralSection:
             return
 
         def work() -> None:
-            size = _folder_bytes(local_models.legacy_model_dir())
+            size = folder_bytes(local_models.legacy_model_dir())
             callAfter(self._legacy_measured, size)
 
         threading.Thread(target=work, name="legacy-size", daemon=True).start()
@@ -342,18 +329,19 @@ class GeneralSection:
             AppKit.NSApp.activateIgnoringOtherApps_(True)
             cocoa_ui.alert(f"Couldn't delete {short(repo)}", error)
 
-        saved = models.server_state()
-        added = saved.get("added")
-        if isinstance(added, dict):
-            for role, repos in list(added.items()):
-                if isinstance(repos, list):
-                    added[role] = [r for r in repos if r != repo]
-        assigned = saved.get("models")
-        if isinstance(assigned, dict):
-            for role in assigned_roles:
-                if repo != models.default_model(role):
-                    assigned.pop(role, None)
-        update_state(server=saved)
+        def change(saved: dict) -> None:
+            added = saved.get("added")
+            if isinstance(added, dict):
+                for role, repos in list(added.items()):
+                    if isinstance(repos, list):
+                        added[role] = [r for r in repos if r != repo]
+            assigned = saved.get("models")
+            if isinstance(assigned, dict):
+                for role in assigned_roles:
+                    if repo != models.default_model(role):
+                        assigned.pop(role, None)
+
+        models.update_server_state(change)
         self._status.forget(repo)
         self._status.rescan()
 

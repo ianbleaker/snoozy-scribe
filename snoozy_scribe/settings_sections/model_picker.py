@@ -24,8 +24,10 @@ from PyObjCTools.AppHelper import callAfter
 
 from snoozy_scribe import cocoa_ui
 from snoozy_scribe import models as local_models
+from snoozy_scribe.listeners import Listeners
 from snoozy_scribe.server import models
 from snoozy_scribe.server.download import Downloader
+from snoozy_scribe.sysutil import format_gb
 
 log = logging.getLogger(__name__)
 
@@ -39,7 +41,7 @@ def size_text(n: int | None) -> str:
         return "size unknown"
     if n < 1024**3:
         return f"{n / 1024**2:.0f} MB"
-    return f"{n / 1024**3:.1f} GB"
+    return format_gb(n)
 
 
 def short(repo: str) -> str:
@@ -80,7 +82,7 @@ class ModelStatus:
         self._fetching: set[str] = set()
         self._serial = 0
         self._watchers: list[Callable[[], list[str]]] = []
-        self._listeners: list[Callable[[], None]] = []
+        self._listeners = Listeners()
         self._last_active: str | None = None
         downloader.add_listener(self._download_changed)
 
@@ -89,15 +91,13 @@ class ModelStatus:
         self._watchers.append(wanted)
 
     def add_listener(self, fn: Callable[[], None]) -> None:
-        self._listeners.append(fn)
+        self._listeners.add(fn)
 
     def remove_listener(self, fn: Callable[[], None]) -> None:
-        if fn in self._listeners:
-            self._listeners.remove(fn)
+        self._listeners.remove(fn)
 
     def _changed(self) -> None:
-        for fn in list(self._listeners):
-            fn()
+        self._listeners.notify()
 
     # --- queries (main thread) -------------------------------------------------
 
@@ -316,7 +316,7 @@ class ModelPickerRow:
         elif downloading:
             done, total = status.downloader.progress
             self.progress.setDoubleValue_(done / total if total else 0)
-            state = f"{done / 1024**3:.1f} of {total / 1024**3:.1f} GB" if total else "Starting…"
+            state = f"{format_gb(done)} of {format_gb(total)}" if total else "Starting…"
         elif status.in_legacy_folder(current):
             state = "✓ Downloaded (old folder)"
         elif downloaded:

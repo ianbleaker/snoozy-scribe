@@ -18,6 +18,7 @@ import objc
 
 from snoozy_scribe import cocoa_ui, settings_store
 from snoozy_scribe import models as local_models
+from snoozy_scribe.config import setting
 from snoozy_scribe.dictation import appearance as appearance_mod
 from snoozy_scribe.dictation.appearance import COLOR_IDS, AppearanceSettings
 from snoozy_scribe.dictation.cleanup import open_prompt_override
@@ -79,6 +80,11 @@ def _dictation(key: str, default=None):
     return settings_store.get(key, SECTION, default)
 
 
+def _dictation_setting(key: str):
+    """An effective dictation value, else its config.DEFAULTS entry."""
+    return setting(settings_store.effective_config_or_empty(), key, SECTION)
+
+
 def _has_override(key: str) -> bool:
     saved = settings_store.overrides().get(SECTION)
     return isinstance(saved, dict) and key in saved
@@ -91,13 +97,15 @@ def _base_dictation() -> dict:
 
 def _whisper_default() -> str:
     """Dictation's model with no override: config.yaml's dictation.whisper_model,
-    else its whisper_model, else turbo."""
-    base = settings_store.base_config().get("whisper_model") or local_models.WHISPER_CHOICES[1][1]
-    return _base_dictation().get("whisper_model") or base
+    else its whisper_model, else the default."""
+    return local_models.dictation_models(settings_store.base_config())[0]
 
 
 def _cleanup_default() -> str:
-    return _base_dictation().get("cleanup_model") or DEFAULT_CLEANUP_MODEL
+    """The cleanup model with no override, shown even while cleanup is off."""
+    base = settings_store.base_config()
+    base["dictation"] = {**_base_dictation(), "cleanup": True}
+    return local_models.dictation_models(base)[1]
 
 
 class DictationSection:
@@ -327,11 +335,11 @@ class DictationSection:
         if self._clear is not None:
             self._clear.setEnabled_(self._bindings.binding("add_selection_hotkey") is not None)
         self._vocabs.rebuild()
-        set_on(self._cleanup, bool(_dictation("cleanup", True)))
-        set_on(self._context, bool(_dictation("app_context", True)))
+        set_on(self._cleanup, bool(_dictation_setting("cleanup")))
+        set_on(self._context, bool(_dictation_setting("app_context")))
         set_on(self._overlay, bool(_dictation("overlay", True)))
-        self._idle.set_value(_dictation("idle_minutes", 15))
-        self._history.set_value(_dictation("history_size", 20))
+        self._idle.set_value(_dictation_setting("idle_minutes"))
+        self._history.set_value(_dictation_setting("history_size"))
         self._refresh_pill()
         self._refresh_models()
 

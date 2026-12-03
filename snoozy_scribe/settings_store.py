@@ -19,18 +19,25 @@ file other than the default one is returned as-is.
 from __future__ import annotations
 
 import copy
+import logging
 from collections.abc import Callable
 from pathlib import Path
 
 from snoozy_scribe import paths
-from snoozy_scribe.config import load_config
+from snoozy_scribe.config import ConfigError, load_config
 from snoozy_scribe.dictation.state import load_state, update_state
+from snoozy_scribe.listeners import Listeners
+
+log = logging.getLogger(__name__)
+
+# The last config problem effective_config_or_empty() logged.
+_last_warning: str | None = None
 
 KEY = "settings"
 MERGED_SECTIONS = ("dictation", "transcript_cleanup")
 AUTO_LANGUAGE = "auto"
 
-_listeners: list[Callable[[], None]] = []
+_listeners = Listeners()
 
 
 def overrides() -> dict:
@@ -48,7 +55,7 @@ def _is_default(path: Path) -> bool:
 
 def effective_config(path: Path = paths.DEFAULT_CONFIG_PATH) -> dict:
     """config.yaml at `path`, with Settings' overrides applied when it is the
-    default config. Exits like load_config on a missing or bad file."""
+    default config. Raises ConfigError like load_config on a missing or bad file."""
     config = load_config(path)
     if not _is_default(path):
         return config
@@ -71,17 +78,25 @@ def base_config() -> dict:
     bad: what "Reset to default" returns to."""
     try:
         return load_config(paths.DEFAULT_CONFIG_PATH)
-    except SystemExit:
+    except ConfigError:
         return {}
 
 
 def effective_config_or_empty() -> dict:
-    """effective_config(), or {} when config.yaml is missing or bad (for
-    Settings, which must not exit on a bad file)."""
+    """effective_config(), or {} (logged) when config.yaml is missing or bad:
+    for Settings and worker threads, which must not fail on a bad file."""
+    global _last_warning
     try:
-        return effective_config()
-    except SystemExit:
+        config = effective_config()
+    except ConfigError as e:
+        # Hot paths (model lookups, Settings refreshes) call this often: log
+        # each distinct problem once rather than on every call.
+        if str(e) != _last_warning:
+            _last_warning = str(e)
+            log.warning("ignoring config: %s", e)
         return {}
+    _last_warning = None
+    return config
 
 
 def get(key: str, section: str | None = None, default=None):
@@ -111,14 +126,12 @@ def set_override(key: str, value, section: str | None = None) -> None:
     if section is not None and not target:
         saved.pop(section, None)
     update_state(**{KEY: saved or None})
-    for fn in list(_listeners):
-        fn()
+    _listeners.notify()
 
 
 def add_listener(fn: Callable[[], None]) -> None:
-    _listeners.append(fn)
+    _listeners.add(fn)
 
 
 def remove_listener(fn: Callable[[], None]) -> None:
-    if fn in _listeners:
-        _listeners.remove(fn)
+    _listeners.remove(fn)

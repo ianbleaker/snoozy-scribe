@@ -31,8 +31,10 @@ from typing import List
 
 import numpy as np
 
+from snoozy_scribe.audio_decode import SAMPLE_RATE
+
 MODEL_PATH = Path(__file__).resolve().parent / "vendor" / "silero_vad" / "silero_vad_16k_sequence.npz"
-SAMPLING_RATE = 16000
+SAMPLING_RATE = SAMPLE_RATE
 FRAME_SAMPLES = 512
 CONTEXT_SAMPLES = 64
 # Max frames per block. 512 frames ~= 16.4 s at 16 kHz.

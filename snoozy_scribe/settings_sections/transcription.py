@@ -18,6 +18,7 @@ import objc
 
 from snoozy_scribe import cocoa_ui, paths, settings_store
 from snoozy_scribe import models as local_models
+from snoozy_scribe.config import ConfigError, setting, transcription_settings
 from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
 from snoozy_scribe.settings_sections.controls import ON, NumberField, VocabularyChecklist, set_on
 from snoozy_scribe.settings_sections.model_picker import ModelPickerRow, ModelStatus, set_warning, warning_line
@@ -101,7 +102,7 @@ class TranscriptionSection:
             self._status,
             t,
             choices=lambda: [repo for _label, repo in local_models.WHISPER_CHOICES],
-            current=lambda: settings_store.get("whisper_model") or self._whisper_default(),
+            current=lambda: local_models.transcription_model(settings_store.effective_config_or_empty()),
             default=self._whisper_default,
             has_override=lambda: _has_override("whisper_model"),
             on_pick=lambda repo: settings_store.set_override("whisper_model", repo),
@@ -122,7 +123,7 @@ class TranscriptionSection:
 
     @staticmethod
     def _whisper_default() -> str:
-        return settings_store.base_config().get("whisper_model") or local_models.WHISPER_CHOICES[1][1]
+        return local_models.transcription_model(settings_store.base_config())
 
     def _vocab_group(self):
         def selected():
@@ -291,22 +292,24 @@ class TranscriptionSection:
             self._language.lastItem().setRepresentedObject_(language)
         self._language.selectItemAtIndex_(self._language.indexOfItemWithRepresentedObject_(language))
         self._vocabs.rebuild()
-        self._output.setStringValue_(_tilde(paths.resolve(config.get("output_dir", paths.DEFAULT_OUTPUT_DIR))))
-        self._input.setStringValue_(_tilde(paths.resolve(config.get("input_dir", paths.DEFAULT_INPUT_DIR))))
-        clock = config.get("timestamp_mode", "elapsed") == "clock"
+        try:
+            shared = transcription_settings(config)
+        except ConfigError:
+            shared = transcription_settings({})
+        self._output.setStringValue_(_tilde(shared.output_dir))
+        self._input.setStringValue_(_tilde(shared.input_dir))
+        clock = shared.timestamp_mode == "clock"
         set_on(self._clock, clock)
         set_on(self._elapsed, not clock)
-        defaults = {"show_inaudible_placeholders": False, "show_bleed_markers": False, "save_gui_log": True}
         for key, box in self._checks.items():
-            set_on(box, bool(config.get(key, defaults[key])))
+            set_on(box, getattr(shared, key))
         speaker_map = config.get("speaker_map") if isinstance(config.get("speaker_map"), dict) else {}
         # Keep rows being edited (blank ones aren't saved).
         blanks = [pair for pair in self._speakers if not pair[0]]
         self._speakers = [[str(k), str(v)] for k, v in speaker_map.items()] + blanks
         self._table.reloadData()
-        cleanup = config.get(CLEANUP) if isinstance(config.get(CLEANUP), dict) else {}
-        self._chunk.set_value(cleanup.get("chunk_lines", 30))
-        self._similarity.set_value(cleanup.get("min_similarity", 0.8))
+        self._chunk.set_value(setting(config, "chunk_lines", CLEANUP))
+        self._similarity.set_value(setting(config, "min_similarity", CLEANUP))
         self._refresh_models()
 
     def _refresh_models(self) -> None:

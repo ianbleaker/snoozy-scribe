@@ -23,7 +23,9 @@ from PyObjCTools.AppHelper import callAfter
 
 from snoozy_scribe import cocoa_ui, identity, paths
 from snoozy_scribe.audio_input import AUDIO_EXTENSIONS, InputError, InputKind, detect_input
-from snoozy_scribe.models import WHISPER_CHOICES
+from snoozy_scribe.config import ConfigError, transcription_settings
+from snoozy_scribe.models import DEFAULT_WHISPER_MODEL, WHISPER_CHOICES, transcription_model
+from snoozy_scribe.settings_store import effective_config_or_empty
 from snoozy_scribe.transcribe_runner import TranscribeRun, build_argv, traceback_from
 
 
@@ -40,16 +42,6 @@ INPUT_FILETYPES = ["zip", *(ext.lstrip(".") for ext in sorted(AUDIO_EXTENSIONS))
 
 _ON = AppKit.NSControlStateValueOn
 _OFF = AppKit.NSControlStateValueOff
-
-
-def _load_config() -> dict:
-    """The effective config (config.yaml plus Settings), or {} if unreadable."""
-    from snoozy_scribe.settings_store import effective_config
-
-    try:
-        return effective_config()
-    except SystemExit:
-        return {}
 
 
 def _hstack(views, fill: bool = False):
@@ -127,11 +119,15 @@ class TranscribeWindow:
 
     def _build(self) -> None:
         paths.ensure_user_dirs()
-        config = _load_config()
-        self._input_dir = paths.resolve(config.get("input_dir", paths.DEFAULT_INPUT_DIR))
-        default_output_dir = paths.resolve(config.get("output_dir", paths.DEFAULT_OUTPUT_DIR))
+        config = effective_config_or_empty()
+        try:
+            shared = transcription_settings(config)
+        except ConfigError:
+            shared = transcription_settings({})
+        self._input_dir = shared.input_dir
+        default_output_dir = shared.output_dir
         model_repos = [repo for _, repo in MODELS]
-        default_model = config.get("whisper_model")
+        default_model = transcription_model(config)
 
         # AppKit holds targets and delegates weakly; this keeps them alive.
         self._targets: list = []
@@ -148,7 +144,7 @@ class TranscribeWindow:
         self._windowed = False
         # Window height to restore when the log is expanded again.
         self._expanded_height = 860
-        self._model = default_model if default_model in model_repos else model_repos[0]
+        self._model = default_model if default_model in model_repos else DEFAULT_WHISPER_MODEL
 
         style = (
             AppKit.NSWindowStyleMaskTitled
@@ -217,13 +213,13 @@ class TranscribeWindow:
 
         self.elapsed_check = checkbox(
             "Elapsed timestamps (uncheck for wall-clock time)",
-            config.get("timestamp_mode", "elapsed") == "elapsed",
+            shared.timestamp_mode == "elapsed",
         )
         self.inaudible_check = checkbox(
-            "Show [inaudible] placeholders", bool(config.get("show_inaudible_placeholders", False))
+            "Show [inaudible] placeholders", shared.show_inaudible_placeholders
         )
-        self.bleed_check = checkbox("Mark possible mic bleed", bool(config.get("show_bleed_markers", False)))
-        self.save_log_check = checkbox("Save log next to the transcript", bool(config.get("save_gui_log", True)))
+        self.bleed_check = checkbox("Mark possible mic bleed", shared.show_bleed_markers)
+        self.save_log_check = checkbox("Save log next to the transcript", shared.save_gui_log)
 
         empty = AppKit.NSGridCell.emptyContentView
         rows = [

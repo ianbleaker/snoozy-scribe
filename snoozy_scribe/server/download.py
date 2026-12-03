@@ -21,12 +21,11 @@ import threading
 import time
 from collections.abc import Callable
 
+from snoozy_scribe.listeners import Listeners
+
 log = logging.getLogger(__name__)
 
 PROGRESS_SECONDS = 0.5
-# The bar counting bytes written to disk; the others (network bytes, file
-# count) are ignored.
-RECONSTRUCT_BAR = "huggingface_hub.snapshot_download"
 
 
 def _emit(**fields) -> None:
@@ -36,34 +35,26 @@ def _emit(**fields) -> None:
 
 def _child(repo: str) -> int:
     from huggingface_hub import snapshot_download
-    from huggingface_hub.utils import tqdm as hf_tqdm
+
+    from snoozy_scribe.models import _dry_run_files, progress_tqdm
 
     cache = os.environ.get("HF_HUB_CACHE")
     try:
-        files = snapshot_download(repo, cache_dir=cache, dry_run=True)
+        files = _dry_run_files(repo, cache)
         total = sum(f.file_size or 0 for f in files)
         cached = sum(f.file_size or 0 for f in files if f.is_cached)
         _emit(total=total, done=cached)
+        last = 0.0
 
-        class Reporter(hf_tqdm):
-            """Reports the reconstruct bar's bytes, on top of what was cached."""
+        def report(written: int, _bar_total: int) -> None:
+            # The written bytes come on top of what was already cached.
+            nonlocal last
+            now = time.monotonic()
+            if now - last >= PROGRESS_SECONDS:
+                last = now
+                _emit(done=min(total, cached + written))
 
-            def __init__(self, *args, name: str | None = None, **kwargs):
-                self._report = name == RECONSTRUCT_BAR
-                self._last = 0.0
-                kwargs["disable"] = False
-                kwargs["file"] = open(os.devnull, "w")  # noqa: SIM115
-                super().__init__(*args, name=name, **kwargs)
-
-            def update(self, n=1):
-                result = super().update(n)
-                now = time.monotonic()
-                if self._report and now - self._last >= PROGRESS_SECONDS:
-                    self._last = now
-                    _emit(done=min(total, cached + int(self.n)))
-                return result
-
-        snapshot_download(repo, cache_dir=cache, tqdm_class=Reporter)
+        snapshot_download(repo, cache_dir=cache, tqdm_class=progress_tqdm(report, bar="reconstruct"))
     except Exception as e:
         _emit(error=str(e) or type(e).__name__)
         return 1
@@ -83,7 +74,7 @@ class Downloader:
     def __init__(self) -> None:
         self._proc: subprocess.Popen | None = None
         self._cancelled = False
-        self._listeners: list[Callable[[], None]] = []
+        self._listeners = Listeners()
         self.active_repo: str | None = None
         self.done = 0
         self.total = 0
@@ -94,15 +85,13 @@ class Downloader:
         return self.done, self.total
 
     def add_listener(self, fn: Callable[[], None]) -> None:
-        self._listeners.append(fn)
+        self._listeners.add(fn)
 
     def remove_listener(self, fn: Callable[[], None]) -> None:
-        if fn in self._listeners:
-            self._listeners.remove(fn)
+        self._listeners.remove(fn)
 
     def _changed(self) -> None:
-        for fn in list(self._listeners):
-            fn()
+        self._listeners.notify()
 
     def start(self, repo: str) -> None:
         from snoozy_scribe.server import models

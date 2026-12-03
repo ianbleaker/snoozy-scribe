@@ -15,14 +15,15 @@ from __future__ import annotations
 import logging
 import os
 import secrets
-import subprocess
 import threading
+from collections.abc import Callable
 from pathlib import Path
 
 from snoozy_scribe import paths
-from snoozy_scribe.config import load_config
+from snoozy_scribe.config import ConfigError, load_config
 from snoozy_scribe.dictation.state import load_state, update_state
 from snoozy_scribe.models import cache_complete, cache_dir, repo_folder  # noqa: F401 (re-exported)
+from snoozy_scribe.sysutil import ram_bytes  # noqa: F401 (re-exported)
 
 log = logging.getLogger(__name__)
 
@@ -56,12 +57,12 @@ KNOWN_VOICES: dict[str, dict[str, list[str]]] = {
 def server_config() -> dict:
     """config.yaml's `server:` section, or {} if missing or unreadable.
 
-    load_config exits on a bad file; that must not take down a request
-    handler or timer thread, so it is logged and treated as empty.
+    A bad file must not take down a request handler or timer thread, so it
+    is logged and treated as empty.
     """
     try:
         config = load_config(paths.DEFAULT_CONFIG_PATH)
-    except SystemExit as e:
+    except ConfigError as e:
         log.warning("model server: ignoring config: %s", e)
         return {}
     section = config.get("server")
@@ -74,12 +75,51 @@ def server_state() -> dict:
     return section if isinstance(section, dict) else {}
 
 
+_MISSING = object()
+
+
+def _lookup(section: dict, path: tuple[str, ...]):
+    node = section
+    for key in path:
+        if not isinstance(node, dict) or key not in node:
+            return _MISSING
+        node = node[key]
+    return node
+
+
+def server_choice(key: str | tuple[str, ...], coerce: Callable, default, config_coerce: Callable | None = None):
+    """A server choice: Settings/menu state > config.yaml `server:` > default.
+
+    `key` is a key or a path into nested dicts (`("endpoints", "chat")`).
+    `coerce` converts the found value; `config_coerce`, when given, converts
+    a config.yaml value instead (a stricter check for security settings).
+    """
+    path = (key,) if isinstance(key, str) else key
+    value = _lookup(server_state(), path)
+    if value is not _MISSING:
+        return coerce(value)
+    value = _lookup(server_config(), path)
+    if value is not _MISSING:
+        return (config_coerce or coerce)(value)
+    return default
+
+
+def update_server_state(change: Callable[[dict], None]) -> None:
+    """Apply `change(server_dict)` to the saved `server` state and write it whole."""
+    saved = server_state()
+    change(saved)
+    update_state(server=saved)
+
+
+def _is_true(value) -> bool:
+    # config.yaml security switches count only as a real `true`, so a
+    # stray `lan_access: "yes"` stays off.
+    return value is True
+
+
 def enabled() -> bool:
     """Whether the gateway should run: menu choice > config.yaml > off."""
-    state = server_state()
-    if "enabled" in state:
-        return bool(state["enabled"])
-    return bool(server_config().get("enabled", False))
+    return server_choice("enabled", bool, False)
 
 
 def port() -> int:
@@ -125,10 +165,7 @@ def idle_minutes() -> float:
 
 def allow_over_memory() -> bool:
     """Whether to load models over MEMORY_LIMIT: Settings choice > config.yaml > no."""
-    state = server_state()
-    if "allow_over_memory" in state:
-        return bool(state["allow_over_memory"])
-    return server_config().get("allow_over_memory") is True
+    return server_choice("allow_over_memory", bool, False, config_coerce=_is_true)
 
 
 # Endpoints Settings › Model Server can turn off, with their labels.
@@ -143,18 +180,16 @@ ENDPOINTS = {
 
 def endpoint_enabled(name: str) -> bool:
     """Whether an endpoint answers: Settings choice > config.yaml > on."""
-    for source in (server_state().get("endpoints"), server_config().get("endpoints")):
-        if isinstance(source, dict) and name in source:
-            return bool(source[name])
-    return True
+    return server_choice(("endpoints", name), bool, True)
 
 
 def set_endpoint_enabled(name: str, on: bool) -> None:
-    saved = server_state()
-    endpoints = saved.get("endpoints") if isinstance(saved.get("endpoints"), dict) else {}
-    endpoints[name] = on
-    saved["endpoints"] = endpoints
-    update_state(server=saved)
+    def change(saved: dict) -> None:
+        endpoints = saved.get("endpoints") if isinstance(saved.get("endpoints"), dict) else {}
+        endpoints[name] = on
+        saved["endpoints"] = endpoints
+
+    update_server_state(change)
 
 
 def endpoint_disabled_message(name: str) -> str:
@@ -163,16 +198,7 @@ def endpoint_disabled_message(name: str) -> str:
 
 def lan_access() -> bool:
     """Whether other devices may reach the gateway: Settings choice > config.yaml > no."""
-    state = server_state()
-    if "lan_access" in state:
-        return bool(state["lan_access"])
-    return server_config().get("lan_access") is True
-
-
-def _save_server(**changes) -> None:
-    saved = server_state()
-    saved.update(changes)
-    update_state(server=saved)
+    return server_choice("lan_access", bool, False, config_coerce=_is_true)
 
 
 def api_key() -> str | None:
@@ -191,7 +217,7 @@ def ensure_api_key() -> str:
 
 def regenerate_api_key() -> str:
     key = secrets.token_urlsafe(32)
-    _save_server(api_key=key)
+    update_server_state(lambda saved: saved.update(api_key=key))
     return key
 
 
@@ -243,10 +269,6 @@ def role_choices(role: str, cached_repos) -> list[str]:
     choices += [repo for repo in cached_repos if guess_role(repo) == role]
     choices += added(role)
     return list(dict.fromkeys(choices))
-
-
-def ram_bytes() -> int:
-    return int(subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True, check=True).stdout)
 
 
 def default_model(role: str) -> str:
@@ -311,11 +333,10 @@ def remote_size(repo: str) -> int | None:
     found). Asks the network: never call it on the main thread."""
     if repo in _remote_sizes:
         return _remote_sizes[repo]
-    from huggingface_hub import snapshot_download
+    from snoozy_scribe.models import download_size
 
     try:
-        files = snapshot_download(repo, cache_dir=cache_dir()[0], dry_run=True)
-        size = sum(f.file_size or 0 for f in files)
+        size = download_size(repo)
     except Exception as e:
         log.info("model server: no remote size for %s: %s", repo, e)
         return None

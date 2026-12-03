@@ -1,0 +1,132 @@
+"""config.DEFAULTS, setting() and load_config errors."""
+
+from pathlib import Path
+
+import pytest
+import yaml
+
+from snoozy_scribe import config
+from snoozy_scribe.config import DEFAULTS, ConfigError, load_config, setting
+
+EXAMPLE = Path(config.__file__).parent / "defaults" / "config.example.yaml"
+
+
+def _leaves(table, prefix=()):
+    for key, value in table.items():
+        if isinstance(value, dict):
+            yield from _leaves(value, prefix + (key,))
+        else:
+            yield prefix + (key,), value
+
+
+@pytest.mark.parametrize("path,value", list(_leaves(DEFAULTS)), ids=lambda p: ".".join(p) if isinstance(p, tuple) else None)
+def test_defaults_match_example(path, value):
+    node = yaml.safe_load(EXAMPLE.read_text())
+    for key in path:
+        node = node[key]
+    assert node == value
+
+
+def test_setting_present_value_wins():
+    assert setting({"timestamp_mode": "clock"}, "timestamp_mode") == "clock"
+    assert setting({"dictation": {"history_size": 5}}, "history_size", "dictation") == 5
+
+
+def test_setting_falls_back_to_default():
+    assert setting({}, "vad_min_silence_ms") == 800
+    assert setting({"dictation": {}}, "idle_minutes", "dictation") == 15
+    assert setting({"dictation": None}, "cleanup", "dictation") is True
+
+
+def test_setting_unknown_key_raises():
+    with pytest.raises(KeyError):
+        setting({}, "no_such_key")
+    with pytest.raises(KeyError):
+        setting({}, "no_such_key", "dictation")
+
+
+def test_load_config_missing(tmp_path):
+    with pytest.raises(ConfigError, match="not found"):
+        load_config(tmp_path / "absent.yaml")
+
+
+def test_load_config_invalid_yaml(tmp_path):
+    path = tmp_path / "bad.yaml"
+    path.write_text("key: [unclosed\n")
+    with pytest.raises(ConfigError, match="not valid YAML"):
+        load_config(path)
+
+
+def test_load_config_not_a_mapping(tmp_path):
+    path = tmp_path / "list.yaml"
+    path.write_text("- a\n- b\n")
+    with pytest.raises(ConfigError, match="mapping"):
+        load_config(path)
+
+
+def test_load_config_empty_is_empty_mapping(tmp_path):
+    path = tmp_path / "empty.yaml"
+    path.write_text("")
+    assert load_config(path) == {}
+
+
+def test_transcription_settings_defaults():
+    from snoozy_scribe import paths
+    from snoozy_scribe.config import transcription_settings
+
+    s = transcription_settings({})
+    assert s.whisper_model is None and s.language is None
+    assert s.input_dir == paths.resolve(paths.DEFAULT_INPUT_DIR)
+    assert s.output_dir == paths.resolve(paths.DEFAULT_OUTPUT_DIR)
+    assert s.timestamp_mode == "elapsed"
+    assert (s.show_inaudible_placeholders, s.show_bleed_markers, s.save_gui_log) == (False, False, True)
+
+
+def test_transcription_settings_values_and_paths(tmp_path):
+    from snoozy_scribe import paths
+    from snoozy_scribe.config import transcription_settings
+
+    s = transcription_settings(
+        {
+            "whisper_model": "a/b",
+            "language": "en",
+            "input_dir": "./data/in",
+            "output_dir": str(tmp_path),
+            "timestamp_mode": "clock",
+            "save_gui_log": False,
+        }
+    )
+    assert (s.whisper_model, s.language, s.timestamp_mode, s.save_gui_log) == ("a/b", "en", "clock", False)
+    assert s.input_dir == paths.resolve("./data/in")
+    assert s.output_dir == tmp_path
+
+
+def test_transcription_settings_bad_timestamp_mode():
+    from snoozy_scribe.config import transcription_settings
+
+    with pytest.raises(ConfigError, match="timestamp_mode"):
+        transcription_settings({"timestamp_mode": "wall"})
+
+
+def test_effective_config_or_empty_warns_once(caplog):
+    from snoozy_scribe import paths, settings_store
+
+    config_path = paths.DEFAULT_CONFIG_PATH
+    saved = config_path.read_text() if config_path.exists() else None
+    try:
+        config_path.write_text("key: [unclosed\n")
+        with caplog.at_level("WARNING", logger="snoozy_scribe.settings_store"):
+            assert settings_store.effective_config_or_empty() == {}
+            assert settings_store.effective_config_or_empty() == {}
+        assert len(caplog.records) == 1
+        config_path.write_text("{}\n")
+        assert settings_store.effective_config_or_empty() == {}
+        config_path.write_text("key: [unclosed\n")
+        with caplog.at_level("WARNING", logger="snoozy_scribe.settings_store"):
+            settings_store.effective_config_or_empty()
+        assert len(caplog.records) == 2
+    finally:
+        if saved is None:
+            config_path.unlink(missing_ok=True)
+        else:
+            config_path.write_text(saved)

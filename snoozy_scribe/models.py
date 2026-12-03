@@ -14,10 +14,10 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 
-from huggingface_hub import HfApi, snapshot_download
-from tqdm.std import tqdm
-
 from snoozy_scribe import paths
+from snoozy_scribe.config import setting
+from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
+from snoozy_scribe.settings_store import effective_config_or_empty
 
 # Headroom over the summed repo file sizes for the disk-space check.
 DISK_MARGIN = 1.10
@@ -30,24 +30,36 @@ WHISPER_CHOICES = [
     ("large-v3", "mlx-community/whisper-large-v3-mlx"),
 ]
 
+# The Whisper model used when config names none (dictation, the Transcribe
+# window and Settings).
+DEFAULT_WHISPER_MODEL = "mlx-community/whisper-large-v3-turbo"
+assert DEFAULT_WHISPER_MODEL in (repo for _label, repo in WHISPER_CHOICES)
 
-def _config() -> dict:
-    """The effective config, or {} if it is missing or unreadable.
 
-    Loading exits on a bad file; that must not take down a model lookup
-    on a worker thread, so it is treated as empty.
+def transcription_model(config: dict) -> str:
+    """Session transcription's Whisper repo for the window and Settings:
+    `whisper_model`, else DEFAULT_WHISPER_MODEL. (transcribe.py errors
+    without one instead.)"""
+    return config.get("whisper_model") or DEFAULT_WHISPER_MODEL
+
+
+def dictation_models(config: dict) -> tuple[str, str | None]:
+    """Dictation's (Whisper repo, cleanup repo or None when cleanup is off).
+
+    Whisper: `dictation.whisper_model`, else `whisper_model`, else
+    DEFAULT_WHISPER_MODEL. Cleanup: `dictation.cleanup_model`, else
+    local_llm's default.
     """
-    from snoozy_scribe.settings_store import effective_config
-
-    try:
-        return effective_config()
-    except SystemExit:
-        return {}
+    dictation = config.get("dictation") if isinstance(config.get("dictation"), dict) else {}
+    whisper = dictation.get("whisper_model") or transcription_model(config)
+    if not setting(config, "cleanup", "dictation"):
+        return whisper, None
+    return whisper, dictation.get("cleanup_model") or DEFAULT_CLEANUP_MODEL
 
 
 def cache_dir() -> tuple[Path, str]:
     """The hub cache models are downloaded into, and where that choice came from."""
-    config = _config()
+    config = effective_config_or_empty()
     if config.get("model_cache_dir"):
         return paths.resolve(config["model_cache_dir"]), "model_cache_dir"
     server = config.get("server")
@@ -93,7 +105,7 @@ def cache_complete(repo: str) -> bool:
 
 def legacy_model_dir() -> Path:
     """The folder older versions downloaded models into (config `model_dir`)."""
-    return paths.resolve(_config().get("model_dir", paths.DEFAULT_MODEL_DIR))
+    return paths.resolve(effective_config_or_empty().get("model_dir", paths.DEFAULT_MODEL_DIR))
 
 
 def local_model_path(repo: str) -> Path | None:
@@ -133,10 +145,17 @@ def model_is_complete(model_repo: str, model_dir: Path) -> bool:
     return not (pending.is_dir() and any(pending.rglob("*.incomplete")))
 
 
+def _dry_run_files(repo: str, cache: Path | str | None) -> list:
+    """snapshot_download's dry run for `repo`: one entry per file, with
+    `file_size` and `is_cached`. Asks the network; raises on error."""
+    from huggingface_hub import snapshot_download
+
+    return snapshot_download(repo, cache_dir=cache, dry_run=True)
+
+
 def download_size(model_repo: str) -> int:
-    """Total size in bytes of the repo's files on the Hub."""
-    info = HfApi().model_info(model_repo, files_metadata=True)
-    return sum(sibling.size or 0 for sibling in info.siblings or ())
+    """Total size in bytes of the repo's files on the Hub. Raises on error."""
+    return sum(f.file_size or 0 for f in _dry_run_files(model_repo, cache_dir()[0]))
 
 
 def check_disk_space(needed: int, path: Path) -> None:
@@ -151,22 +170,42 @@ def check_disk_space(needed: int, path: Path) -> None:
         raise NotEnoughDiskSpace(needed, free)
 
 
-def _progress_tqdm(on_progress: Callable[[int, int], None]) -> type[tqdm]:
+# snapshot_download's name for its bytes-written ("Reconstructing") bar.
+RECONSTRUCT_BAR = "huggingface_hub.snapshot_download"
+
+
+def progress_tqdm(on_progress: Callable[[int, int], None], *, bar: str) -> type:
     """A silent tqdm class for snapshot_download's `tqdm_class`.
 
     snapshot_download creates two byte bars from it: the network transfer bar
     ("Downloading bytes", only fed by Xet downloads) and the bytes-written bar,
     which every file download feeds. Only the bytes-written bar is reported,
     as `on_progress(done_bytes, total_bytes)`; its total grows as each file
-    starts. The file-count bar (unit "it") is ignored.
-    """
+    starts. The file-count bar (unit "it") is ignored. Throttling is the
+    caller's.
 
-    class ProgressTqdm(tqdm):
+    `bar` picks how that bar is recognized: "written" by its unit and
+    description (a plain tqdm base, untouched by huggingface_hub's disable
+    switches), "reconstruct" by its name, RECONSTRUCT_BAR (huggingface_hub's
+    tqdm base, which is passed bar names).
+    """
+    if bar == "written":
+        from tqdm.std import tqdm as base
+    elif bar == "reconstruct":
+        from huggingface_hub.utils import tqdm as base
+    else:
+        raise ValueError(f"unknown progress bar {bar!r}")
+
+    class ProgressTqdm(base):
         def __init__(self, *args, **kwargs):
+            name = kwargs.get("name")
             kwargs["file"] = open(os.devnull, "w")  # noqa: SIM115 (closed in close())
             kwargs["disable"] = False
             super().__init__(*args, **kwargs)
-            self._reports = self.unit == "B" and not str(self.desc).startswith("Downloading bytes")
+            if bar == "reconstruct":
+                self._reports = name == RECONSTRUCT_BAR
+            else:
+                self._reports = self.unit == "B" and not str(self.desc).startswith("Downloading bytes")
 
         def update(self, n=1):
             result = super().update(n)
@@ -203,5 +242,7 @@ def resolve_model_path(
         return found
     if on_download is not None:
         on_download()
-    kwargs = {"tqdm_class": _progress_tqdm(on_progress)} if on_progress is not None else {}
+    from huggingface_hub import snapshot_download
+
+    kwargs = {"tqdm_class": progress_tqdm(on_progress, bar="written")} if on_progress is not None else {}
     return Path(snapshot_download(repo_id=model_repo, cache_dir=str(cache_dir()[0]), **kwargs))

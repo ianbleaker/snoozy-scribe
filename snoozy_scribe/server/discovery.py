@@ -15,6 +15,7 @@ import subprocess
 
 from snoozy_scribe import paths
 from snoozy_scribe.server.engine import kill_stale
+from snoozy_scribe.sysutil import pid_alive
 
 log = logging.getLogger(__name__)
 
@@ -87,16 +88,6 @@ def remove() -> None:
         pass
 
 
-def _alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
-
-
 def clear_stale() -> None:
     """Undo a run that died without stopping its server.
 
@@ -113,7 +104,7 @@ def clear_stale() -> None:
         info = None
     if isinstance(info, dict):
         owner = info.get("pid")
-        if isinstance(owner, int) and owner != os.getpid() and _alive(owner):
+        if isinstance(owner, int) and owner != os.getpid() and pid_alive(owner):
             return
         engine_pid = info.get("engine_pid")
         if isinstance(engine_pid, int):

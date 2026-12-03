@@ -15,8 +15,9 @@ import numpy as np
 from mlx_whisper.transcribe import ModelHolder
 
 from snoozy_scribe import audio_decode, silero
+from snoozy_scribe.config import setting
 from snoozy_scribe.dictation.recorder import SAMPLE_RATE
-from snoozy_scribe.models import resolve_model_path
+from snoozy_scribe.models import dictation_models, resolve_model_path
 from snoozy_scribe.text_filters import (
     DEFAULT_HALLUCINATION_PHRASES,
     compile_hallucination_patterns,
@@ -57,14 +58,14 @@ def load_settings(config: dict) -> PipelineSettings:
     dictation = config.get("dictation") or {}
     return PipelineSettings(
         # Dictation's own model (Settings › Dictation), else the session one.
-        whisper_model_dir=resolve_model_path(dictation.get("whisper_model") or config["whisper_model"]),
+        whisper_model_dir=resolve_model_path(dictation_models(config)[0]),
         language=config.get("language"),
         hallucination_patterns=compile_hallucination_patterns(
             config.get("hallucination_phrases", DEFAULT_HALLUCINATION_PHRASES)
         ),
         inline_fillers=dictation.get("inline_fillers", DEFAULT_INLINE_FILLERS),
-        vad_min_silence_ms=int(config.get("vad_min_silence_ms", 800)),
-        vad_min_speech_ms=int(config.get("vad_min_speech_ms", 250)),
+        vad_min_silence_ms=int(setting(config, "vad_min_silence_ms")),
+        vad_min_speech_ms=int(setting(config, "vad_min_speech_ms")),
     )
 
 
@@ -136,3 +137,16 @@ def transcribe_clip(audio: np.ndarray, vocabs: list[dict], settings: PipelineSet
     text, _ = strip_hallucination_phrases(text, settings.hallucination_patterns)
     text = strip_inline_fillers(text, settings.inline_fillers)
     return apply_vocabulary(text, merge_vocabularies(vocabs))
+
+
+def transcribe_and_clean(
+    audio: np.ndarray, vocabs: list[dict], settings: PipelineSettings, cleaner, app_context: str | None = None
+) -> tuple[str, str, bool]:
+    """Transcribe a clip, then clean it with `cleaner` (a dictation Cleaner;
+    None skips cleanup). Returns (raw, clean, used_fallback); clean is raw
+    when cleanup is skipped or there is no text."""
+    raw = transcribe_clip(audio, vocabs, settings)
+    if cleaner is None or not raw:
+        return raw, raw, False
+    clean, used_fallback = cleaner.clean(raw, list(merge_vocabularies(vocabs)), app_context)
+    return raw, clean, used_fallback
