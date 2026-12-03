@@ -7,6 +7,9 @@ without importing the web stack, which loads only when the server starts.
 from __future__ import annotations
 
 
+BROWSER_MESSAGE = "Browser requests aren't accepted; call the server from an app."
+
+
 class ScribeError(Exception):
     """A `/scribe/v1` failure, rendered by the gateway as
     `{"error": {"code", "message"}}` with `status`."""

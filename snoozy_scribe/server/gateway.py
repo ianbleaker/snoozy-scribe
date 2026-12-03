@@ -32,10 +32,11 @@ from pathlib import Path
 import httpx
 import uvicorn
 from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from snoozy_scribe.server import bonjour, discovery, models, scribe_api
-from snoozy_scribe.server.errors import ScribeError
+from snoozy_scribe.server.errors import BROWSER_MESSAGE, ScribeError
 from snoozy_scribe.server.engine import Engine, EngineStartError, MemoryGuardError
 from snoozy_scribe.server.transcription_jobs import TranscriptionJobs
 
@@ -53,6 +54,10 @@ KEY_MESSAGE = (
     "This server needs an API key: send `Authorization: Bearer <key>`. The key is in "
     "Settings › Model Server, or `api_key` in server.json on the Mac running Scribe."
 )
+# Hostnames the plain-HTTP loopback listener answers to; any other Host is a
+# DNS-rebinding page (an attacker's name resolving to 127.0.0.1).
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+HOST_MESSAGE = "This server only answers requests addressed to 127.0.0.1 or localhost."
 
 
 def error(status: int, code: str, message: str) -> JSONResponse:
@@ -109,10 +114,18 @@ def resolve_model(value: object) -> tuple[object, JSONResponse | None]:
     return repo, None
 
 
-def create_app(engine: Engine, dictate: Callable | None = None, api_key: str | None = None) -> FastAPI:
+def create_app(
+    engine: Engine,
+    dictate: Callable | None = None,
+    api_key: str | None = None,
+    allowed_origins: list[str] = (),
+) -> FastAPI:
     """`dictate` is the app's dictation hook (see scribe_api.router), or None
     for the standalone dev server. `api_key` (LAN access only) is required on
-    every request while set; Gateway.set_api_key replaces it live."""
+    every request while set; Gateway.set_api_key replaces it live.
+    `allowed_origins` are the browser origins accepted outside `/scribe/`
+    (models.allowed_origins); every other request with an `Origin` is refused."""
+    origins = frozenset(origin.removesuffix("/") for origin in allowed_origins)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -138,6 +151,30 @@ def create_app(engine: Engine, dictate: Callable | None = None, api_key: str | N
             if not secrets.compare_digest(sent.encode(), f"Bearer {key}".encode()):
                 return error(401, "invalid_api_key", KEY_MESSAGE)
         return await call_next(request)
+
+    # Declared after require_key, so it wraps it and runs first.
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        # A web page can send a CORS-simple POST here without a preflight,
+        # and starting the engine is harm enough even if it can't read the
+        # reply. /scribe/ reads local files and drives dictation, so no
+        # browser may call it, allowlisted or not.
+        origin = request.headers.get("origin")
+        if origin is not None and (
+            request.url.path.startswith("/scribe/") or origin.removesuffix("/") not in origins
+        ):
+            return error(403, "browser_request", BROWSER_MESSAGE)
+        # Only the loopback listener: HTTPS (LAN) needs the key on every
+        # request, and clients reach it by names the certificate may not list.
+        if request.url.scheme == "http" and request.url.hostname not in LOOPBACK_HOSTS:
+            return error(403, "invalid_host", HOST_MESSAGE)
+        return await call_next(request)
+
+    if origins:
+        # Outermost, so preflight OPTIONS requests are answered here.
+        app.add_middleware(
+            CORSMiddleware, allow_origins=sorted(origins), allow_methods=["*"], allow_headers=["*"]
+        )
 
     @app.exception_handler(ScribeError)
     async def scribe_error(_request: Request, e: ScribeError):
@@ -396,7 +433,12 @@ class Gateway:
             return self.url
         discovery.clear_stale()
         self.lan = models.lan_access()
-        self._app = create_app(self.engine, self.dictate, models.ensure_api_key() if self.lan else None)
+        self._app = create_app(
+            self.engine,
+            self.dictate,
+            models.ensure_api_key() if self.lan else None,
+            models.allowed_origins(),
+        )
         sock = self._bind(models.port(), "127.0.0.1")
         self.port = sock.getsockname()[1]
         listeners = [
