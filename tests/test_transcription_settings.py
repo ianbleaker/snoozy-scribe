@@ -3,7 +3,7 @@
 import pytest
 
 from snoozy_scribe.transcription.common import TranscriptionError
-from transcribe import parse_shared_mic
+from snoozy_scribe.transcription.settings import parse_shared_mic
 
 
 def test_parse_shared_mic_with_end():
