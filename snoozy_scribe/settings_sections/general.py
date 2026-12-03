@@ -69,7 +69,7 @@ def model_users() -> dict[str, list[str]]:
     dictation_whisper, dictation_cleanup = local_models.dictation_models(config)
     add(dictation_whisper, "Dictation")
     add(dictation_cleanup, "Dictation cleanup")
-    add(config.get("whisper_model"), "Transcription")
+    add(local_models.transcription_model(config), "Transcription")
     add(cleanup.get("model", DEFAULT_CLEANUP_MODEL), "Transcript cleanup")
     for role in models.ROLES:
         add(models.assigned(role), ROLE_LABELS[role])
