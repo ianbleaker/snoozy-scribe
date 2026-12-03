@@ -43,7 +43,6 @@ from snoozy_scribe.server.errors import AudioTooLong, BadAudio, BadLanguage, Dic
 from snoozy_scribe.server.download import Downloader
 from snoozy_scribe.config import ConfigError, setting
 from snoozy_scribe.settings_store import effective_config
-from snoozy_scribe.transcribe_window import TranscribeWindow
 from snoozy_scribe.vocabulary import (
     VocabularyParseError,
     add_term,
@@ -240,7 +239,11 @@ class DictateApp(rumps.App):
             self._history_menu,
             None,
             # After the menu closes: showing it switches the activation policy.
-            rumps.MenuItem("Transcribe Audio…", callback=lambda _s: self._after_menu(self._open_transcribe_window), key="t"),
+            rumps.MenuItem(
+                "Transcribe Audio…",
+                callback=lambda _s: self._after_menu(lambda: self._open_settings_window("Transcription", "transcribe")),
+                key="t",
+            ),
             rumps.MenuItem("Settings…", callback=lambda _s: self._after_menu(self._open_settings_window), key=","),
             None,
             *self._release_items(),
@@ -282,7 +285,6 @@ class DictateApp(rumps.App):
         self._bindings.add_listener(self._refresh_key_hints)
         self._refresh_key_hints()
         self._tap.start()
-        self._transcribe_window: TranscribeWindow | None = None
         self._settings_window = None
         # Terminal runs skip this: their grants belong to Python, not the app.
         if running_as_bundle() and not all_granted():
@@ -532,12 +534,6 @@ class DictateApp(rumps.App):
             return
         right, target = answer
         self._write_term(target, right, [heard])
-
-    def _open_transcribe_window(self) -> None:
-        # Created once and kept: closing it mid-run only hides it.
-        if self._transcribe_window is None:
-            self._transcribe_window = TranscribeWindow(standalone=False)
-        self._transcribe_window.show()
 
     def _open_settings_window(self, section: str | None = None, anchor: str | None = None) -> None:
         # Built on first open; kept, so sections keep their state.
