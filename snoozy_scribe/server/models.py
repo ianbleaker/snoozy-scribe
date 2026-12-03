@@ -333,11 +333,10 @@ def remote_size(repo: str) -> int | None:
     found). Asks the network: never call it on the main thread."""
     if repo in _remote_sizes:
         return _remote_sizes[repo]
-    from huggingface_hub import snapshot_download
+    from snoozy_scribe.models import download_size
 
     try:
-        files = snapshot_download(repo, cache_dir=cache_dir()[0], dry_run=True)
-        size = sum(f.file_size or 0 for f in files)
+        size = download_size(repo)
     except Exception as e:
         log.info("model server: no remote size for %s: %s", repo, e)
         return None
