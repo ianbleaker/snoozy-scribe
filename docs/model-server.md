@@ -45,7 +45,7 @@ Off by default: the server listens on `127.0.0.1` only and takes no key. Choose 
   - **Pin it.** Settings › Model Server › **Certificate** shows the pin (also `lan_pin` in `server.json` and `pin` in the Bonjour record), in the form `curl --pinnedpubkey` takes. It is the SHA-256 of the certificate's public key, base64-encoded. The key is kept when the certificate is reissued for a new address, so the pin doesn't change.
   - **Install it.** **Export…** saves the CA as a `.pem`. On another Mac, open it and set it to Always Trust in Keychain Access. On iPhone or iPad, AirDrop it, install the profile in Settings › General › VPN & Device Management, then turn it on in Settings › General › About › Certificate Trust Settings. Normal HTTPS verification then works for the `.local` name and the IP address.
 - The server is advertised over Bonjour as `_snoozy-scribe._tcp` while LAN access is on, with TXT keys `version=1`, `tls=1` and `pin=sha256//…`. Browse with `dns-sd -B _snoozy-scribe._tcp` (or `NWBrowser` / `NSNetServiceBrowser`); the resolved port is the HTTPS port.
-- `path` inputs to the Scribe endpoints are refused from other devices (403 `path_not_allowed`): upload the file as `file` instead.
+- `path` inputs to the Scribe endpoints are refused from other devices (403 `path_not_allowed`): upload the file as `file` instead. So is a `model` that names a folder on this Mac rather than a role or a Hub repo.
 - With the macOS firewall on, macOS may ask once whether to accept incoming connections. macOS may also ask once to allow local-network access, for the Bonjour advert.
 - If a configured port is already taken on this Mac (the other build's server, say), a free port is used: read it from Settings, `server.json` or the Bonjour record.
 
@@ -60,6 +60,24 @@ curl --cacert "snoozy-scribe Local CA.pem" https://my-mac.local:52711/v1/models 
 ```
 
 `-k` only skips the CA check; `--pinnedpubkey` still refuses any other certificate.
+
+### Web pages
+
+The server is for apps, so it refuses every request that carries an `Origin` header (that is, from a web page) with 403 `browser_request`, on every path. Otherwise any site you visit could make the server load its models. Native clients send no `Origin` and are unaffected.
+
+If a local app serves its UI as a web page (a chat front end on `http://localhost:3000`, say), allow its origin in `settings/config.yaml`:
+
+```yaml
+server:
+  allowed_origins:
+    - http://localhost:3000
+```
+
+- Entries are exact origins: scheme, host and port, as the browser sends them. There are no wildcards, since `http://localhost:*` would admit any local web server, including a hostile one. A trailing `/` is ignored.
+- An allowed origin may call `/health` and everything under `/v1/`, and gets CORS headers so the page can read the reply and send JSON. `/scribe/v1` never accepts a browser, allowed or not.
+- The list is read when the server starts: after a change, turn the server off and on in Settings › Model Server.
+
+The plain-HTTP listener also checks `Host`: a request addressed to anything but `127.0.0.1`, `localhost` or `[::1]` (with any port) gets 403 `invalid_host`. That stops DNS rebinding, where a site points its own hostname at `127.0.0.1` to read the replies. The HTTPS (LAN) listener skips this check, since every request there needs the API key.
 
 ## Roles
 
@@ -111,7 +129,7 @@ Scribe's own pipelines live under `/scribe/v1`, outside the OpenAI-shaped `/v1` 
 - `file`: the audio (or Craig zip) as an upload. Uploads are streamed to disk, never held in memory.
 - `path`: an absolute path to a file on this Mac (`~` is expanded). Nothing is copied, which suits multi-GB Craig zips. macOS privacy settings can keep Scribe out of your Desktop, Documents or Downloads folders; when a `path` there fails with `input_not_found`, upload it as `file` instead.
 
-**Apps only.** A request carrying an `Origin` header (that is, from a web page) is refused with 403 `browser_request`, so a site can't make Scribe dictate or read local files. Native clients send no `Origin`.
+**Apps only.** A request carrying an `Origin` header (that is, from a web page) is refused with 403 `browser_request`, even from an origin in `server.allowed_origins` (see [Web pages](#web-pages)), so a site can't make Scribe dictate or read local files. Native clients send no `Origin`.
 
 ### Dictation
 
@@ -190,10 +208,11 @@ Gateway errors are JSON, `{"error": {"code": "…", "message": "…"}}`, with a 
 | 400 | `bad_request` | A Scribe endpoint got neither or both of `file` and `path`, or an option outside its allowed values. |
 | 400 | `input_not_found` | `path` isn't absolute, doesn't exist or can't be read (see the privacy note under [Scribe endpoints](#scribe-endpoints)). |
 | 400 | `bad_audio` | The dictation audio couldn't be decoded. |
-| 403 | `browser_request` | A Scribe endpoint got a request with an `Origin` header. |
+| 403 | `browser_request` | The request had an `Origin` header (a web page) that isn't in `server.allowed_origins`, or any `Origin` on a Scribe endpoint. See [Web pages](#web-pages). |
+| 403 | `invalid_host` | A plain-HTTP request was addressed to a host other than `127.0.0.1`, `localhost` or `[::1]`. |
 | 401 | `invalid_api_key` | LAN access is on and the request had no `Authorization: Bearer <key>`, or the wrong key. |
 | 403 | `endpoint_disabled` | The endpoint (or the role named in `model`) is turned off in Settings › Model Server. |
-| 403 | `path_not_allowed` | Another device sent `path` to a Scribe endpoint; upload the file as `file`. |
+| 403 | `path_not_allowed` | Another device sent `path` to a Scribe endpoint (upload the file as `file`), or a `model` naming a local folder (name a role or a Hub repo). |
 | 404 | `job_not_found` | Unknown or expired transcription job id. |
 | 413 | `audio_too_long` | The dictation clip is over 300 s. |
 | 503 | `dictation_unavailable` | No Scribe app hosts the server (the standalone dev server), or the dictation models failed to load (the message says which). |

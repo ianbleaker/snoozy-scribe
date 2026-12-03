@@ -305,6 +305,12 @@ server:
   # The HTTPS port other devices use (default: port + 1). This Mac's apps
   # keep using plain HTTP on port. A taken port falls back to a free one.
   # lan_port: 52711
+  # Browser pages are refused by default: any request with an Origin header
+  # gets 403. List exact origins (scheme, host and port, no wildcards) of
+  # local web apps that may call /health and /v1. /scribe/v1 never accepts
+  # a browser. Read when the server starts: turn it off and on after a change.
+  # allowed_origins:
+  #   - http://localhost:3000
   # Turn individual endpoints off; they answer 403 and their models never
   # load. All on by default. Settings › Model Server overrides these.
   # endpoints:
