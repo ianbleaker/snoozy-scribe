@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import functools
 import logging
+import threading
 
 import AppKit
 import ApplicationServices
@@ -25,10 +26,20 @@ from snoozy_scribe import identity
 log = logging.getLogger(__name__)
 
 
-@functools.cache
+_capture_lock = threading.Lock()
+
+
 def _capture_device():
     """AVCaptureDevice, loaded on first use: the bundle load is most of
-    this module's import time otherwise.
+    this module's import time otherwise. Locked, since status() runs from
+    any thread."""
+    with _capture_lock:
+        return _load_capture_device()
+
+
+@functools.cache
+def _load_capture_device():
+    """Load AVFoundation and register the completion block's signature.
 
     It comes straight from the system framework: the
     pyobjc-framework-AVFoundation wrapper (plus CoreMedia and CoreAudio) would
