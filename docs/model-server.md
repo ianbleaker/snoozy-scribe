@@ -6,7 +6,7 @@ snoozy-scribe can host local models for other apps on the same Mac: chat, speech
 
 It is off by default. Set **Access** to **This Mac only** in **Settings… › Model Server**, or set `server.enabled: true` in `settings/config.yaml` under `~/Library/Application Support/snoozy-scribe/`. The Settings choice is saved and overrides the config. That section shows the server's state (off, idle, loading…, or running with the models' approximate size) and, while models are loaded, **Unload Models**; the menu-bar status line adds "· Server on" while it runs.
 
-Turning it on only starts a small gateway. Models load on the first request (about 5-10 s) and unload after `server.idle_minutes` (default 10) with no requests, or from **Unload models**. The gateway keeps listening either way, so a client never has to start anything. While a request waits on a model load, the Mac shows a "Loading … model" notice (switchable per model kind in **Settings… › General › Loading notices**), so clients needn't show their own.
+Turning it on only starts a small gateway. Models load on the first request (about 5-10 s) and unload after **Unload models after … minutes idle** in **Settings… › Model Server › Memory** (`server.idle_minutes`, default 10) with no requests, or from **Unload models**. The gateway keeps listening either way, so a client never has to start anything. While a request waits on a model load, the Mac shows a "Loading … model" notice (switchable per model kind in **Settings… › General › Loading notices**), so clients needn't show their own.
 
 ### Turning endpoints off
 
@@ -32,13 +32,13 @@ While the server is on, Scribe writes `~/Library/Application Support/snoozy-scri
 
 The file is readable only by your user (mode 0600), since it can hold the key.
 
-It's rewritten when models load or unload, and deleted when the server stops. If Scribe crashes, the engine exits by itself within a few seconds and the next launch removes the leftover file. Read `url` from it. If it is missing, try the fixed default `http://127.0.0.1:52710`: the server binds that port (or `server.port`) unless another program holds it, in which case it picks a free port and only `server.json` has it. A missing file plus a refused connection means the server is off or Scribe isn't running.
+It's rewritten when models load or unload, and deleted when the server stops. If Scribe crashes, the engine exits by itself within a few seconds and the next launch removes the leftover file. Read `url` from it. If it is missing, try the fixed default `http://127.0.0.1:52710`: the server binds that port (or the one set under Advanced in Settings › Model Server, `server.port`) unless another program holds it, in which case it picks a free port and only `server.json` has it. A missing file plus a refused connection means the server is off or Scribe isn't running.
 
 ### LAN access
 
 Off by default: the server listens on `127.0.0.1` only and takes no key. Choose **This Mac and local network** under **Access** in **Settings… › Model Server** (or set `server.lan_access: true`) to let other devices in:
 
-- Other devices connect over **HTTPS** on a second port, `server.lan_port` (default: `server.port` + 1, so 52711). Apps on this Mac keep using plain HTTP at `url`; the plain port is never reachable from the network. Switching LAN access restarts the server, which unloads its models and drops running transcription jobs.
+- Other devices connect over **HTTPS** on a second port, `server.lan_port` (default: `server.port` + 1, so 52711). Both ports are set under **Advanced** in **Settings… › Model Server** and apply the next time the server starts (turn **Access** off and on). Apps on this Mac keep using plain HTTP at `url`; the plain port is never reachable from the network. Switching LAN access restarts the server, which unloads its models and drops running transcription jobs.
 - Every request then needs `Authorization: Bearer <key>`, on either port, including requests from this Mac, so one rule covers every client. The key is shown (with **Copy** and **Regenerate…**) in Settings and is `api_key` in `server.json`. Regenerating takes effect at once, with no restart.
 - Settings shows the addresses to use; `lan_urls` in `server.json` lists them too. Not every client resolves `.local` names, so the IP form is listed as well.
 - The certificate is issued by a CA that Scribe creates on this Mac, so clients must be told to trust it. Either way works:
@@ -65,7 +65,7 @@ curl --cacert "snoozy-scribe Local CA.pem" https://my-mac.local:52711/v1/models 
 
 The server is for apps, so it refuses every request that carries an `Origin` header (that is, from a web page) with 403 `browser_request`, on every path. Otherwise any site you visit could make the server load its models. Native clients send no `Origin` and are unaffected.
 
-If a local app serves its UI as a web page (a chat front end on `http://localhost:3000`, say), allow its origin in `settings/config.yaml`:
+If a local app serves its UI as a web page (a chat front end on `http://localhost:3000`, say), add its origin to **Allowed browser origins**, one per line, under **Advanced** in **Settings… › Model Server** (or `server.allowed_origins` in `settings/config.yaml`; the Settings list wins):
 
 ```yaml
 server:
@@ -75,7 +75,7 @@ server:
 
 - Entries are exact origins: scheme, host and port, as the browser sends them. There are no wildcards, since `http://localhost:*` would admit any local web server, including a hostile one. A trailing `/` is ignored.
 - An allowed origin may call `/health` and everything under `/v1/`, and gets CORS headers so the page can read the reply and send JSON. `/scribe/v1` never accepts a browser, allowed or not.
-- The list is read when the server starts: after a change, turn the server off and on in Settings › Model Server.
+- The list is read when the server starts: after a change, turn **Access** off and on in Settings › Model Server.
 
 The plain-HTTP listener also checks `Host`: a request addressed to anything but `127.0.0.1`, `localhost` or `[::1]` (with any port) gets 403 `invalid_host`. That stops DNS rebinding, where a site points its own hostname at `127.0.0.1` to read the replies. The HTTPS (LAN) listener skips this check, since every request there needs the API key.
 
