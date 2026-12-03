@@ -235,7 +235,7 @@ def activate_runtime(runtime: Path) -> None:
     from snoozy_scribe.tls import use_system_trust_store
 
     use_system_trust_store()
-    # The transcription window runs transcribe.py on the bundled python3 as
+    # Settings › Transcription runs transcribe.py on the bundled python3 as
     # a child process; it needs the same code, bootstrap and runtime folders.
     os.environ["PYTHONPATH"] = os.pathsep.join(
         str(p) for p in (APP_DIR, BOOTSTRAP_DIR, runtime)

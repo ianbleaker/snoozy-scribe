@@ -118,7 +118,7 @@ echo "Installing the bootstrap PyObjC"
     --python "$PYTHON" --target "$RES/bootstrap" -r "$WORK/bootstrap.lock"
 rm -rf "$RES/bootstrap/PyObjCTest"  # pyobjc-core's test suite, with dSYMs
 
-# 4. The app code, from the committed tree (gui.py is dev-only and stays out).
+# 4. The app code, from the committed tree.
 git -C "$REPO_DIR" archive HEAD dictate.py transcribe.py clean_transcript.py snoozy_scribe \
     | tar -x -C "$RES/app"
 

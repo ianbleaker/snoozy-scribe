@@ -23,7 +23,7 @@ from snoozy_scribe.settings_store import effective_config_or_empty
 DISK_MARGIN = 1.10
 
 
-# Whisper models offered in the transcribe window and Settings: (label, repo).
+# Whisper models offered in Settings › Transcription: (label, repo).
 WHISPER_CHOICES = [
     ("q4", "mlx-community/whisper-large-v3-turbo-q4"),
     ("turbo", "mlx-community/whisper-large-v3-turbo"),
@@ -37,7 +37,7 @@ assert DEFAULT_WHISPER_MODEL in (repo for _label, repo in WHISPER_CHOICES)
 
 
 def transcription_model(config: dict) -> str:
-    """Audio file transcription's Whisper repo for the window and Settings:
+    """Audio file transcription's Whisper repo for Settings › Transcription:
     `whisper_model`, else DEFAULT_WHISPER_MODEL. (transcribe.py errors
     without one instead.)"""
     return config.get("whisper_model") or DEFAULT_WHISPER_MODEL

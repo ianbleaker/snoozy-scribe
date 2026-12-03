@@ -1,10 +1,10 @@
 """Run transcribe.py as a subprocess and stream its progress.
 
-Shared by the Transcribe window and the model server's transcription jobs:
-builds the argv from the window's subset of options, starts the child with
-`--progress-events`, and reports output lines, parsed `@@PROGRESS@@` events
-and the exit through callbacks. The callbacks run on a reader thread; the
-window hops them onto the main thread itself.
+Shared by Settings › Transcription's Transcribe group and the model server's
+transcription jobs: builds the argv from the group's subset of options,
+starts the child with `--progress-events`, and reports output lines, parsed
+`@@PROGRESS@@` events and the exit through callbacks. The callbacks run on a
+reader thread; the group hops them onto the main thread itself.
 """
 
 from __future__ import annotations
@@ -119,7 +119,7 @@ class TranscribeRun:
 
     def start(self) -> None:
         # stdin=DEVNULL keeps transcribe.py's _CancelWatcher off (it only arms
-        # on a TTY stdin); otherwise launching the app or gui.py from a
+        # on a TTY stdin); otherwise launching the app from a
         # terminal would put that terminal into cbreak mode. Config paths
         # resolve against the Application Support folder and the input path
         # is absolute, so the cwd doesn't matter.
