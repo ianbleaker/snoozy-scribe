@@ -272,7 +272,7 @@ class DictationSection:
             heading="Inline fillers",
             help="Removed wherever they appear in a dictation.",
         )
-        reset = cocoa_ui.row("", cocoa_ui.button("Reset to Defaults", lambda _s: self._reset_advanced(), t))
+        reset = cocoa_ui.row("", cocoa_ui.button("Reset to defaults", lambda _s: self._reset_advanced(), t))
         return cocoa_ui.disclosure(
             "Advanced", cocoa_ui.stack([fillers, reset], spacing=cocoa_ui.SECTION_SPACING, fill=True), t
         )

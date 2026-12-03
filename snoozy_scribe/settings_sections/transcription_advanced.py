@@ -3,7 +3,7 @@ strings, in a disclosure at the bottom of the section, collapsed on build.
 
 Every value is a Settings override (settings_store) over config.yaml, shown
 from config.setting(), so an unset key shows its built-in default. "Reset to
-Defaults" removes the overrides for exactly the keys this area's controls
+defaults" removes the overrides for exactly the keys this area's controls
 write. Main thread only.
 """
 
@@ -175,7 +175,7 @@ class TranscriptionAdvanced:
             help="A rewrite less similar to the original line than the minimum (0–1) is discarded. "
             "A longer line the model asks to drop is kept.",
         )
-        reset = cocoa_ui.row("", cocoa_ui.button("Reset to Defaults", lambda _s: self._reset(), self._targets))
+        reset = cocoa_ui.row("", cocoa_ui.button("Reset to defaults", lambda _s: self._reset(), self._targets))
         return cocoa_ui.stack(
             [decoding, speech, bleed, filtering, fmt, cache, cleanup, reset], spacing=cocoa_ui.SECTION_SPACING, fill=True
         )

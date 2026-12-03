@@ -39,7 +39,7 @@ ACCESS_LOCAL = "local"
 ACCESS_LAN = "lan"
 ACCESS_ITEMS = [(ACCESS_OFF, "Off"), (ACCESS_LOCAL, "This Mac only"), (ACCESS_LAN, "This Mac and local network")]
 
-# Server keys the Advanced area writes; Reset to Defaults removes exactly these.
+# Server keys the Advanced area writes; Reset to defaults removes exactly these.
 ADVANCED_KEYS = ("port", "lan_port", "allowed_origins")
 
 
@@ -211,7 +211,7 @@ class ModelServerSection:
             help="Takes effect the next time the server starts (turn Access off and on). Browser origins are "
             "exact, one per line, such as http://localhost:3000; any other page gets 403.",
         )
-        reset = cocoa_ui.row("", cocoa_ui.button("Reset to Defaults", lambda _s: self._reset_advanced(), t))
+        reset = cocoa_ui.row("", cocoa_ui.button("Reset to defaults", lambda _s: self._reset_advanced(), t))
         return cocoa_ui.disclosure(
             "Advanced", cocoa_ui.stack([network, reset], spacing=cocoa_ui.SECTION_SPACING, fill=True), t
         )

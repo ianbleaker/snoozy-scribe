@@ -140,8 +140,8 @@ class TranscribeRunGroup:
 
         self.start_button = cocoa_ui.button("Start", lambda _s: self._start(), t)
         self.cancel_button = cocoa_ui.button("Cancel", lambda _s: self._cancel(), t)
-        self.open_transcript_button = cocoa_ui.button("Open Transcript", lambda _s: self._open_transcript(), t)
-        self.open_folder_button = cocoa_ui.button("Open Folder", lambda _s: self._open_folder(), t)
+        self.open_transcript_button = cocoa_ui.button("Open transcript", lambda _s: self._open_transcript(), t)
+        self.open_folder_button = cocoa_ui.button("Open folder", lambda _s: self._open_folder(), t)
         buttons = cocoa_ui.row(
             "", self.start_button, self.cancel_button, self.open_transcript_button, self.open_folder_button
         )
