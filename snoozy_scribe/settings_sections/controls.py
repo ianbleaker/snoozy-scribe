@@ -86,6 +86,69 @@ class NumberField:
             self._on_commit(number)
 
 
+def parse_lines(text: str) -> list[str]:
+    """One entry per line: each stripped, empty lines dropped, order and
+    duplicates kept."""
+    return [line.strip() for line in text.splitlines() if line.strip()]
+
+
+class ListField:
+    """A small bordered text area holding a list, one entry per line.
+
+    `on_commit(values)` runs when editing ends with a changed list; an empty
+    area commits `[]`. `validate(values)` may return an error string, which
+    is shown in an alert and reverts to the last good values.
+    """
+
+    def __init__(
+        self,
+        on_commit: Callable[[list[str]], None],
+        targets: list,
+        *,
+        min_height: float = 72,
+        width: float = 260,
+        validate: Callable[[list[str]], str | None] | None = None,
+    ) -> None:
+        self._on_commit = on_commit
+        self._validate = validate
+        self._values: list[str] = []
+        text = AppKit.NSTextView.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, width, min_height))
+        text.setRichText_(False)
+        text.setFont_(AppKit.NSFont.systemFontOfSize_(13))
+        # Entries can be regexes: no smart quotes, dashes or replacements.
+        text.setAutomaticQuoteSubstitutionEnabled_(False)
+        text.setAutomaticDashSubstitutionEnabled_(False)
+        text.setAutomaticTextReplacementEnabled_(False)
+        text.setAutomaticSpellingCorrectionEnabled_(False)
+        text.setMinSize_((0, min_height))
+        text.setMaxSize_((1e7, 1e7))
+        text.setVerticallyResizable_(True)
+        text.setHorizontallyResizable_(False)
+        text.setAutoresizingMask_(AppKit.NSViewWidthSizable)
+        text.textContainer().setWidthTracksTextView_(True)
+        delegate = cocoa_ui.Delegate(text_did_end=lambda _n: self._commit())
+        targets.append(delegate)
+        text.setDelegate_(delegate)
+        self.text = text
+        self.view = cocoa_ui.scroll_view(text, min_height, width)
+
+    def set_values(self, values) -> None:
+        self._values = [str(v) for v in values] if isinstance(values, list) else []
+        self.text.setString_("\n".join(self._values))
+
+    def _commit(self) -> None:
+        values = parse_lines(self.text.string())
+        if values == self._values:
+            return
+        error = self._validate(values) if self._validate is not None else None
+        if error:
+            cocoa_ui.alert("Can't save this list", error)
+            self.set_values(self._values)
+            return
+        self._values = values
+        self._on_commit(values)
+
+
 class VocabularyChecklist:
     """One checkbox per vocabulary file; rebuilt by `rebuild()`.
 
