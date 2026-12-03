@@ -11,6 +11,7 @@ from collections.abc import Callable
 import AppKit
 
 from snoozy_scribe import cocoa_ui
+from snoozy_scribe.settings_sections.model_picker import set_warning, warning_line
 from snoozy_scribe.vocabulary import list_vocabularies
 
 ON = AppKit.NSControlStateValueOn
@@ -97,7 +98,8 @@ class ListField:
 
     `on_commit(values)` runs when editing ends with a changed list; an empty
     area commits `[]`. `validate(values)` may return an error string, which
-    is shown in an alert and reverts to the last good values.
+    is shown as an inline warning under the area, cleared on the next edit,
+    and reverts to the last good values.
     """
 
     def __init__(
@@ -126,11 +128,18 @@ class ListField:
         text.setHorizontallyResizable_(False)
         text.setAutoresizingMask_(AppKit.NSViewWidthSizable)
         text.textContainer().setWidthTracksTextView_(True)
-        delegate = cocoa_ui.Delegate(text_did_end=lambda _n: self._commit())
+        self._warning, self._warning_text = warning_line()
+        self._warning_text.setLineBreakMode_(AppKit.NSLineBreakByWordWrapping)
+        self._warning_text.setMaximumNumberOfLines_(0)
+        self._warning_text.setPreferredMaxLayoutWidth_(width - 16)
+        delegate = cocoa_ui.Delegate(
+            text_changed=lambda _n: set_warning(self._warning, self._warning_text, None),
+            text_did_end=lambda _n: self._commit(),
+        )
         targets.append(delegate)
         text.setDelegate_(delegate)
         self.text = text
-        self.view = cocoa_ui.scroll_view(text, min_height, width)
+        self.view = cocoa_ui.stack([cocoa_ui.scroll_view(text, min_height, width), self._warning], spacing=4)
 
     def set_values(self, values) -> None:
         self._values = [str(v) for v in values] if isinstance(values, list) else []
@@ -142,8 +151,8 @@ class ListField:
             return
         error = self._validate(values) if self._validate is not None else None
         if error:
-            cocoa_ui.alert("Can't save this list", error)
             self.set_values(self._values)
+            set_warning(self._warning, self._warning_text, error)
             return
         self._values = values
         self._on_commit(values)

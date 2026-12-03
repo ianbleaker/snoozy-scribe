@@ -36,8 +36,8 @@ class Delegate(AppKit.NSObject):
     """Window and text-field delegate forwarding to optional Python callables.
 
     `should_close() -> bool` (default True), `will_close()`,
-    `text_changed(notification)` and `text_did_end(notification)` (an
-    NSTextView losing focus after an edit).
+    `text_changed(notification)` (a text field or NSTextView edit) and
+    `text_did_end(notification)` (an NSTextView losing focus after an edit).
     """
 
     def __new__(cls, should_close=None, will_close=None, text_changed=None, text_did_end=None):
@@ -56,6 +56,10 @@ class Delegate(AppKit.NSObject):
             self._will_close()
 
     def controlTextDidChange_(self, notification):
+        if self._text_changed is not None:
+            self._text_changed(notification)
+
+    def textDidChange_(self, notification):
         if self._text_changed is not None:
             self._text_changed(notification)
 
