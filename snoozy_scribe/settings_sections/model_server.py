@@ -15,6 +15,7 @@ views or writes the state file. Main thread only, except where noted.
 from __future__ import annotations
 
 import logging
+from urllib.parse import urlsplit
 
 import AppKit
 
@@ -22,7 +23,7 @@ from snoozy_scribe import cocoa_ui
 from snoozy_scribe.server import models
 from snoozy_scribe.server.controller import ServerController
 from snoozy_scribe.sysutil import format_gb
-from snoozy_scribe.settings_sections.controls import NumberField
+from snoozy_scribe.settings_sections.controls import ListField, NumberField
 from snoozy_scribe.settings_sections.model_picker import (
     ModelPickerRow,
     ModelStatus,
@@ -37,6 +38,25 @@ ACCESS_OFF = "off"
 ACCESS_LOCAL = "local"
 ACCESS_LAN = "lan"
 ACCESS_ITEMS = [(ACCESS_OFF, "Off"), (ACCESS_LOCAL, "This Mac only"), (ACCESS_LAN, "This Mac and local network")]
+
+# Server keys the Advanced area writes; Reset to Defaults removes exactly these.
+ADVANCED_KEYS = ("port", "lan_port", "allowed_origins")
+
+
+def validate_origins(values: list[str]) -> str | None:
+    """None when every entry is an exact http(s) origin, else the first problem."""
+    for value in values:
+        parts = urlsplit(value)
+        if (
+            "*" in value
+            or parts.scheme not in ("http", "https")
+            or not parts.hostname
+            or parts.path not in ("", "/")
+            or parts.query
+            or parts.fragment
+        ):
+            return f"{value!r} isn't an origin. Use the scheme, host and port only, such as http://localhost:3000."
+    return None
 
 
 class ModelServerSection:
@@ -169,11 +189,49 @@ class ModelServerSection:
         )
 
         self._column = cocoa_ui.stack(
-            [server_group, roles_group, memory_group], spacing=20, fill=True
+            [server_group, roles_group, memory_group, self._advanced_area()], spacing=cocoa_ui.SECTION_SPACING, fill=True
         )
         self._refresh_server()
         self._refresh_roles()
+        self._refresh_advanced()
         return self._column
+
+    def _advanced_area(self):
+        t = self._targets
+        self._port = NumberField(lambda v: self._set_advanced("port", v), t, minimum=1024, maximum=65535)
+        self._lan_port = NumberField(lambda v: self._set_advanced("lan_port", v), t, minimum=1024, maximum=65535)
+        self._origins = ListField(lambda v: self._set_advanced("allowed_origins", v), t, validate=validate_origins)
+        network = cocoa_ui.group(
+            [
+                cocoa_ui.row("Port", self._port.field),
+                cocoa_ui.row("LAN port", self._lan_port.field),
+                cocoa_ui.row("Allowed browser origins", self._origins.view),
+            ],
+            heading="Network",
+            help="Takes effect the next time the server starts (turn Access off and on). Browser origins are "
+            "exact, one per line, such as http://localhost:3000; any other page gets 403.",
+        )
+        reset = cocoa_ui.row("", cocoa_ui.button("Reset to Defaults", lambda _s: self._reset_advanced(), t))
+        return cocoa_ui.disclosure(
+            "Advanced", cocoa_ui.stack([network, reset], spacing=cocoa_ui.SECTION_SPACING, fill=True), t
+        )
+
+    def _set_advanced(self, key: str, value) -> None:
+        models.update_server_state(lambda saved: saved.__setitem__(key, value))
+        self._refresh_advanced()
+
+    def _reset_advanced(self) -> None:
+        def change(saved: dict) -> None:
+            for key in ADVANCED_KEYS:
+                saved.pop(key, None)
+
+        models.update_server_state(change)
+        self._refresh_advanced()
+
+    def _refresh_advanced(self) -> None:
+        self._port.set_value(models.port())
+        self._lan_port.set_value(models.lan_port())
+        self._origins.set_values(models.allowed_origins())
 
     # --- shown / hidden ------------------------------------------------------
 
