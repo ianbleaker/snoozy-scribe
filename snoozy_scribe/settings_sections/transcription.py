@@ -18,7 +18,7 @@ import objc
 
 from snoozy_scribe import cocoa_ui, paths, settings_store
 from snoozy_scribe import models as local_models
-from snoozy_scribe.config import setting
+from snoozy_scribe.config import ConfigError, setting, transcription_settings
 from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
 from snoozy_scribe.settings_sections.controls import ON, NumberField, VocabularyChecklist, set_on
 from snoozy_scribe.settings_sections.model_picker import ModelPickerRow, ModelStatus, set_warning, warning_line
@@ -292,13 +292,17 @@ class TranscriptionSection:
             self._language.lastItem().setRepresentedObject_(language)
         self._language.selectItemAtIndex_(self._language.indexOfItemWithRepresentedObject_(language))
         self._vocabs.rebuild()
-        self._output.setStringValue_(_tilde(paths.resolve(config.get("output_dir", paths.DEFAULT_OUTPUT_DIR))))
-        self._input.setStringValue_(_tilde(paths.resolve(config.get("input_dir", paths.DEFAULT_INPUT_DIR))))
-        clock = setting(config, "timestamp_mode") == "clock"
+        try:
+            shared = transcription_settings(config)
+        except ConfigError:
+            shared = transcription_settings({})
+        self._output.setStringValue_(_tilde(shared.output_dir))
+        self._input.setStringValue_(_tilde(shared.input_dir))
+        clock = shared.timestamp_mode == "clock"
         set_on(self._clock, clock)
         set_on(self._elapsed, not clock)
         for key, box in self._checks.items():
-            set_on(box, bool(setting(config, key)))
+            set_on(box, getattr(shared, key))
         speaker_map = config.get("speaker_map") if isinstance(config.get("speaker_map"), dict) else {}
         # Keep rows being edited (blank ones aren't saved).
         blanks = [pair for pair in self._speakers if not pair[0]]

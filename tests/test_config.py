@@ -68,3 +68,41 @@ def test_load_config_empty_is_empty_mapping(tmp_path):
     path = tmp_path / "empty.yaml"
     path.write_text("")
     assert load_config(path) == {}
+
+
+def test_transcription_settings_defaults():
+    from snoozy_scribe import paths
+    from snoozy_scribe.config import transcription_settings
+
+    s = transcription_settings({})
+    assert s.whisper_model is None and s.language is None
+    assert s.input_dir == paths.resolve(paths.DEFAULT_INPUT_DIR)
+    assert s.output_dir == paths.resolve(paths.DEFAULT_OUTPUT_DIR)
+    assert s.timestamp_mode == "elapsed"
+    assert (s.show_inaudible_placeholders, s.show_bleed_markers, s.save_gui_log) == (False, False, True)
+
+
+def test_transcription_settings_values_and_paths(tmp_path):
+    from snoozy_scribe import paths
+    from snoozy_scribe.config import transcription_settings
+
+    s = transcription_settings(
+        {
+            "whisper_model": "a/b",
+            "language": "en",
+            "input_dir": "./data/in",
+            "output_dir": str(tmp_path),
+            "timestamp_mode": "clock",
+            "save_gui_log": False,
+        }
+    )
+    assert (s.whisper_model, s.language, s.timestamp_mode, s.save_gui_log) == ("a/b", "en", "clock", False)
+    assert s.input_dir == paths.resolve("./data/in")
+    assert s.output_dir == tmp_path
+
+
+def test_transcription_settings_bad_timestamp_mode():
+    from snoozy_scribe.config import transcription_settings
+
+    with pytest.raises(ConfigError, match="timestamp_mode"):
+        transcription_settings({"timestamp_mode": "wall"})

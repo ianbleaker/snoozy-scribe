@@ -43,7 +43,7 @@ from mlx_whisper.tokenizer import LANGUAGES
 from snoozy_scribe import identity, paths, silero
 from snoozy_scribe.audio_decode import SAMPLE_RATE, av_decode_mono16k, av_open, decode_mono16k, uses_ffmpeg
 from snoozy_scribe.audio_input import AUDIO_EXTENSIONS, InputError, InputKind, detect_input
-from snoozy_scribe.config import DEFAULTS, ConfigError, setting
+from snoozy_scribe.config import DEFAULTS, ConfigError, transcription_settings
 from snoozy_scribe.settings_store import effective_config
 from snoozy_scribe.models import resolve_model_path
 from snoozy_scribe.transcribe_runner import PROGRESS_EVENT_PREFIX
@@ -2674,9 +2674,13 @@ def main() -> None:
         return
     if not args.model and "whisper_model" not in config:
         sys.exit(f"error: whisper_model is missing from {args.config} and --model wasn't passed")
+    try:
+        shared = transcription_settings(config)
+    except ConfigError as e:
+        sys.exit(f"error: {e}")
 
-    model_repo = args.model or config.get("whisper_model")
-    language = args.language or config.get("language")
+    model_repo = args.model or shared.whisper_model
+    language = args.language or shared.language
     if language is not None and language not in LANGUAGES:
         sys.exit(f"error: unknown language code '{language}'")
     compression_ratio_threshold = (
@@ -2690,8 +2694,8 @@ def main() -> None:
         else config.get("logprob_threshold", LOGPROB_THRESHOLD)
     )
     best_of = args.best_of if args.best_of is not None else config.get("best_of")
-    input_dir = paths.resolve(config.get("input_dir", paths.DEFAULT_INPUT_DIR))
-    output_dir = paths.resolve(config.get("output_dir", paths.DEFAULT_OUTPUT_DIR))
+    input_dir = shared.input_dir
+    output_dir = shared.output_dir
     partial_max_age_days = _config_number(config, "partial_max_age_days", 30)
     if partial_max_age_days < 0:
         sys.exit(f"error: config `partial_max_age_days` must be 0 or more, got {partial_max_age_days!r}")
@@ -2723,12 +2727,12 @@ def main() -> None:
     show_inaudible_placeholders = (
         args.show_inaudible
         if args.show_inaudible is not None
-        else setting(config, "show_inaudible_placeholders")
+        else shared.show_inaudible_placeholders
     )
     show_bleed_markers = (
         args.show_bleed_markers
         if args.show_bleed_markers is not None
-        else setting(config, "show_bleed_markers")
+        else shared.show_bleed_markers
     )
     bleed_thresholds = {
         key: _config_number(config, key, default)
@@ -2739,9 +2743,7 @@ def main() -> None:
             ("bleed_max_offset_s", 2),
         )
     }
-    timestamp_mode = setting(config, "timestamp_mode")
-    if timestamp_mode not in ("clock", "elapsed"):
-        sys.exit(f"error: config `timestamp_mode` must be 'clock' or 'elapsed', got {timestamp_mode!r}")
+    timestamp_mode = shared.timestamp_mode
     if args.elapsed_timestamps is not None:
         timestamp_mode = "elapsed" if args.elapsed_timestamps else "clock"
 

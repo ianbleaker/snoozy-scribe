@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
@@ -59,3 +60,42 @@ def setting(cfg: dict, key: str, section: str | None = None):
     if isinstance(source, dict) and key in source:
         return source[key]
     return default
+
+
+@dataclass(frozen=True)
+class TranscriptionSettings:
+    """The session-transcription choices shared by transcribe.py, the
+    Transcribe window and Settings › Transcription."""
+
+    # No fallback: transcribe.py errors without one; the window and Settings
+    # apply models.DEFAULT_WHISPER_MODEL themselves.
+    whisper_model: str | None
+    language: str | None
+    input_dir: Path
+    output_dir: Path
+    timestamp_mode: str
+    show_inaudible_placeholders: bool
+    show_bleed_markers: bool
+    save_gui_log: bool
+
+
+def transcription_settings(cfg: dict) -> TranscriptionSettings:
+    """Session-transcription settings from a loaded config.
+
+    Raises ConfigError for a timestamp_mode other than "clock" or "elapsed".
+    """
+    from snoozy_scribe import paths
+
+    timestamp_mode = setting(cfg, "timestamp_mode")
+    if timestamp_mode not in ("clock", "elapsed"):
+        raise ConfigError(f"config `timestamp_mode` must be 'clock' or 'elapsed', got {timestamp_mode!r}")
+    return TranscriptionSettings(
+        whisper_model=cfg.get("whisper_model"),
+        language=cfg.get("language"),
+        input_dir=paths.resolve(cfg.get("input_dir", paths.DEFAULT_INPUT_DIR)),
+        output_dir=paths.resolve(cfg.get("output_dir", paths.DEFAULT_OUTPUT_DIR)),
+        timestamp_mode=timestamp_mode,
+        show_inaudible_placeholders=bool(setting(cfg, "show_inaudible_placeholders")),
+        show_bleed_markers=bool(setting(cfg, "show_bleed_markers")),
+        save_gui_log=bool(setting(cfg, "save_gui_log")),
+    )
