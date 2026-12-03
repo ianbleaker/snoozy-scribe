@@ -115,8 +115,8 @@ def setting(cfg: dict, key: str, section: str | None = None):
 
 @dataclass(frozen=True)
 class TranscriptionSettings:
-    """The transcription choices shared by transcribe.py and Settings ›
-    Transcription (its Transcribe group reads them when a run starts)."""
+    """The transcription choices shared by transcribe.py, Settings ›
+    Transcription and the Transcribe audio window (read when a run starts)."""
 
     # No fallback: transcribe.py errors without one; Settings applies
     # models.DEFAULT_WHISPER_MODEL itself.

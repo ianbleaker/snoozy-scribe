@@ -1083,7 +1083,7 @@ def main() -> None:
         "--progress-events",
         action="store_true",
         help="Also print machine-readable '@@PROGRESS@@ {json}' progress lines "
-        "to stdout. Used by the app's Transcribe group; not meant for interactive use.",
+        "to stdout. Used by the app's Transcribe audio window; not meant for interactive use.",
     )
     args = parser.parse_args()
     _progress_events.enabled = args.progress_events

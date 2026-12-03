@@ -119,7 +119,7 @@ bleed_max_offset_s: 2
 # with `transcribe.py --show-bleed-markers` / `--hide-bleed-markers`.
 show_bleed_markers: false
 
-# Whether Settings › Transcription's Transcribe group saves its log next to
+# Whether the Transcribe audio window saves its log next to
 # the transcript as `<title>.log` after a successful run ("Save log next to
 # the transcript"). The CLI ignores it.
 save_gui_log: true

@@ -1,6 +1,6 @@
 """Classify a transcription input path: Craig export, audio file, or folder.
 
-Stdlib only, so Settings › Transcription can import it without pulling in
+Stdlib only, so the Transcribe audio window can import it without pulling in
 mlx or numpy.
 """
 

@@ -6,7 +6,7 @@
 transcribe.py  dictate.py                       entry points
 snoozy_scribe/cocoa_ui.py                        AppKit helpers (stdlib + PyObjC only): glass, form groups, popups, disclosures
 snoozy_scribe/settings_window.py                 the Settings window shell; sections in snoozy_scribe/settings_sections/
-snoozy_scribe/settings_sections/transcribe_run.py   Settings › Transcription's Transcribe group ("Transcribe Audio…")
+snoozy_scribe/transcribe_window.py               the Transcribe audio window (menu and Settings › Transcription)
 snoozy_scribe/defaults/Assets.xcassets           accent and pill colours, compiled into the app by make-app.sh
 setup.sh       make-app.sh                       install, app bundle build
 snoozy_scribe/    internal Python

@@ -3,7 +3,7 @@
 Settings saves what the user changes into the `settings` dict of
 data/dictation-state.json, shaped like config.yaml. `effective_config()`
 merges it over config.yaml, and every reader of the default config (the
-app, transcribe.py, clean_transcript.py, the Transcribe group) goes
+app, transcribe.py, clean_transcript.py, the Transcribe audio window) goes
 through it, so a choice made in Settings applies everywhere. config.yaml
 itself is never written: it stays the user's hand-edited defaults.
 

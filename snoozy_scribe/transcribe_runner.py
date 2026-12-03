@@ -1,10 +1,10 @@
 """Run transcribe.py as a subprocess and stream its progress.
 
-Shared by Settings › Transcription's Transcribe group and the model server's
-transcription jobs: builds the argv from the group's subset of options,
+Shared by the Transcribe audio window and the model server's transcription
+jobs: builds the argv from the window's subset of options,
 starts the child with `--progress-events`, and reports output lines, parsed
 `@@PROGRESS@@` events and the exit through callbacks. The callbacks run on a
-reader thread; the group hops them onto the main thread itself.
+reader thread; the window hops them onto the main thread itself.
 """
 
 from __future__ import annotations
