@@ -98,11 +98,12 @@ def button(title: str, fn: Callable, owner_targets: list):
 
 
 def glass_button(title: str, fn: Callable, owner_targets: list):
-    """A push button floating over content: the glass bezel on macOS 26+,
-    else the standard rounded one."""
+    """A push button floating over content, tinted with the accent: the glass
+    bezel on macOS 26+, else the standard rounded one."""
     view = button(title, fn, owner_targets)
     if has_glass():
         view.setBezelStyle_(getattr(AppKit, "NSBezelStyleGlass", 16))
+    view.setBezelColor_(AppKit.NSColor.controlAccentColor())
     return view
 
 

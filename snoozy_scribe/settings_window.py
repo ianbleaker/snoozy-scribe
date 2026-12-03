@@ -58,8 +58,8 @@ class Section(Protocol):
     # Optional: `fills_height = True` stretches the view to the panel's height.
     # Optional: `reveal(anchor)` scrolls the part named `anchor` into view;
     # SettingsWindow.show(title, anchor) calls it when the section has it.
-    # Optional: `floating_action = (title, fn)` floats a glass button at the
-    # panel's top trailing corner while the section shows; content scrolls
+    # Optional: `floating_action = (title, fn)` floats an accent glass button,
+    # centred at the panel's top, while the section shows; content scrolls
     # under it.
 
 
@@ -357,9 +357,7 @@ class SettingsWindow:
             holder.addSubview_(floating)
             guide = holder.safeAreaLayoutGuide()
             floating.topAnchor().constraintEqualToAnchor_constant_(guide.topAnchor(), SECTION_MARGIN).setActive_(True)
-            guide.trailingAnchor().constraintEqualToAnchor_constant_(
-                floating.trailingAnchor(), SECTION_MARGIN
-            ).setActive_(True)
+            floating.centerXAnchor().constraintEqualToAnchor_(guide.centerXAnchor()).setActive_(True)
         holder.setHidden_(True)
         self._content.addSubview_(holder)
         self._views[index] = holder
