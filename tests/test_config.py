@@ -134,3 +134,24 @@ def test_effective_config_or_empty_warns_once(caplog):
             config_path.unlink(missing_ok=True)
         else:
             config_path.write_text(saved)
+
+
+def test_tuning_key_falls_back_to_default():
+    assert setting({}, "merge_gap_ms") == 2000
+    assert setting({}, "best_of") is None
+    assert setting({"transcript_cleanup": None}, "max_drop_words", "transcript_cleanup") == 6
+
+
+def test_tuning_key_explicit_value_wins():
+    assert setting({"bleed_level_gap_db": 7.5}, "bleed_level_gap_db") == 7.5
+    assert setting({"filler_words": []}, "filler_words") == []
+    assert setting({"dictation": {"inline_fillers": ["hm"]}}, "inline_fillers", "dictation") == ["hm"]
+
+
+def test_list_default_not_aliased():
+    words = setting({}, "filler_words")
+    words.append("added")
+    fillers = setting({}, "inline_fillers", "dictation")
+    fillers.clear()
+    assert "added" not in DEFAULTS["filler_words"]
+    assert DEFAULTS["dictation"]["inline_fillers"]
