@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 import yaml
 
-from transcribe import write_transcript
+from snoozy_scribe.transcription.writer import write_transcript
 
 START = datetime(2025, 12, 5, 7, 38, tzinfo=timezone.utc)
 BASE = datetime(2000, 1, 1)
