@@ -1,10 +1,10 @@
-"""Settings › Transcription: the Transcribe group (settings_sections/
-transcribe_run.py, opened by "Transcribe Audio…"), then the transcription
-choices people change.
+"""Settings › Transcription: the transcription choices people change, with a
+floating "Transcribe audio…" button (`floating_action`) that opens the
+Transcribe audio window (snoozy_scribe/transcribe_window.py).
 
 Every choice is a Settings override (settings_store) over config.yaml, which
-transcribe.py, the Transcribe group and clean_transcript.py all read, so it
-applies to the CLI too. Tuning keys (VAD, mic bleed, confidence thresholds,
+transcribe.py, the Transcribe audio window and clean_transcript.py all read,
+so it applies to the CLI too. Tuning keys (VAD, mic bleed, confidence thresholds,
 filler and hallucination lists, format strings) sit in the collapsed Advanced
 area at the bottom (settings_sections/transcription_advanced.py), so they
 don't bury the rest. Main thread only.
@@ -12,10 +12,11 @@ don't bury the rest. Main thread only.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import AppKit
 import Foundation
 import objc
-from PyObjCTools.AppHelper import callAfter
 
 from snoozy_scribe import cocoa_ui, paths, settings_store
 from snoozy_scribe import models as local_models
@@ -23,7 +24,6 @@ from snoozy_scribe.config import ConfigError, setting, transcription_settings
 from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
 from snoozy_scribe.settings_sections.controls import ON, VocabularyChecklist, set_on
 from snoozy_scribe.settings_sections.model_picker import ModelPickerRow, ModelStatus, set_warning, warning_line
-from snoozy_scribe.settings_sections.transcribe_run import TranscribeRunGroup
 from snoozy_scribe.settings_sections.transcription_advanced import TranscriptionAdvanced
 
 LANGUAGES = [
@@ -80,8 +80,10 @@ class TranscriptionSection:
     title = "Transcription"
     symbol = "waveform"
 
-    def __init__(self, status: ModelStatus) -> None:
+    def __init__(self, status: ModelStatus, open_transcribe: Callable[[], None]) -> None:
         self._status = status
+        # Shown by the Settings window as a floating glass button over the section.
+        self.floating_action = ("Transcribe audio…", open_transcribe)
         self._targets: list = []
         self._pickers: list[ModelPickerRow] = []
         self._speakers: list[list[str]] = []
@@ -89,10 +91,9 @@ class TranscriptionSection:
     # --- build ---------------------------------------------------------------
 
     def build(self):
-        self._run = TranscribeRunGroup(self._targets)
         self._advanced = TranscriptionAdvanced(self._targets)
         column = cocoa_ui.stack(
-            [self._run.view, self._speech_group(), self._vocab_group(), self._output_group(), self._speakers_group(),
+            [self._vocab_group(), self._output_group(), self._speakers_group(), self._speech_group(),
              self._cleanup_group(), self._advanced.view],
             spacing=cocoa_ui.SECTION_SPACING,
             fill=True,
@@ -189,7 +190,7 @@ class TranscriptionSection:
             rows,
             heading="Output",
             help="Craig exports dropped in the drop folder are picked up automatically. "
-            "Transcribe above uses these choices.",
+            "The Transcribe audio window uses these choices.",
         )
 
     def _speakers_group(self):
@@ -245,19 +246,6 @@ class TranscriptionSection:
     def _cleanup_default() -> str:
         section = settings_store.base_config().get(CLEANUP)
         return (section.get("model") if isinstance(section, dict) else None) or DEFAULT_CLEANUP_MODEL
-
-    def reveal(self, anchor: str) -> None:
-        """Scroll the part named `anchor` ("transcribe", the top) into view."""
-        if anchor == "transcribe":
-            # After the window's first layout, so the scroll view has its size.
-            callAfter(self._scroll_to_top)
-
-    def _scroll_to_top(self) -> None:
-        view = self._run.view
-        window = view.window()
-        if window is not None:
-            window.layoutIfNeeded()
-        view.scrollRectToVisible_(view.bounds())
 
     # --- shown / hidden ------------------------------------------------------
 

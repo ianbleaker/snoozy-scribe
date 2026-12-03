@@ -1,23 +1,25 @@
-"""Settings › Transcription › Transcribe: run transcribe.py on an audio input.
+"""The Transcribe audio window: run transcribe.py on an audio input.
 
 Runs transcribe.py as a subprocess (snoozy_scribe.transcribe_runner),
 streaming its stdout into a log and its `@@PROGRESS@@` JSON events into a
-progress bar. The group holds only the per-run inputs (audio, separate files,
-output name, time window, shared mic, speaker name). The model, output
+progress bar. The window holds only the per-run inputs (audio, separate
+files, output name, time window, shared mic, speaker name). The model, output
 folder, timestamps, [inaudible], bleed markers and saving the log come from
-the section's own persistent controls, read when Start is pressed, so a
-change made during a run applies to the next one. Exposes only a subset of
-the CLI's flags; see docs/audio-file-transcription.md.
+Settings › Transcription, read when Start is pressed, so a change made during
+a run applies to the next one. Exposes only a subset of the CLI's flags; see
+docs/audio-file-transcription.md.
 
-Settings builds each section once and keeps it, so a run survives closing
-the window; quitting the app terminates it. Main thread only, except the
-runner's reader thread, which hands everything over with `callAfter`.
+Opened from the menu's "Transcribe Audio…" and from the floating
+"Transcribe audio…" button in Settings › Transcription. Built once and kept,
+so closing it mid-run only hides it; quitting the app terminates the run.
+Main thread only, except the runner's reader thread, which hands everything
+over with `callAfter`.
 """
-
 from __future__ import annotations
 
 import subprocess
 import time
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -25,7 +27,7 @@ import AppKit
 import Foundation
 from PyObjCTools.AppHelper import callAfter
 
-from snoozy_scribe import cocoa_ui
+from snoozy_scribe import cocoa_ui, identity
 from snoozy_scribe.audio_input import AUDIO_EXTENSIONS, InputError, InputKind, detect_input
 from snoozy_scribe.config import ConfigError, transcription_settings
 from snoozy_scribe.models import transcription_model
@@ -61,11 +63,20 @@ def _shared_settings():
 
 
 class TranscribeRunGroup:
-    """The Transcribe group: `view` is the form group followed by the
-    buttons, progress, status and log."""
+    """The window's content: `view` is the form group followed by the
+    buttons, progress, status and log. `on_layout()` runs when its height
+    changes (the Detected row or the log shown or hidden); `on_open_settings()`
+    opens Settings › Transcription."""
 
-    def __init__(self, targets: list) -> None:
+    def __init__(
+        self,
+        targets: list,
+        on_layout: Callable[[], None] = lambda: None,
+        on_open_settings: Callable[[], None] | None = None,
+    ) -> None:
         self._targets = targets
+        self._on_layout = on_layout
+        self._on_open_settings = on_open_settings
         self._proc: TranscribeRun | None = None
         self._cancelling = False
         self._result: dict | None = None
@@ -140,7 +151,7 @@ class TranscribeRunGroup:
                 cocoa_ui.row("Speaker name", self.speaker_entry),
             ],
             heading="Transcribe",
-            help="Model, output folder, timestamps and markers come from the settings below. "
+            help="Model, output folder, timestamps and markers come from Settings › Transcription. "
             "A blank time window transcribes the whole recording.",
         )
 
@@ -148,7 +159,12 @@ class TranscribeRunGroup:
         self.cancel_button = cocoa_ui.button("Cancel", lambda _s: self._cancel(), t)
         self.open_transcript_button = cocoa_ui.button("Open transcript", lambda _s: self._open_transcript(), t)
         self.open_folder_button = cocoa_ui.button("Open folder", lambda _s: self._open_folder(), t)
-        buttons = cocoa_ui.row("", self.start_button, self.open_transcript_button, self.open_folder_button)
+        leading = (
+            cocoa_ui.button("Transcription Settings…", lambda _s: self._on_open_settings(), t)
+            if self._on_open_settings is not None
+            else ""
+        )
+        buttons = cocoa_ui.row(leading, self.start_button, self.open_transcript_button, self.open_folder_button)
 
         self.progress_bar = AppKit.NSProgressIndicator.alloc().init()
         self.progress_bar.setStyle_(AppKit.NSProgressIndicatorStyleBar)
@@ -177,7 +193,9 @@ class TranscribeRunGroup:
         self.log.textContainer().setWidthTracksTextView_(True)
         self._log_font = AppKit.NSFont.fontWithName_size_("Menlo", 12) or AppKit.NSFont.userFixedPitchFontOfSize_(12)
         self.log.setFont_(self._log_font)
-        self._log = cocoa_ui.disclosure("Log", cocoa_ui.scroll_view(self.log, min_height=LOG_MIN_HEIGHT), t)
+        self._log = cocoa_ui.disclosure(
+            "Log", cocoa_ui.scroll_view(self.log, min_height=LOG_MIN_HEIGHT), t, on_toggle=lambda _e: self._on_layout()
+        )
 
         return cocoa_ui.stack([form, buttons, progress_row, status_row, self._log], spacing=8, fill=True)
 
@@ -231,6 +249,7 @@ class TranscribeRunGroup:
         set_warning(self._input_warning, self._input_warning_text, error or None)
         # The row shows only once there's something to report.
         cocoa_ui.set_row_hidden(self._detected_row, not (text or error))
+        self._on_layout()
         self._apply_input_rules()
 
     def _separate(self) -> bool:
@@ -434,7 +453,9 @@ class TranscribeRunGroup:
     def _log_append(self, text: str, tag: str | None = None) -> None:
         if tag == "error":
             # Failures are only explained in the log, so don't leave it hidden.
-            cocoa_ui.set_expanded(self._log, True)
+            if self._log._content.isHidden():
+                cocoa_ui.set_expanded(self._log, True)
+                self._on_layout()
         color = AppKit.NSColor.systemRedColor() if tag == "error" else AppKit.NSColor.textColor()
         attributed = AppKit.NSAttributedString.alloc().initWithString_attributes_(
             text + "\n",
@@ -460,3 +481,71 @@ class TranscribeRunGroup:
 
     def _log_clear(self) -> None:
         self.log.setString_("")
+
+WINDOW_WIDTH = 600
+
+
+class TranscribeWindow:
+    """The window around a TranscribeRunGroup. Its height follows the content
+    (the log opening grows it); it isn't resizable. `on_open_settings()`
+    opens Settings › Transcription."""
+
+    def __init__(self, on_open_settings: Callable[[], None]) -> None:
+        self._targets: list = []
+        self._window = None
+        self._on_open_settings = on_open_settings
+        self._group: TranscribeRunGroup | None = None
+
+    def show(self) -> None:
+        AppKit.NSApplication.sharedApplication()
+        if self._window is None:
+            self._build()
+        elif self._window.isMiniaturized():
+            self._window.deminiaturize_(None)
+        cocoa_ui.ensure_main_menu(identity.APP_NAME)
+        cocoa_ui.window_opened(self)
+        AppKit.NSApp.activateIgnoringOtherApps_(True)
+        self._window.makeKeyAndOrderFront_(None)
+
+    def _build(self) -> None:
+        style = (
+            AppKit.NSWindowStyleMaskTitled | AppKit.NSWindowStyleMaskClosable | AppKit.NSWindowStyleMaskMiniaturizable
+        )
+        window = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
+            AppKit.NSMakeRect(0, 0, WINDOW_WIDTH, 400), style, AppKit.NSBackingStoreBuffered, False
+        )
+        window.setTitle_("Transcribe audio")
+        window.setReleasedWhenClosed_(False)
+        self._delegate = cocoa_ui.Delegate(will_close=lambda: cocoa_ui.window_closed(self))
+        window.setDelegate_(self._delegate)
+        self._window = window
+        self._group = TranscribeRunGroup(self._targets, on_layout=self._fit, on_open_settings=self._on_open_settings)
+        root = AppKit.NSView.alloc().init()
+        view = self._group.view
+        view.setTranslatesAutoresizingMaskIntoConstraints_(False)
+        root.addSubview_(view)
+        margin = cocoa_ui.SECTION_SPACING
+        for a, b in (
+            (view.leadingAnchor(), root.leadingAnchor()),
+            (view.topAnchor(), root.topAnchor()),
+            (root.trailingAnchor(), view.trailingAnchor()),
+            (root.bottomAnchor(), view.bottomAnchor()),
+        ):
+            a.constraintEqualToAnchor_constant_(b, margin).setActive_(True)
+        window.setContentView_(root)
+        self._root = root
+        self._fit()
+        window.center()
+
+    def _fit(self) -> None:
+        """Size the window to its content, keeping its top edge in place."""
+        if self._window is None or not hasattr(self, "_root"):
+            return
+        self._root.layoutSubtreeIfNeeded()
+        height = self._root.fittingSize().height
+        frame = self._window.frame()
+        top = frame.origin.y + frame.size.height
+        new = self._window.frameRectForContentRect_(AppKit.NSMakeRect(0, 0, WINDOW_WIDTH, height))
+        self._window.setFrame_display_(
+            AppKit.NSMakeRect(frame.origin.x, top - new.size.height, new.size.width, new.size.height), True
+        )

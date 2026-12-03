@@ -239,11 +239,7 @@ class DictateApp(rumps.App):
             self._history_menu,
             None,
             # After the menu closes: showing it switches the activation policy.
-            rumps.MenuItem(
-                "Transcribe Audio…",
-                callback=lambda _s: self._after_menu(lambda: self._open_settings_window("Transcription", "transcribe")),
-                key="t",
-            ),
+            rumps.MenuItem("Transcribe Audio…", callback=lambda _s: self._after_menu(self._open_transcribe_window), key="t"),
             rumps.MenuItem("Settings…", callback=lambda _s: self._after_menu(self._open_settings_window), key=","),
             None,
             *self._release_items(),
@@ -286,6 +282,7 @@ class DictateApp(rumps.App):
         self._refresh_key_hints()
         self._tap.start()
         self._settings_window = None
+        self._transcribe_window = None
         # Terminal runs skip this: their grants belong to Python, not the app.
         if running_as_bundle() and not all_granted():
             # NSApp isn't running until app.run(), so show on the first tick.
@@ -535,6 +532,16 @@ class DictateApp(rumps.App):
         right, target = answer
         self._write_term(target, right, [heard])
 
+    def _open_transcribe_window(self) -> None:
+        # Created once and kept: closing it mid-run only hides it.
+        if self._transcribe_window is None:
+            from snoozy_scribe.transcribe_window import TranscribeWindow
+
+            self._transcribe_window = TranscribeWindow(
+                on_open_settings=lambda: self._open_settings_window("Transcription")
+            )
+        self._transcribe_window.show()
+
     def _open_settings_window(self, section: str | None = None, anchor: str | None = None) -> None:
         # Built on first open; kept, so sections keep their state.
         if self._settings_window is None:
@@ -563,7 +570,7 @@ class DictateApp(rumps.App):
                     DictationSection(
                         self._bindings, self._appearance, status, show_section=lambda name: self._settings_window.show(name)
                     ),
-                    TranscriptionSection(status),
+                    TranscriptionSection(status, open_transcribe=self._open_transcribe_window),
                     VocabularySection(),
                     ModelServerSection(self._server, status),
                 ]

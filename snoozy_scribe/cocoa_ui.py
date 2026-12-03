@@ -97,6 +97,15 @@ def button(title: str, fn: Callable, owner_targets: list):
     return AppKit.NSButton.buttonWithTitle_target_action_(title, _target(fn, owner_targets), "perform:")
 
 
+def glass_button(title: str, fn: Callable, owner_targets: list):
+    """A push button floating over content: the glass bezel on macOS 26+,
+    else the standard rounded one."""
+    view = button(title, fn, owner_targets)
+    if has_glass():
+        view.setBezelStyle_(getattr(AppKit, "NSBezelStyleGlass", 16))
+    return view
+
+
 def text_field(placeholder: str = "", delegate: Delegate | None = None):
     field = AppKit.NSTextField.textFieldWithString_("")
     if placeholder:
