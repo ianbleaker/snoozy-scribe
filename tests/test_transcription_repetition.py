@@ -2,7 +2,7 @@
 
 import pytest
 
-from transcribe import (
+from snoozy_scribe.transcription.repetition import (
     REPETITION_MIN_REPEATS,
     SEGMENT_REPETITION_MIN_REPEATS,
     collapse_char_repetition,
