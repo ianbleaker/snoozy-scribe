@@ -57,9 +57,8 @@ log = logging.getLogger("dictate")
 
 # Worker queue item kinds that need the models loaded first. "load" only
 # loads them (a hotkey press, or wake or unlock with the payload
-# "preload"). "api" items (dictations from
-# other apps through the model server) load them too, but report a failure
-# to their caller.
+# "preload"). "api" items (dictations from other apps through the model
+# server) load them too, but report a failure to their caller.
 MODEL_ITEM_KINDS = {"clip", "fix", "load"}
 # Toast text while a model loads, by kind: the model server's roles, the
 # dictation models for a dictation, and their wake/unlock preload.
