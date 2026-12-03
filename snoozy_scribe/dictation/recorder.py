@@ -7,7 +7,7 @@ import threading
 import numpy as np
 import sounddevice
 
-SAMPLE_RATE = 16000
+from snoozy_scribe.audio_decode import SAMPLE_RATE
 
 
 class Recorder:

@@ -62,8 +62,6 @@ from snoozy_scribe.vocabulary import (
     vocabulary_path,
 )
 
-VAD_SAMPLE_RATE = 16000
-assert VAD_SAMPLE_RATE == SAMPLE_RATE, "VAD and the shared decoder must agree on the sample rate"
 
 # Arbitrary fixed epoch used as merge_tracks()'s timestamp base in "elapsed"
 # timestamp mode, so the first segment lands at 00:00:00 instead of the real
@@ -650,7 +648,7 @@ def crop_track(audio_path: Path, start: float, length: float, dest_dir: Path, us
         with wave.open(str(dest_path), "wb") as out:
             out.setnchannels(1)
             out.setsampwidth(2)
-            out.setframerate(VAD_SAMPLE_RATE)
+            out.setframerate(SAMPLE_RATE)
             out.writeframes(pcm.tobytes())
         return dest_path
     cmd = [
@@ -668,7 +666,7 @@ def crop_track(audio_path: Path, start: float, length: float, dest_dir: Path, us
     return dest_path
 
 
-# 10ms frames at VAD_SAMPLE_RATE; dedup_bleed() converts seconds to frame
+# 10ms frames at SAMPLE_RATE; dedup_bleed() converts seconds to frame
 # indices as `int(seconds * 100)`.
 ENVELOPE_FRAME_SAMPLES = 160
 
@@ -718,7 +716,7 @@ def detect_speech_regions(
     for entry in timestamps:
         regions.append(entry["start"])
         regions.append(entry["end"])
-    duration = len(wav) / VAD_SAMPLE_RATE
+    duration = len(wav) / SAMPLE_RATE
     return regions, duration, compute_envelope(wav)
 
 
@@ -734,7 +732,7 @@ def speech_frames(regions: list[float]) -> int:
     -> mel frames) so this estimate and mlx_whisper's reported frame count
     for each region agree exactly.
     """
-    samples = [round(ts * VAD_SAMPLE_RATE) for ts in regions]
+    samples = [round(ts * SAMPLE_RATE) for ts in regions]
     return sum(
         (end - start) // HOP_LENGTH for start, end in zip(samples[::2], samples[1::2])
     )
@@ -880,7 +878,7 @@ def transcribe_track(
         for start, end in regions[regions_done:]:
             if cancelled is not None and cancelled.is_set():
                 raise TranscriptionCancelled()
-            region_audio = audio[round(start * VAD_SAMPLE_RATE):round(end * VAD_SAMPLE_RATE)]
+            region_audio = audio[round(start * SAMPLE_RATE):round(end * SAMPLE_RATE)]
             result = mlx_whisper.transcribe(
                 region_audio,
                 path_or_hf_repo=str(model_path),
