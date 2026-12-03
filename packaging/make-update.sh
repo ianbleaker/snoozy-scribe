@@ -12,6 +12,7 @@ set -eu
 
 PACKAGING_DIR=$(cd "$(dirname "$0")" && pwd)
 REPO_DIR=$(dirname "$PACKAGING_DIR")
+# fetch.sh sources versions.env (REPO and the inputs).
 . "$PACKAGING_DIR/fetch.sh"
 
 DIST="$REPO_DIR/dist"
@@ -22,8 +23,8 @@ plist() { /usr/libexec/PlistBuddy -c "Print :$1" "$APP/Contents/Info.plist"; }
 NAME=$(plist CFBundleName)
 VERSION=$(plist CFBundleShortVersionString)
 BUILD=$(plist CFBundleVersion)
-RELEASE_PAGE="https://github.com/ianbleaker/snoozy-scribe/releases/tag/v$VERSION"
-URL_BASE="${DOWNLOAD_URL_BASE:-https://github.com/ianbleaker/snoozy-scribe/releases/download/v$VERSION}"
+RELEASE_PAGE="https://github.com/$REPO/releases/tag/v$VERSION"
+URL_BASE="${DOWNLOAD_URL_BASE:-https://github.com/$REPO/releases/download/v$VERSION}"
 
 SPARKLE_DIR="$BUILD_CACHE/sparkle-$SPARKLE_VERSION"
 if [ ! -x "$SPARKLE_DIR/bin/sign_update" ]; then
