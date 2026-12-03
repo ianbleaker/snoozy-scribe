@@ -39,7 +39,7 @@ from snoozy_scribe.dictation.services import ServiceProvider
 from snoozy_scribe.dictation.services import register as register_services
 from snoozy_scribe.dictation.vocab_state import VocabState
 from snoozy_scribe.server.controller import ServerController
-from snoozy_scribe.server.errors import AudioTooLong, BadAudio, DictationUnavailable
+from snoozy_scribe.server.errors import AudioTooLong, BadAudio, BadLanguage, DictationUnavailable
 from snoozy_scribe.server.download import Downloader
 from snoozy_scribe.config import ConfigError, setting
 from snoozy_scribe.settings_store import effective_config
@@ -714,16 +714,21 @@ class DictateApp(rumps.App):
             log.info("models unloaded (idle)")
         self._models = "unloaded"
 
-    def dictate_api(self, audio_path: Path, context: dict | None, cleanup: bool) -> concurrent.futures.Future:
+    def dictate_api(
+        self, audio_path: Path, context: dict | None, cleanup: bool, language: str | None = None
+    ) -> concurrent.futures.Future:
         """Dictate an audio file for another app (the model server's
-        /scribe/v1/dictations). Any thread. The future resolves to
-        {"raw", "clean", "used_fallback"}, or fails with DictationUnavailable,
-        BadAudio or AudioTooLong."""
+        /scribe/v1/dictations). Any thread. `language` (`auto` or a Whisper
+        language code) overrides the configured one for this clip. The future
+        resolves to {"raw", "clean", "used_fallback"}, or fails with
+        DictationUnavailable, BadLanguage, BadAudio or AudioTooLong."""
         future: concurrent.futures.Future = concurrent.futures.Future()
-        self._clips.put(("api", (audio_path, cleanup, future), context))
+        self._clips.put(("api", (audio_path, cleanup, language, future), context))
         return future
 
-    def _api_dictation(self, audio_path: Path, cleanup: bool, future: concurrent.futures.Future, context) -> None:
+    def _api_dictation(
+        self, audio_path: Path, cleanup: bool, language: str | None, future: concurrent.futures.Future, context
+    ) -> None:
         """Worker thread. Never pastes, adds to History or changes the status."""
         from snoozy_scribe.dictation import pipeline
 
@@ -735,6 +740,13 @@ class DictateApp(rumps.App):
                     DictationUnavailable(f"The dictation models couldn't be loaded; see {LOG_PATH_DISPLAY}.")
                 )
                 return
+            settings = self._settings
+            if language is not None:
+                try:
+                    settings = pipeline.with_language(settings, language)
+                except ValueError as e:
+                    future.set_exception(BadLanguage(str(e)))
+                    return
             try:
                 audio = pipeline.decode_audio_file(audio_path)
             except Exception as e:
@@ -749,7 +761,7 @@ class DictateApp(rumps.App):
             raw, clean, used_fallback = pipeline.transcribe_and_clean(
                 audio,
                 self._vocab.current_vocabs(),
-                self._settings,
+                settings,
                 self._cleaner if cleanup else None,
                 context_line(context),
             )

@@ -24,7 +24,7 @@ from fastapi.responses import JSONResponse
 from starlette.datastructures import FormData, UploadFile
 
 from snoozy_scribe.server import models
-from snoozy_scribe.server.errors import BROWSER_MESSAGE, AudioTooLong, BadAudio, DictationUnavailable, ScribeError
+from snoozy_scribe.server.errors import BROWSER_MESSAGE, AudioTooLong, BadAudio, BadLanguage, DictationUnavailable, ScribeError
 
 
 def reject_browser(request: Request) -> None:
@@ -117,7 +117,7 @@ def _choice(form: FormData, key: str, choices: tuple[str, ...]) -> str | None:
 
 
 def router(dictate, jobs) -> APIRouter:
-    """The `/scribe/v1` routes. `dictate(path, context, cleanup)` returns a
+    """The `/scribe/v1` routes. `dictate(path, context, cleanup, language)` returns a
     concurrent Future, or is None when no dictation app hosts the server;
     `jobs` is the gateway's TranscriptionJobs."""
     api = APIRouter(prefix="/scribe/v1", dependencies=[Depends(reject_browser)])
@@ -134,12 +134,17 @@ def router(dictate, jobs) -> APIRouter:
         cleanup = _choice(form, "cleanup", ("true", "false")) != "false"
         app_name, window = _text(form, "app"), _text(form, "window")
         context = {"app": app_name, "window": window} if app_name else None
+        # `auto` or a Whisper language code; None keeps the user's configured
+        # language. The worker checks the code against Whisper's list.
+        language = (_text(form, "language") or "").lower() or None
         path = await read_input(form, None, remote=is_remote(request))
         uploaded = form.get("path") is None
         try:
-            return await asyncio.wrap_future(dictate(path, context, cleanup))
+            return await asyncio.wrap_future(dictate(path, context, cleanup, language))
         except DictationUnavailable as e:
             raise ScribeError(503, "dictation_unavailable", str(e)) from e
+        except BadLanguage as e:
+            raise ScribeError(400, "bad_request", str(e)) from e
         except BadAudio as e:
             # Name the upload, not the temp file it was saved to.
             message = str(e).replace(str(path), form["file"].filename or "the upload") if uploaded else str(e)

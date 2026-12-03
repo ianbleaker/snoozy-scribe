@@ -31,3 +31,7 @@ class BadAudio(Exception):
 
 class AudioTooLong(Exception):
     """The dictation clip is over the length limit (413 audio_too_long)."""
+
+
+class BadLanguage(Exception):
+    """The dictation `language` isn't one Whisper knows (400 bad_request)."""
