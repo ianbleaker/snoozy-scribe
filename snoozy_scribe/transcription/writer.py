@@ -29,18 +29,18 @@ def write_transcript(
     merged: list[tuple[datetime, str, str]],
     flagged_lines: list[tuple[datetime, str, str]],
     pruned_lines: list[tuple[datetime, str, str]],
-    session_title: str,
+    title: str,
     output_dir: Path,
     timestamp_format: str,
     line_format: str,
     merge_stats: dict[str, int],
-    session_start: datetime,
+    started_at: datetime,
     filename_suffix: str = "",
     output_name: str | None = None,
 ) -> Path:
     """Write the merged transcript as a Markdown file with YAML frontmatter.
 
-    The frontmatter `date` comes from `session_start` (the Craig manifest's
+    The frontmatter `date` comes from `started_at` (the Craig manifest's
     start time), not from the line timestamps: in elapsed mode those are
     offsets from a placeholder epoch, so their date is meaningless.
 
@@ -64,21 +64,21 @@ def write_transcript(
     way, kept apart from `.errors.md` so review-worthy lines aren't buried.
 
     `output_name`, if given, overrides the filename slug (via `--output-name`)
-    without affecting `session_title`, which is still recorded as-is in the
+    without affecting `title`, which is still recorded as-is in the
     frontmatter `title` field.
     """
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    slug = slugify(output_name) if output_name else slugify(session_title)
+    slug = slugify(output_name) if output_name else slugify(title)
     output_path = output_dir / f"{slug}{filename_suffix}.md"
     errors_path = output_dir / f"{slug}{filename_suffix}{ERRORS_SUFFIX}"
     pruned_path = output_dir / f"{slug}{filename_suffix}{PRUNED_SUFFIX}"
 
     speakers = list(dict.fromkeys(name for _, name, _ in merged))
-    date = session_start.date().isoformat()
+    date = started_at.date().isoformat()
 
     frontmatter = yaml.safe_dump(
-        {"date": date, "title": session_title, "speakers": speakers, "pruning": merge_stats},
+        {"date": date, "title": title, "speakers": speakers, "pruning": merge_stats},
         sort_keys=False,
     )
 

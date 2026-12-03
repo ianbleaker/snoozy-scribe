@@ -1,9 +1,9 @@
-"""Session transcription window (AppKit).
+"""Transcription window (AppKit).
 
 Runs transcribe.py as a subprocess (snoozy_scribe.transcribe_runner),
 streaming its stdout into a log pane and its `@@PROGRESS@@` JSON events into
 a progress bar. Exposes only a subset of the CLI's flags; see
-docs/session-transcription.md.
+docs/audio-transcription.md.
 
 Hosted in-process by the menu-bar app (dictate.py), or standalone by gui.py.
 Main thread only, except the reader threads, which hand everything to the
@@ -185,14 +185,14 @@ class TranscribeWindow:
         _stretch(self.output_dir_entry)
         self.output_dir_button = cocoa_ui.button("Browse…", lambda _s: self._pick_output_dir(), self._targets)
 
-        self.output_entry = cocoa_ui.text_field("Blank = slugified session title")
+        self.output_entry = cocoa_ui.text_field("Blank = slugified title")
 
         self.start_entry = cocoa_ui.text_field("Start (HH:MM:SS)")
         _fixed_width(self.start_entry, 140)
         self.end_entry = cocoa_ui.text_field("End (HH:MM:SS)")
         _fixed_width(self.end_entry, 140)
         window_row = _hstack(
-            [self.start_entry, cocoa_ui.label("to"), self.end_entry, cocoa_ui.label("Blank = whole session", secondary=True)]
+            [self.start_entry, cocoa_ui.label("to"), self.end_entry, cocoa_ui.label("Blank = whole recording", secondary=True)]
         )
 
         self.shared_mic_entry = cocoa_ui.text_field("e.g. bob42@01:44:00=Bob,Carol — separate several with ;")

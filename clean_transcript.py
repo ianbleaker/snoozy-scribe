@@ -1,7 +1,7 @@
-"""Run the local LLM cleanup pass over an existing session transcript.
+"""Run the local LLM cleanup pass over an existing transcript.
 
 Writes <stem>-cleaned.md and <stem>-cleaned.changes.md next to the input.
-See docs/session-transcription.md ("LLM cleanup").
+See docs/audio-transcription.md ("LLM cleanup").
 """
 
 from __future__ import annotations

@@ -96,7 +96,7 @@ from snoozy_scribe.vocabulary import (
 
 # Arbitrary fixed epoch used as merge_tracks()'s timestamp base in "elapsed"
 # timestamp mode, so the first segment lands at 00:00:00 instead of the real
-# session wall-clock time. Sessions run well under 24h, so this never wraps.
+# recording's wall-clock time. Recordings run well under 24h, so this never wraps.
 _ELAPSED_TIMESTAMP_EPOCH = datetime(2000, 1, 1)
 
 
@@ -283,7 +283,7 @@ class AudioSource:
     # Track key -> audio path. The key names the track's partial file and is
     # the name speaker_map and --shared-mic match against.
     tracks: dict[str, Path]
-    session_start: datetime
+    started_at: datetime
     # Set only for a Craig .zip input, which moves to processed/ afterwards.
     zip_path: Path | None = None
     # Track key -> display name, bypassing speaker_map.
@@ -308,12 +308,12 @@ def craig_source(input_path: Path, tmp_dir: str | None, title: str | None) -> Au
 
     print("PARSING MANIFEST...")
     _progress_events.step("Reading manifest")
-    session_start, usernames = parse_manifest(craig_folder)
-    print(f"  Parsed manifest: {len(usernames)} speakers, session started {session_start}")
+    started_at, usernames = parse_manifest(craig_folder)
+    print(f"  Parsed manifest: {len(usernames)} speakers, session started {started_at}")
     return AudioSource(
         title=title or (input_path.resolve().stem if is_zip else input_path.resolve().name),
         tracks=match_tracks(craig_folder, usernames),
-        session_start=session_start,
+        started_at=started_at,
         zip_path=input_path if is_zip else None,
     )
 
@@ -326,13 +326,13 @@ def file_source(audio_path: Path, title: str | None, speaker: str | None) -> Aud
     """
     print("READING AUDIO...")
     _progress_events.step("Reading audio")
-    session_start = recording_start(audio_path)
-    print(f"  {audio_path.name}, recording started about {session_start:%Y-%m-%d %H:%M:%S %Z}")
+    started_at = recording_start(audio_path)
+    print(f"  {audio_path.name}, recording started about {started_at:%Y-%m-%d %H:%M:%S %Z}")
     key = audio_path.stem
     return AudioSource(
         title=title or key,
         tracks={key: audio_path},
-        session_start=session_start,
+        started_at=started_at,
         speaker_overrides={key: speaker or "Speaker"},
     )
 
@@ -362,7 +362,7 @@ def folder_source(folder: Path, audio_files: list[Path], title: str | None) -> A
     return AudioSource(
         title=title or folder.resolve().name,
         tracks={keys[path]: path for path in audio_files},
-        session_start=min(starts.values()),
+        started_at=min(starts.values()),
     )
 
 
@@ -373,7 +373,7 @@ def prune_stale_partials(settings: RunSettings, keep: Collection[str]) -> None:
     pruned = prune_partials(settings.partial_max_age_days, keep=keep)
     if pruned:
         print(
-            f"Pruned {len(pruned)} cached session(s) unused for "
+            f"Pruned {len(pruned)} cached recording(s) unused for "
             f"{settings.partial_max_age_days:g}+ days: {', '.join(pruned)}"
         )
 
@@ -462,7 +462,7 @@ def transcribe_audio(
         # longest one; shorter tracks are cropped to whatever part of the
         # window they cover, and dropped if they end before it starts.
         durations = {username: probe_duration(path) for username, path in matched.items()}
-        session_duration = max(durations.values())
+        recording_duration = max(durations.values())
         if settings.test_seconds is not None:
             if settings.window_start_arg is not None:
                 window_start = settings.window_start_arg
@@ -473,16 +473,16 @@ def transcribe_audio(
             window_end = window_start + settings.test_seconds
         else:
             window_start = settings.window_start_arg if settings.window_start_arg is not None else 0.0
-            window_end = settings.window_end_arg if settings.window_end_arg is not None else session_duration
+            window_end = settings.window_end_arg if settings.window_end_arg is not None else recording_duration
         window_label = (
             f"{timedelta(seconds=round(window_start))}-{timedelta(seconds=round(window_end))}"
         )
         if window_end <= window_start:
             raise TranscriptionError(f"requested window ({window_label}) ends before it starts")
-        if window_end > session_duration:
+        if window_end > recording_duration:
             raise TranscriptionError(
                 f"requested window ({window_label}) runs past the end of the "
-                f"recording ({timedelta(seconds=round(session_duration))})"
+                f"recording ({timedelta(seconds=round(recording_duration))})"
             )
         _progress_events.step("Cropping tracks to the window")
         crop_dir = Path(exit_stack.enter_context(tempfile.TemporaryDirectory()))
@@ -698,7 +698,7 @@ def transcribe_audio(
         settings.show_bleed_markers,
         settings.verbose,
     )
-    timestamp_base = _ELAPSED_TIMESTAMP_EPOCH if settings.timestamp_mode == "elapsed" else source.session_start
+    timestamp_base = _ELAPSED_TIMESTAMP_EPOCH if settings.timestamp_mode == "elapsed" else source.started_at
     merged, flagged_lines, merge_stats, shared_labels, pruned_lines = merge_tracks(
         timestamp_base,
         transcripts,
@@ -764,7 +764,7 @@ def transcribe_audio(
         settings.timestamp_format,
         settings.line_format,
         merge_stats,
-        source.session_start,
+        source.started_at,
         filename_suffix=filename_suffix,
         output_name=settings.output_name,
     )
@@ -916,7 +916,7 @@ def main() -> None:
         "mlx_whisper doesn't implement beam search. Omit to leave mlx_whisper's "
         "default (a single resample per retry). Overrides the config `best_of` key.",
     )
-    parser.add_argument("--title", help="Override the session title")
+    parser.add_argument("--title", help="Override the transcript title")
     parser.add_argument(
         "--separate",
         action="store_true",
@@ -933,8 +933,8 @@ def main() -> None:
         "--output-name",
         help="Override the transcript filename stem (e.g. `--output-name foo` "
         "writes foo.md and, if any lines are flagged, foo.errors.md), without "
-        "changing the session `title` recorded in the frontmatter. Defaults to "
-        "a slugified version of the session title.",
+        "changing the `title` recorded in the frontmatter. Defaults to "
+        "a slugified version of the title.",
     )
     parser.add_argument(
         "--vocabulary",
@@ -1024,7 +1024,7 @@ def main() -> None:
     parser.add_argument(
         "--fresh",
         action="store_true",
-        help="Ignore any saved partial output for this session and retranscribe "
+        help="Ignore any saved partial output for this input and retranscribe "
         "every track from scratch.",
     )
     parser.add_argument(
@@ -1094,7 +1094,7 @@ def main() -> None:
         # The transcription window cancels by terminating this process. Turning SIGTERM into the
         # same exception the Escape-then-y cancel raises lets the `with` blocks
         # below unwind, so temp dirs (zip extraction, --test crops) are cleaned
-        # up instead of leaking a whole extracted session per cancel.
+        # up instead of leaking a whole extracted Craig export per cancel.
         signal.signal(signal.SIGTERM, _raise_cancelled)
 
     if args.test is not None and args.end is not None:
@@ -1135,7 +1135,7 @@ def main() -> None:
         removed = prune_partials(args.prune_cache)
         for slug in removed:
             print(f"  removed {paths.PARTIAL_CACHE_DIR / slug}")
-        print(f"Pruned {len(removed)} cached session(s).")
+        print(f"Pruned {len(removed)} cached recording(s).")
         return
     if not args.model and "whisper_model" not in config:
         sys.exit(f"error: whisper_model is missing from {args.config} and --model wasn't passed")

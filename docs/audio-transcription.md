@@ -1,4 +1,4 @@
-# Session transcription
+# Audio transcription
 
 A local CLI tool that transcribes audio into a Markdown transcript with per-line timestamps. It takes a Craig-recorded Discord session (one audio file per speaker plus an `info.txt` manifest), a single audio file, or a folder of audio files. Several tracks are merged chronologically across speakers.
 
@@ -33,20 +33,20 @@ For non-Craig input, the recording's start time (used by `--clock-timestamps` an
 
 If omitted, the oldest `.zip` file in `input_dir` (`data/input/` by default) is picked up automatically — drop Craig `.zip` exports there and run without arguments. After a successful run, a zip that was extracted (whether passed explicitly or auto-picked) is moved into `<input_dir>/processed/`. Each track's transcribed segments are cached under `data/cache/partial/<slug>/` as each speech region finishes, and kept after the run. A run that crashes or is cancelled resumes from the last finished region when rerun. Rerunning the same input, including a zip already in `data/input/processed/`, reuses them and only re-runs VAD and merging. A cached track is reused only if its audio file is unchanged (same size and same first MiB). Pass `--fresh` to retranscribe from scratch. If the cache was built with different settings (for example another `--model`), the run stops and lists what differs instead of discarding it. Caches unused for `partial_max_age_days` (default 30; `0` turns it off) are deleted at the start of each full run. `--prune-cache` deletes every cache and exits, and `--prune-cache DAYS` deletes only the ones unused for DAYS or more.
 
-The transcript is written to `output_dir` (`~/Documents/snoozy-scribe/transcripts/` by default; the first run asks for Documents access) as `<session-title>.md`. Lines Whisper's decode couldn't be trusted for show `!! [inaudible]` in the transcript; if the run had any, the original garbled text is written alongside it to `<session-title>.errors.md` for manual review against the audio. Lines deliberately dropped as filler, crosstalk backchannels or laughter are logged, with the reason, to `<session-title>.pruned.md`.
+The transcript is written to `output_dir` (`~/Documents/snoozy-scribe/transcripts/` by default; the first run asks for Documents access) as `<title>.md`. Lines Whisper's decode couldn't be trusted for show `!! [inaudible]` in the transcript; if the run had any, the original garbled text is written alongside it to `<title>.errors.md` for manual review against the audio. Lines deliberately dropped as filler, crosstalk backchannels or laughter are logged, with the reason, to `<title>.pruned.md`.
 
 Options:
 
 - `--config <path>` — use a config file other than the Application Support `settings/config.yaml`.
 - `--model <repo-id>` — override the configured `whisper_model`.
-- `--title <title>` — override the session title (defaults to the input's basename, without the `.zip` or audio extension if applicable).
+- `--title <title>` — override the transcript title (defaults to the input's basename, without the `.zip` or audio extension if applicable).
 - `--speaker NAME` — speaker name for a single audio file, or for every file with `--separate` (default `Speaker`). Rejected for Craig and merged-folder input.
 - `--separate` — with a folder of audio files, transcribe each file into its own transcript, in one process so the model loads once. A file that fails is reported and skipped; the run ends with a summary and exits 1 if any file failed. Cancelling stops the batch, and finished files keep their transcripts. Can't be combined with `--title`, `--output-name`, `--start`/`--end`/`--test` or `--shared-mic`. Files whose names differ only by extension (`a.wav`, `a.m4a`) get it appended to their titles (`a-wav`, `a-m4a`).
 - `--output-dir PATH` — write the transcript files (`.md`, `.errors.md`, `.pruned.md`) here instead of `output_dir`. The segment cache stays under `output_dir`.
 - `--vocabulary <name>` — apply `settings/vocabulary/<name>.md`. Repeat it to apply several (merged alphabetically, see [vocabulary.md](vocabulary.md)). When given, it replaces the config `vocabularies` list. An unknown name exits with the list of available vocabularies.
 - `--enrich-vocabulary [FIELD,...]` — seed Whisper's `initial_prompt` with vocabulary enrichment fields in addition to term names. Bare flag includes every field found on any term; a comma-separated list (e.g. `--enrich-vocabulary Tagline,Description`) includes only those fields. Omit the flag entirely to seed only term names, with no enrichment.
-- `--start HH:MM:SS` / `--end HH:MM:SS` — transcribe only part of the session. Either bound can be omitted to mean the start or end of the recording. Timestamps stay relative to the whole session. The transcript is written as `<session-title>-<start>-<end>.md` (e.g. `my-session-01h30m-02h15m.md`) unless `--output-name` is given. A windowed run doesn't save resumable progress and doesn't move the zip into `processed/`, so you can come back for other windows or a full run later.
-- `--test [SECONDS]` — a quick windowed run of SECONDS (default 120), starting at `--start` if given or at a random point otherwise, written to `<session-title>-<start>-<end>.md` like `--start`/`--end`.
+- `--start HH:MM:SS` / `--end HH:MM:SS` — transcribe only part of the recording. Either bound can be omitted to mean the start or end of the recording. Timestamps stay relative to the whole recording. The transcript is written as `<title>-<start>-<end>.md` (e.g. `my-recording-01h30m-02h15m.md`) unless `--output-name` is given. A windowed run doesn't save resumable progress and doesn't move the zip into `processed/`, so you can come back for other windows or a full run later.
+- `--test [SECONDS]` — a quick windowed run of SECONDS (default 120), starting at `--start` if given or at a random point otherwise, written to `<title>-<start>-<end>.md` like `--start`/`--end`.
 - `--shared-mic USERNAME@START[-END]=NAME1,NAME2` — label one track's lines in a span with several players' names; see [Players sharing a mic](#players-sharing-a-mic).
 - `--keep-zip` — leave a Craig zip where it is instead of moving it into `<input_dir>/processed/` after a successful run. The model server's transcription jobs always pass it, so a client's zip is never moved.
 - `--prune-cache [DAYS]` — delete cached segments under `data/cache/partial/` (all of them, or only those unused for DAYS) and exit.
@@ -77,23 +77,23 @@ Config keys:
 - `timestamp_format` — `strftime()` format for each line's timestamp. Defaults to `"%H:%M:%S"`.
 - `timestamp_mode` — `"elapsed"` stamps each line with time since the start of the recording, so the first segment reads `00:00:00`; `"clock"` stamps it with the real wall-clock time it was recorded. Defaults to `"elapsed"`. Overridden by `--elapsed-timestamps` / `--clock-timestamps`.
 - `line_format` — `str.format()` template for each transcript line, with `{timestamp}`, `{speaker}`, and `{text}` placeholders. Use Markdown here to style the output, e.g. `"[{timestamp}] **{speaker}**: {text}"` to bold speaker names. Defaults to `"[{timestamp}] {speaker}: {text}"`.
-- `vocabularies` — list of vocabulary names (`settings/vocabulary/<name>.md`) session transcription applies, merged alphabetically. A single name is also accepted. Omit it to run without a vocabulary.
+- `vocabularies` — list of vocabulary names (`settings/vocabulary/<name>.md`) audio transcription applies, merged alphabetically. A single name is also accepted. Omit it to run without a vocabulary.
 
 
 ## LLM cleanup
 
 ```sh
-.venv/bin/python clean_transcript.py ~/Documents/snoozy-scribe/transcripts/<session-title>.md
+.venv/bin/python clean_transcript.py ~/Documents/snoozy-scribe/transcripts/<title>.md
 ```
 
 An optional second pass over a finished transcript, using the same local model as dictation cleanup (no network calls once it's downloaded). For each line the model either drops it (content-free lines and false starts the speaker restarts) or lightly edits it: punctuation, capitalization, um/uh, stutters. It never rephrases. Per-line guards keep the original whenever a rewrite drifts or a long line would be dropped.
 
 It writes two files next to the input, overwriting any from an earlier run:
 
-- `<session-title>-cleaned.md` — the cleaned transcript. Its frontmatter adds `source`, an `llm_cleanup` block (model, settings and counts) and a caveat. This is the input `/analyze-narrative` expects.
-- `<session-title>-cleaned.changes.md` — every dropped line, and every rewrite as its timestamp and speaker followed by only the changed word spans, each with one unchanged word either side so you can tell which of several identical fillers went (`` `lose, um, I` → `lose, I` ``).
+- `<title>-cleaned.md` — the cleaned transcript. Its frontmatter adds `source`, an `llm_cleanup` block (model, settings and counts) and a caveat. This is the input `/analyze-narrative` expects.
+- `<title>-cleaned.changes.md` — every dropped line, and every rewrite as its timestamp and speaker followed by only the changed word spans, each with one unchanged word either side so you can tell which of several identical fillers went (`` `lose, um, I` → `lose, I` ``).
 
-A full session (about 2,000 lines) takes several minutes. `--config <path>` uses a config file other than the Application Support `settings/config.yaml`.
+A long transcript (about 2,000 lines) takes several minutes. `--config <path>` uses a config file other than the Application Support `settings/config.yaml`.
 
 Config keys, all optional, under `transcript_cleanup:` (`model`, `chunk_lines` and `min_similarity` can also be set in Settings › Transcription):
 
@@ -121,11 +121,11 @@ The window runs `transcribe.py` for you and shows a progress bar, the elapsed ti
 - Transcribe each file separately (`--separate`) — only for a folder of audio files. While it's checked, Output name, Time window and Shared mic are disabled.
 - Speaker name (`--speaker`) — only for a single audio file, or with "Transcribe each file separately".
 - Output name (`--output-name`)
-- Time window — start and end as `HH:MM:SS` (`--start` / `--end`). Leave both blank to transcribe the whole session.
+- Time window — start and end as `HH:MM:SS` (`--start` / `--end`). Leave both blank to transcribe the whole recording.
 - Model — q4 / turbo / large-v3 (`--model`)
 - Timestamp mode — elapsed or wall-clock (`--elapsed-timestamps` / `--clock-timestamps`)
 - Show `[inaudible]` placeholders (`--show-inaudible` / `--hide-inaudible`)
 - Mark possible mic bleed (`--show-bleed-markers` / `--hide-bleed-markers`)
 - Shared mic (`--shared-mic`) — several entries separated by `;`
 
-Everything else comes from Settings › Transcription and `settings/config.yaml`, including `vocabularies`. Advanced flags (`--language`, `--vocabulary`, `--test`, `--fresh`, thresholds, etc.) need the CLI. Cancel stops the run after a confirmation, and progress on completed tracks is saved (except in windowed runs), just like the CLI's Escape-then-y. When a run finishes, the window offers buttons to open the transcript or reveal it in Finder, and its log is saved next to the transcript as `<session-title>.log` (uncheck "Save log next to the transcript", or set `save_gui_log: false` in the config, to skip it). A separate-files run that wrote several transcripts has no single transcript to open: "Open folder" opens the output folder, the log is saved there as `batch-YYYYmmdd-HHMMSS.log`, failed files are listed in red, and the status reads `Done — K of N failed` when any failed.
+Everything else comes from Settings › Transcription and `settings/config.yaml`, including `vocabularies`. Advanced flags (`--language`, `--vocabulary`, `--test`, `--fresh`, thresholds, etc.) need the CLI. Cancel stops the run after a confirmation, and progress on completed tracks is saved (except in windowed runs), just like the CLI's Escape-then-y. When a run finishes, the window offers buttons to open the transcript or reveal it in Finder, and its log is saved next to the transcript as `<title>.log` (uncheck "Save log next to the transcript", or set `save_gui_log: false` in the config, to skip it). A separate-files run that wrote several transcripts has no single transcript to open: "Open folder" opens the output folder, the log is saved there as `batch-YYYYmmdd-HHMMSS.log`, failed files are listed in red, and the status reads `Done — K of N failed` when any failed.

@@ -1,4 +1,4 @@
-"""Local LLM cleanup pass over a finished session transcript.
+"""Local LLM cleanup pass over a finished transcript.
 
 Each line is either dropped or lightly edited (punctuation, fillers,
 stutters) by the shared local model, guarded per line so a substantive line

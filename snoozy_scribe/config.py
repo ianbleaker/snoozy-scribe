@@ -64,7 +64,7 @@ def setting(cfg: dict, key: str, section: str | None = None):
 
 @dataclass(frozen=True)
 class TranscriptionSettings:
-    """The session-transcription choices shared by transcribe.py, the
+    """The transcription choices shared by transcribe.py, the
     Transcribe window and Settings › Transcription."""
 
     # No fallback: transcribe.py errors without one; the window and Settings
@@ -80,7 +80,7 @@ class TranscriptionSettings:
 
 
 def transcription_settings(cfg: dict) -> TranscriptionSettings:
-    """Session-transcription settings from a loaded config.
+    """Transcription settings from a loaded config.
 
     Raises ConfigError for a timestamp_mode other than "clock" or "elapsed".
     """
