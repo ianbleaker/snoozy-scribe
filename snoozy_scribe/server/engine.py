@@ -169,14 +169,17 @@ class Engine:
 
     def begin_model_load(self, role: str, repo: str) -> bool:
         """A request for `repo` in `role` is starting. Returns True when it
-        will load the model (so the caller must call end_model_load)."""
+        will load the model (so the caller must call end_model_load).
+        on_model_loading fires per role: its start when the role's first
+        load begins, its end when the role's last load ends, whatever the
+        repos."""
         with self._lock:
             if self._loaded.get(role) == repo:
                 return False
+            first = self._role_loads(role) == 0
             key = (role, repo)
-            count = self._loading.get(key, 0)
-            self._loading[key] = count + 1
-        if count == 0:
+            self._loading[key] = self._loading.get(key, 0) + 1
+        if first:
             self._notify_loading(role, True)
         return True
 
@@ -184,15 +187,22 @@ class Engine:
         """The request begin_model_load counted got its response (`ok`) or failed."""
         key = (role, repo)
         with self._lock:
-            count = self._loading.get(key, 0) - 1
+            if key not in self._loading:
+                return
+            count = self._loading[key] - 1
             if count > 0:
                 self._loading[key] = count
             else:
-                self._loading.pop(key, None)
+                del self._loading[key]
             if ok:
                 self._loaded[role] = repo
-        if count == 0:
+            last = self._role_loads(role) == 0
+        if last:
             self._notify_loading(role, False)
+
+    def _role_loads(self, role: str) -> int:
+        """Requests loading any repo for `role`. Caller holds _lock."""
+        return sum(count for (r, _repo), count in self._loading.items() if r == role)
 
     def _forget_loaded(self) -> None:
         # In-flight loads (_loading) still end themselves.

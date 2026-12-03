@@ -66,3 +66,20 @@ def test_callback_errors_are_swallowed():
     assert eng.begin_model_load("chat", "repo/a") is True
     eng.end_model_load("chat", "repo/a", ok=True)
     assert eng.begin_model_load("chat", "repo/a") is False
+
+
+def test_two_repos_same_role_share_one_notice(engine):
+    engine.begin_model_load("chat", "repo/a")
+    engine.begin_model_load("chat", "repo/b")
+    assert engine.events == [("chat", True)]
+    engine.end_model_load("chat", "repo/a", ok=True)
+    assert engine.events == [("chat", True)]
+    engine.end_model_load("chat", "repo/b", ok=True)
+    assert engine.events == [("chat", True), ("chat", False)]
+
+
+def test_roles_are_independent(engine):
+    engine.begin_model_load("chat", "repo/a")
+    engine.begin_model_load("stt", "repo/s")
+    engine.end_model_load("chat", "repo/a", ok=True)
+    assert engine.events == [("chat", True), ("stt", True), ("chat", False)]
