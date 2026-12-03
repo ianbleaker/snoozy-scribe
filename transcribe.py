@@ -47,7 +47,15 @@ from snoozy_scribe.config import DEFAULTS, ConfigError, transcription_settings
 from snoozy_scribe.settings_store import effective_config
 from snoozy_scribe.models import resolve_model_path
 from snoozy_scribe.transcribe_runner import PROGRESS_EVENT_PREFIX
-from snoozy_scribe.transcription.common import TranscriptionError
+from snoozy_scribe.transcription.common import (
+    COMPRESSION_RATIO_THRESHOLD,
+    LOGPROB_THRESHOLD,
+    Segment,
+    TranscriptionCancelled,
+    TranscriptionError,
+    normalize,
+    normalize_phrase,
+)
 from snoozy_scribe.transcript_format import (
     ERRORS_SUFFIX,
     INAUDIBLE_PLACEHOLDER,
@@ -83,27 +91,8 @@ _ELAPSED_TIMESTAMP_EPOCH = datetime(2000, 1, 1)
 # resumed as-is.
 PARTIAL_SCHEMA_VERSION = 3
 
-# Matches mlx_whisper.transcribe's own default: a segment above this gzip
-# compression ratio is repetitive enough that mlx_whisper already retried it
-# at higher temperatures internally. If it's still above threshold here,
-# every retry failed and mlx_whisper fell back to the last (still bad)
-# decode rather than dropping it.
-COMPRESSION_RATIO_THRESHOLD = 2.4
-
-# Matches mlx_whisper.transcribe's own default: a segment whose average
-# per-token log-probability falls below this is a low-confidence decode —
-# mlx_whisper already retried it at higher temperatures internally, so a
-# segment still below threshold here means every retry failed. Catches
-# garbled/wrong-language hallucinations that compression_ratio_threshold
-# misses, since made-up words are high-entropy (they don't compress well)
-# even though the model had no real signal for them.
-LOGPROB_THRESHOLD = -1.0
 
 _vad_model = None
-
-
-class TranscriptionCancelled(Exception):
-    """Raised once the user confirms cancellation via the Escape-then-y prompt."""
 
 
 class _CancelWatcher:
@@ -324,9 +313,6 @@ def meta_mismatches(
     if meta.get("initial_prompt_hash") != hashlib.sha256(initial_prompt.encode()).hexdigest():
         diffs.append("initial prompt: vocabulary or enrichment fields changed since the cache was built")
     return diffs
-
-
-Segment = tuple[float, float, str, float, float]
 
 
 class TrackPartial(NamedTuple):
@@ -931,27 +917,6 @@ def resolve_speaker(username: str, speaker_map: dict[str, str], warned: set[str]
     return username
 
 
-_TRAILING_PUNCTUATION = re.compile(r"[.,!?;:\s]+$")
-
-
-def _normalize(text: str) -> str:
-    """Lowercase and strip trailing punctuation/whitespace, for repeat/filler comparisons."""
-    return _TRAILING_PUNCTUATION.sub("", text.lower())
-
-
-_NON_PHRASE_CHARS = re.compile(r"[^a-z0-9'\- ]")
-
-
-def _normalize_phrase(text: str) -> str:
-    """Normalize `text` for `backchannel_phrases` matching: lowercase, keep
-    only letters/digits/apostrophes/hyphens/spaces, collapse whitespace, then
-    collapse immediately repeated words ("Yeah, yeah, yeah." -> "yeah").
-    """
-    words = _NON_PHRASE_CHARS.sub("", " ".join(text.lower().split())).split()
-    deduped = [word for index, word in enumerate(words) if index == 0 or word != words[index - 1]]
-    return " ".join(deduped)
-
-
 # Genuine emphasis ("no no no") repeats a handful of times at most; a
 # repetition-hallucination loop runs for dozens or hundreds of words. Set well above
 # normal speech's repeat count so collapse_repetition() only fires on loops.
@@ -1042,7 +1007,7 @@ def collapse_duplicate_segments(
     merges on `next.start - prev.end`, so a collapsed segment reporting only
     its first duplicate's (earlier, shorter) end would understate the run's
     true duration and could wrongly suppress a legitimate merge with
-    whatever comes after. Comparison key is `_normalize()`d text. Called
+    whatever comes after. Comparison key is `normalize()`d text. Called
     once per VAD region's `mlx_whisper.transcribe()` result, before that
     result's segments are used for anything else (the rolling
     `initial_prompt` or the caller's segment list) — see `transcribe_track()`.
@@ -1051,9 +1016,9 @@ def collapse_duplicate_segments(
     i = 0
     n = len(segments)
     while i < n:
-        key = _normalize(segments[i]["text"])
+        key = normalize(segments[i]["text"])
         j = i + 1
-        while j < n and _normalize(segments[j]["text"]) == key:
+        while j < n and normalize(segments[j]["text"]) == key:
             j += 1
         run = segments[i:j]
         if len(run) >= min_repeats:
@@ -1078,7 +1043,7 @@ def collapse_repetition(
     listen...", "they all work there they all work there...". Collapses a
     run to its first occurrence once it repeats at least `min_repeats` times
     immediately in a row; see `_collapse_runs()`. Comparison is done on
-    `_normalize()`d words so trailing punctuation ("Sh," vs "Sh") and case
+    `normalize()`d words so trailing punctuation ("Sh," vs "Sh") and case
     don't block a match; the original word tokens (with punctuation/case)
     are kept in the output.
 
@@ -1089,7 +1054,7 @@ def collapse_repetition(
     Returns the text unchanged if no qualifying run is found.
     """
     words = text.split()
-    normalized = [_normalize(word) for word in words]
+    normalized = [normalize(word) for word in words]
     collapsed_words = _collapse_runs(words, normalized, min_repeats, max_phrase_words)
     return " ".join(collapse_char_repetition(word) for word in collapsed_words)
 
@@ -1213,12 +1178,12 @@ def _bleed_text_similarity(text_a: str, text_b: str) -> float:
     """Max of SequenceMatcher ratio and word containment of the normalized texts.
 
     Returns 0 when either text normalizes to empty."""
-    normalized_a, normalized_b = _normalize(text_a), _normalize(text_b)
+    normalized_a, normalized_b = normalize(text_a), normalize(text_b)
     if not normalized_a or not normalized_b:
         return 0.0
     score = difflib.SequenceMatcher(None, normalized_a, normalized_b).ratio()
-    words_a = {_normalize(word) for word in text_a.split()} - {""}
-    words_b = {_normalize(word) for word in text_b.split()} - {""}
+    words_a = {normalize(word) for word in text_a.split()} - {""}
+    words_b = {normalize(word) for word in text_b.split()} - {""}
     shorter = min(len(words_a), len(words_b))
     if shorter >= BLEED_MIN_CONTAINMENT_WORDS:
         score = max(score, len(words_a & words_b) / shorter)
@@ -1462,7 +1427,7 @@ def merge_tracks(
     attributed to one player by hand. Every label used is returned in
     `shared_labels`, so the caller can skip `speaker_map` for it.
 
-    An unflagged segment whose `_normalize_phrase()` text is in
+    An unflagged segment whose `normalize_phrase()` text is in
     `backchannel_phrases` ("yeah", "uh-huh", ...) is dropped as crosstalk
     when its midpoint falls inside a segment on another track that is itself
     real speech (not a backchannel or laughter), unless it ends in "?". A
@@ -1492,8 +1457,8 @@ def merge_tracks(
     flagged_lines: list[tuple[datetime, str, str]] = []
     pruned_lines: list[tuple[datetime, str, str]] = []
     shared_labels: set[str] = set()
-    normalized_filler_words = {_normalize(word) for word in filler_words}
-    normalized_backchannels = {_normalize_phrase(phrase) for phrase in backchannel_phrases or []}
+    normalized_filler_words = {normalize(word) for word in filler_words}
+    normalized_backchannels = {normalize_phrase(phrase) for phrase in backchannel_phrases or []}
     normalized_backchannels.discard("")
     stats = {
         "segments_total": 0,
@@ -1516,8 +1481,8 @@ def merge_tracks(
             host_intervals[username] = [
                 (start, end)
                 for start, end, text, _, _ in segments
-                if _normalize_phrase(text) not in normalized_backchannels
-                and _normalize_phrase(text) != ""
+                if normalize_phrase(text) not in normalized_backchannels
+                and normalize_phrase(text) != ""
                 and not is_laughter(text)
             ]
     laugh_segments: list[tuple[float, float, str, str]] = []
@@ -1537,10 +1502,10 @@ def merge_tracks(
                 cleaned, hits = strip_hallucination_phrases(stripped, hallucination_patterns)
                 if hits:
                     stats["hallucination_stripped"] += 1
-                    if _normalize(cleaned) == "":
+                    if normalize(cleaned) == "":
                         continue
                     stripped = cleaned
-            if _normalize(stripped) == "":
+            if normalize(stripped) == "":
                 stats["empty_dropped"] += 1
                 continue
             collapsed_text = collapse_repetition(stripped)
@@ -1565,7 +1530,7 @@ def merge_tracks(
             if (
                 not flagged
                 and not stripped.endswith("?")
-                and _normalize_phrase(stripped) in normalized_backchannels
+                and normalize_phrase(stripped) in normalized_backchannels
             ):
                 midpoint = (start + end) / 2
                 if any(
@@ -1578,7 +1543,7 @@ def merge_tracks(
                     timestamp = timestamp_base + timedelta(seconds=start)
                     pruned_lines.append((timestamp, username, f"(crosstalk) {stripped}"))
                     continue
-            normalized = _normalize(stripped)
+            normalized = normalize(stripped)
             if not flagged and normalized in normalized_filler_words:
                 stats["filler_dropped"] += 1
                 timestamp = timestamp_base + timedelta(seconds=start)
