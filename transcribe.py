@@ -47,6 +47,14 @@ from snoozy_scribe.config import DEFAULTS, ConfigError, transcription_settings
 from snoozy_scribe.settings_store import effective_config
 from snoozy_scribe.models import resolve_model_path
 from snoozy_scribe.transcribe_runner import PROGRESS_EVENT_PREFIX
+from snoozy_scribe.transcript_format import (
+    ERRORS_SUFFIX,
+    INAUDIBLE_PLACEHOLDER,
+    LAUGHTER_MARKER,
+    PRUNED_SUFFIX,
+    bleed_marker,
+    slugify,
+)
 from snoozy_scribe.text_filters import (
     DEFAULT_HALLUCINATION_PHRASES,
     compile_hallucination_patterns,
@@ -208,10 +216,6 @@ def _raise_cancelled(signum: int, frame: object) -> None:
 
 def _strip_discriminator(username: str) -> str:
     return username.split("#", 1)[0]
-
-
-def _slugify(session_title: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", session_title.lower()).strip("-")
 
 
 def _safe_track_filename(username: str) -> str:
@@ -1153,7 +1157,6 @@ def looks_garbled(text: str) -> bool:
 # Speaker/text of the single line a multi-speaker laughter run collapses to;
 # keeps the `[ts] Speaker: text` grammar downstream parsers rely on.
 LAUGHTER_SPEAKER = "Table"
-LAUGHTER_MARKER = "[laughter]"
 
 # `backchannel_phrases` default: whole-line reactions that add nothing when
 # said over another speaker (see merge_tracks()).
@@ -1349,7 +1352,7 @@ def dedup_bleed(
             if show_markers and louder_name is not None:
                 start, end, text, compression_ratio, avg_logprob = segment
                 segment = (
-                    start, end, f"[possible bleed: {louder_name}] {text}", compression_ratio, avg_logprob
+                    start, end, bleed_marker(louder_name) + text, compression_ratio, avg_logprob
                 )
             kept.append(segment)
         deduped[username] = kept
@@ -1605,7 +1608,7 @@ def merge_tracks(
                 stats["flagged_for_review"] += 1
                 flagged_lines.append((timestamp, speaker, stripped))
                 if include_inaudible_placeholders:
-                    merged.append((timestamp, speaker, "!! [inaudible]"))
+                    merged.append((timestamp, speaker, INAUDIBLE_PLACEHOLDER))
                 continue
 
             if buffer_text is not None and start - buffer_end <= merge_gap_seconds:
@@ -1709,10 +1712,10 @@ def write_transcript(
     """
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    slug = _slugify(output_name) if output_name else _slugify(session_title)
+    slug = slugify(output_name) if output_name else slugify(session_title)
     output_path = output_dir / f"{slug}{filename_suffix}.md"
-    errors_path = output_dir / f"{slug}{filename_suffix}.errors.md"
-    pruned_path = output_dir / f"{slug}{filename_suffix}.pruned.md"
+    errors_path = output_dir / f"{slug}{filename_suffix}{ERRORS_SUFFIX}"
+    pruned_path = output_dir / f"{slug}{filename_suffix}{PRUNED_SUFFIX}"
 
     speakers = list(dict.fromkeys(name for _, name, _ in merged))
     date = session_start.date().isoformat()
@@ -1930,7 +1933,7 @@ def transcribe_audio(
 
     `prune` applies `partial_max_age_days` first; a batch prunes once up
     front instead, so one file's run can't remove a later file's cache."""
-    slug = _slugify(source.title)
+    slug = slugify(source.title)
     partial_dir = partial_dir_for(slug)
     # Never discard the cache here: rebuilding it can take an hour, and the
     # usual cause is a forgotten flag (e.g. the cache was built with --model).
@@ -2314,7 +2317,7 @@ def transcribe_separately(
     process so the model loads once. A failed file is reported and skipped;
     cancelling stops the batch. Exits 1 if any file failed."""
     titles = unique_stems(audio_files)
-    prune_stale_partials(settings, keep={_slugify(title) for title in titles.values()})
+    prune_stale_partials(settings, keep={slugify(title) for title in titles.values()})
     model_path = resolve_whisper_model(settings)
     output_paths: list[Path] = []
     failed: list[dict[str, str]] = []

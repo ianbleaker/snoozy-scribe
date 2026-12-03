@@ -15,8 +15,7 @@ from pathlib import Path
 from snoozy_scribe import paths
 from snoozy_scribe.config import ConfigError, setting
 from snoozy_scribe.settings_store import effective_config
-
-DERIVED_SUFFIXES = ("-cleaned.md", ".changes.md", ".pruned.md", ".errors.md")
+from snoozy_scribe.transcript_format import DERIVED_SUFFIXES
 
 
 def main() -> None:
