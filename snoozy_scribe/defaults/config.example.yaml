@@ -1,6 +1,8 @@
-# snoozy-scribe's settings. This file lives at
-# ~/Library/Application Support/snoozy-scribe/settings/config.yaml and was
-# created there on first run (it's never overwritten, so edit it freely).
+# snoozy-scribe's optional defaults. Every option here is set in the app's
+# Settings window (rarely used ones under Advanced), and a choice made there
+# overrides this file, so there's no need to edit it. This file lives at
+# ~/Library/Application Support/snoozy-scribe/settings/config.yaml, was
+# created there on first run, and is never written by the app.
 #
 # Relative paths in this file resolve against
 # ~/Library/Application Support/snoozy-scribe/, not the current directory.
@@ -13,7 +15,8 @@
 whisper_model: mlx-community/whisper-large-v3-turbo
 
 # Where every model is downloaded: a Hugging Face hub cache, shared with
-# other MLX tools and with the model server. Unset uses
+# other MLX tools and with the model server. Chosen in Settings › General ›
+# Model folder; models already downloaded stay in the old folder. Unset uses
 # server.model_cache_dir (older configs), else HF_HUB_CACHE, else
 # HF_HOME/hub, else ~/.cache/huggingface/hub. Models an older version
 # downloaded into ./data/models (or a model_dir set here) are still used
@@ -116,14 +119,14 @@ bleed_max_offset_s: 2
 # with `transcribe.py --show-bleed-markers` / `--hide-bleed-markers`.
 show_bleed_markers: false
 
-# Whether the transcription window saves its log panel next to the transcript
-# as `<title>.log` after a successful run. The window's "Save log"
-# checkbox starts from this value. The CLI ignores it.
+# Whether Settings › Transcription's Transcribe group saves its log next to
+# the transcript as `<title>.log` after a successful run ("Save log next to
+# the transcript"). The CLI ignores it.
 save_gui_log: true
 
 # Directory the transcript Markdown files are written to. Defaults to
-# ~/Documents/snoozy-scribe/transcripts if omitted. The GUI's "Output folder"
-# and `--output-dir` can send transcripts elsewhere.
+# ~/Documents/snoozy-scribe/transcripts if omitted. `--output-dir` sends one
+# run's transcripts elsewhere.
 output_dir: ~/Documents/snoozy-scribe/transcripts
 
 # Each full run deletes cached per-track segments (data/cache/partial/<slug>/
@@ -289,8 +292,8 @@ transcript_cleanup:
   max_drop_words: 6
 
 # A toast while a model loads after being unloaded (the first request can
-# wait several seconds). One switch per model kind; the switches in
-# Settings › General › Loading notices override these.
+# wait several seconds). One switch per model kind, set in Settings ›
+# General › Loading notices.
 notifications:
   # A chat model loading for a model-server request.
   loading_chat: true
@@ -307,10 +310,11 @@ notifications:
 
 # Model server: a local OpenAI-compatible API other apps on this Mac call for
 # chat, speech-to-text and text-to-speech (see docs/model-server.md). Off until
-# you turn it on, here or with Access in Settings › Model Server
-# (that choice is saved in data/dictation-state.json and overrides this). Listens on
-# this Mac only unless lan_access is on. Dictation and audio file transcription
-# don't use it.
+# you turn it on with Access in Settings › Model Server. Every key below is set
+# in Settings › Model Server (port, LAN port and allowed origins under
+# Advanced); those choices are saved in data/dictation-state.json and override
+# these. Listens on this Mac only unless lan_access is on. Dictation and audio
+# file transcription don't use it.
 server:
   enabled: false
   # Let other devices on the network reach the server, over HTTPS on
@@ -321,6 +325,7 @@ server:
   lan_access: false
   # The HTTPS port other devices use (default: port + 1). This Mac's apps
   # keep using plain HTTP on port. A taken port falls back to a free one.
+  # Read when the server starts: turn Access off and on after a change.
   # lan_port: 52711
   # Browser pages are refused by default: any request with an Origin header
   # gets 403. List exact origins (scheme, host and port, no wildcards) of
@@ -337,7 +342,7 @@ server:
   #   scribe_dictation: true
   #   scribe_transcription: true
   # If this port is taken, a free one is used; clients read the actual URL
-  # from server.json under Application Support.
+  # from server.json under Application Support. Read when the server starts.
   port: 52710
   # Models load on the first request and unload after this many minutes
   # with no requests. "Unload models" in the menu unloads them at once.
