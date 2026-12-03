@@ -7,7 +7,6 @@ import contextlib
 import difflib
 import json
 import random
-import re
 import select
 import shutil
 import signal
