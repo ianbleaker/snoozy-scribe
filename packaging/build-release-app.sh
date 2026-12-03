@@ -258,4 +258,17 @@ sign "$CONTENTS/Frameworks/Sparkle.framework"
 sign "$CONTENTS/MacOS/$APP_NAME"
 sign "$APP"
 
+# install.sh pins the release certificate; a build signed with another one
+# would fail every install. An error in CI, a warning for local test builds.
+LEAF_SHA1=$(codesign -d -r- "$APP" 2>&1 | sed -n 's/.*certificate leaf = H"\([0-9a-fA-F]*\)".*/\1/p')
+PINNED_SHA1=$(sed -n 's/^RELEASE_CERT_SHA1=//p' "$REPO_DIR/install.sh")
+if [ "$LEAF_SHA1" != "$PINNED_SHA1" ]; then
+    msg="the app's certificate ($LEAF_SHA1) isn't the one install.sh pins (RELEASE_CERT_SHA1=$PINNED_SHA1)"
+    if [ -n "${CI:-}" ]; then
+        echo "error: $msg" >&2
+        exit 1
+    fi
+    echo "warning: $msg; install.sh will refuse this build" >&2
+fi
+
 echo "Built $APP ($VERSION, build $BUILD_NUMBER)"

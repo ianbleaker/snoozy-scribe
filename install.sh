@@ -18,6 +18,10 @@ set -eu
 REPO=ianbleaker/snoozy-scribe
 APP_NAME=snoozy-scribe
 BUNDLE_ID=io.github.ianbleaker.snoozy-scribe
+# SHA-1 of the "snoozy-scribe Release" certificate (packaging/make-release-keys.sh)
+# that signs every release. codesign --verify alone accepts any signature, ad-hoc
+# included. packaging/build-release-app.sh checks a build against this value.
+RELEASE_CERT_SHA1=7b113051d8862134657c90f182ca7119adb65013
 MIN_MACOS=15
 DEST="${SNOOZY_SCRIBE_INSTALL_DIR:-/Applications}"
 APP="$DEST/$APP_NAME.app"
@@ -57,7 +61,8 @@ NEW="$WORK/$APP_NAME.app"
 [ -d "$NEW" ] || fail "the download has no $APP_NAME.app."
 [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$NEW/Contents/Info.plist")" = "$BUNDLE_ID" ] \
     || fail "the download isn't $APP_NAME."
-codesign --verify --strict "$NEW" || fail "the downloaded app's signature is broken."
+codesign --verify --strict -R="certificate leaf = H\"$RELEASE_CERT_SHA1\"" "$NEW" \
+    || fail "the download isn't signed with the $APP_NAME release certificate."
 
 if [ "$(osascript -e "application id \"$BUNDLE_ID\" is running" 2>/dev/null)" = true ]; then
     echo "Quitting the running $APP_NAME"
