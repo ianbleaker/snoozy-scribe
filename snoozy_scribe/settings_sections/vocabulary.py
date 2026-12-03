@@ -45,22 +45,6 @@ def _stretch(stack) -> None:
     stack.setContentHuggingPriority_forOrientation_(1, VERTICAL)
 
 
-def _ask_name(title: str, message: str, default: str = "") -> str | None:
-    alert = AppKit.NSAlert.alloc().init()
-    alert.setMessageText_(title)
-    alert.setInformativeText_(message)
-    field = cocoa_ui.text_field()
-    field.setStringValue_(default)
-    field.setFrame_(AppKit.NSMakeRect(0, 0, 280, 24))
-    alert.setAccessoryView_(field)
-    alert.addButtonWithTitle_("OK")
-    alert.addButtonWithTitle_("Cancel")
-    alert.window().setInitialFirstResponder_(field)
-    if alert.runModal() != AppKit.NSAlertFirstButtonReturn:
-        return None
-    return field.stringValue().strip() or None
-
-
 class _Node(AppKit.NSObject):
     """An outline item. AppKit compares items by pointer, so nodes are built
     once per reload and kept in Python."""
@@ -492,7 +476,7 @@ class VocabularySection:
     def _move_term(self, target) -> None:
         category, term = self._term_or_fail()
         if target == NEW_CATEGORY:
-            name = _ask_name("New Category", "A heading for a group of terms, such as Characters or Places.")
+            name = cocoa_ui.text_entry_alert("New Category", "A heading for a group of terms, such as Characters or Places.", width=280)
             if not name:
                 self._show_detail()
                 return
@@ -561,7 +545,7 @@ class VocabularySection:
     def _add_term(self) -> None:
         if self._doc is None:
             return
-        name = _ask_name("New Term", "The correct spelling, as it should appear in transcripts.")
+        name = cocoa_ui.text_entry_alert("New Term", "The correct spelling, as it should appear in transcripts.", width=280)
         if not name:
             return
         current = self._current()
@@ -583,7 +567,7 @@ class VocabularySection:
     def _add_category(self) -> None:
         if self._doc is None:
             return
-        name = _ask_name("New Category", "A heading for a group of terms, such as Characters or Places.")
+        name = cocoa_ui.text_entry_alert("New Category", "A heading for a group of terms, such as Characters or Places.", width=280)
         if not name:
             return
 
@@ -620,7 +604,7 @@ class VocabularySection:
     # --- file actions -----------------------------------------------------------
 
     def _ask_vocabulary_name(self, title: str, default: str = "") -> str | None:
-        name = _ask_name(title, "Letters, digits, spaces, - and _.", default)
+        name = cocoa_ui.text_entry_alert(title, "Letters, digits, spaces, - and _.", default, width=280)
         if not name:
             return None
         problem = vocab.valid_vocabulary_name(name)

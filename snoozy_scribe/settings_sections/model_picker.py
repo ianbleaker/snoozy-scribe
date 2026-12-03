@@ -351,19 +351,14 @@ class ModelPickerRow:
         self.refresh()
 
     def _ask_repo(self) -> None:
-        alert = AppKit.NSAlert.alloc().init()
-        alert.setMessageText_(f"Other model for {self.label}")
-        alert.setInformativeText_("A Hugging Face repo id, such as mlx-community/whisper-large-v3-turbo.")
-        field = cocoa_ui.text_field("owner/name")
-        field.setFrame_(AppKit.NSMakeRect(0, 0, 320, 24))
-        alert.setAccessoryView_(field)
-        alert.addButtonWithTitle_("Add")
-        alert.addButtonWithTitle_("Cancel")
-        alert.window().setInitialFirstResponder_(field)
-        if alert.runModal() != AppKit.NSAlertFirstButtonReturn:
-            return
-        repo = field.stringValue().strip()
-        if not repo:
+        repo = cocoa_ui.text_entry_alert(
+            f"Other model for {self.label}",
+            "A Hugging Face repo id, such as mlx-community/whisper-large-v3-turbo.",
+            placeholder="owner/name",
+            ok_title="Add",
+            width=320,
+        )
+        if repo is None:
             return
         self.state.setStringValue_(f"Checking {repo}…")
         threading.Thread(target=self._check_repo, args=(repo,), name="models-check", daemon=True).start()

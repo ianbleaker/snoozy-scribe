@@ -348,6 +348,25 @@ def ask_yes_no(title: str, message: str) -> bool:
     return alert.runModal() == AppKit.NSAlertFirstButtonReturn
 
 
+def text_entry_alert(
+    title: str, message: str, default: str = "", placeholder: str = "", ok_title: str = "OK", width: float = 300
+) -> str | None:
+    """Ask for one line of text; the stripped text, or None on cancel or empty."""
+    panel = AppKit.NSAlert.alloc().init()
+    panel.setMessageText_(title)
+    panel.setInformativeText_(message)
+    field = text_field(placeholder)
+    field.setStringValue_(default)
+    field.setFrame_(AppKit.NSMakeRect(0, 0, width, 24))
+    panel.setAccessoryView_(field)
+    panel.addButtonWithTitle_(ok_title)
+    panel.addButtonWithTitle_("Cancel")
+    panel.window().setInitialFirstResponder_(field)
+    if panel.runModal() != AppKit.NSAlertFirstButtonReturn:
+        return None
+    return field.stringValue().strip() or None
+
+
 def choose_path(directories: bool, initial_dir: str | None = None, extensions: list[str] | None = None) -> str | None:
     panel = AppKit.NSOpenPanel.openPanel()
     panel.setCanChooseFiles_(not directories)
