@@ -42,7 +42,7 @@ settings/vocabulary/<name>.md  vocabularies
 settings/prompts/<name>.md     optional prompt overrides (see Config)
 data/models/                   model weights from older versions (still used until deleted)
 data/input/                    drop folder for Craig exports
-data/cache/partial/            per-track segment cache for session transcription
+data/cache/partial/            per-track segment cache for audio file transcription
 data/dictation-state.json      menu and Settings choices (vocabularies, hotkeys, model server, appearance)
 server.json                    the model server's address, while it's on
 ```
@@ -104,15 +104,15 @@ Settings saves what you change in `data/dictation-state.json`, layered over `set
 
 Dictation's keys sit under `dictation:` in `settings/config.yaml` (under Application Support) and are optional. The seeded config lists each with its default (the original is `snoozy_scribe/defaults/config.example.yaml`): `hotkey`, `toggle_hotkey`, `add_selection_hotkey`, `hotkey_dictation`, `whisper_model` (dictation's own; unset uses the top-level one), `idle_minutes`, `cleanup`, `cleanup_model`, `inline_fillers`, `app_context`, `overlay` and `history_size`. Dictation also uses the top-level `whisper_model`, `language`, `model_cache_dir` and `hallucination_phrases`. Every model downloads into the shared Hugging Face cache (`~/.cache/huggingface/hub` unless `model_cache_dir` says otherwise).
 
-The cleanup models' prompts are built in, in `snoozy_scribe/defaults/prompts/`. To change one, put a copy at `settings/prompts/<name>.md` under Application Support (**Settings › Dictation › Edit Prompt…** does this for dictation): a copy there always wins, so later changes to the built-in prompt don't reach you until you delete it. The log names the prompt file in use. The transcript cleanup pass (`clean_transcript.py`) reads its own optional `transcript_cleanup:` section; see [docs/session-transcription.md](docs/session-transcription.md#llm-cleanup).
+The cleanup models' prompts are built in, in `snoozy_scribe/defaults/prompts/`. To change one, put a copy at `settings/prompts/<name>.md` under Application Support (**Settings › Dictation › Edit Prompt…** does this for dictation): a copy there always wins, so later changes to the built-in prompt don't reach you until you delete it. The log names the prompt file in use. The transcript cleanup pass (`clean_transcript.py`) reads its own optional `transcript_cleanup:` section; see [docs/audio-file-transcription.md](docs/audio-file-transcription.md#llm-cleanup).
 
 ## Vocabulary
 
-Vocabulary files in `settings/vocabulary/` (under Application Support) hold terms Whisper gets wrong, such as names and places. Edit them in **Settings… › Vocabulary**. Each file is one vocabulary; dictation applies the ones ticked in Settings › Dictation, session transcription the ones ticked in Settings › Transcription. Format, merging and capture: [docs/vocabulary.md](docs/vocabulary.md).
+Vocabulary files in `settings/vocabulary/` (under Application Support) hold terms Whisper gets wrong, such as names and places. Edit them in **Settings… › Vocabulary**. Each file is one vocabulary; dictation applies the ones ticked in Settings › Dictation, audio file transcription the ones ticked in Settings › Transcription. Format, merging and capture: [docs/vocabulary.md](docs/vocabulary.md).
 
 ## Transcribing audio
 
-`transcribe.py` (or the GUI, from **Transcribe Audio…**) turns a Craig export of a Discord session, an audio file, or a folder of audio files into a Markdown transcript, with speakers merged by time. Setup and usage: [docs/session-transcription.md](docs/session-transcription.md).
+`transcribe.py` (or the GUI, from **Transcribe Audio…**) turns a Craig export of a Discord session, an audio file, or a folder of audio files into a Markdown transcript, with speakers merged by time. Setup and usage: [docs/audio-file-transcription.md](docs/audio-file-transcription.md).
 
 ## Model server for other apps
 

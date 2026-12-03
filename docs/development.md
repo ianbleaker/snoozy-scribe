@@ -13,6 +13,25 @@ snoozy_scribe/    internal Python
 snoozy_scribe/defaults/  config.example.yaml, vocabulary.example.md, prompts/   built-in defaults
 ```
 
+### Transcription modules
+
+`transcribe.py` holds the CLI (argparse, settings resolution) and the run orchestration: input sources, the VAD and Whisper loops, cancel and progress events. The pipeline stages live in `snoozy_scribe/transcription/`:
+
+```
+common.py         TranscriptionError, TranscriptionCancelled, Segment, the flagging thresholds, text normalizing
+settings.py       RunSettings, DecodeParams (Whisper decode options), --shared-mic parsing
+craig.py          Craig zip, info.txt manifest, track matching
+partials.py       partial output cache (per-track checkpoints, _meta.json)
+vad.py            Silero speech regions and the loudness envelope
+whisper_track.py  per-region Whisper decoding; the only module that imports mlx, mlx_whisper or tqdm
+repetition.py     repetition-hallucination collapse
+bleed.py          co-located mic bleed dedup
+merge.py          merge_tracks: flagging, filler/crosstalk/laughter pruning, same-speaker merge
+writer.py         the transcript .md and its .errors.md / .pruned.md companions
+```
+
+`snoozy_scribe/transcript_format.py` holds the transcript markers and file suffixes shared with the cleanup pass (`transcript_cleanup.py`, `clean_transcript.py`). Every module except `whisper_track.py` stays free of mlx, so tests import them without loading Whisper. Library code raises `TranscriptionError` rather than exiting; only `transcribe.py`'s `main()` and `__main__` block exit. Nothing under `snoozy_scribe/` imports `transcribe`, which runs as `__main__`.
+
 Settings and data aren't in the repo: they live in `~/Library/Application Support/snoozy-scribe/` (layout in the README, "Where things live"), and relative config paths resolve against it. `snoozy_scribe/paths.py` defines the locations, and `paths.ensure_user_dirs()`, which every entry point calls, creates the folder and copies the default config and example vocabulary into it when they're missing.
 
 To test a fresh install without touching your own settings, point `SNOOZY_SCRIBE_HOME` at an empty folder: `SNOOZY_SCRIBE_HOME=/tmp/scribe-home .venv/bin/python transcribe.py …`.
@@ -86,7 +105,7 @@ Then rebuild `.venv` from the lock: `rm -rf .venv && python3.14 -m venv .venv &&
 
 ## Tests
 
-A narrow pytest suite in `tests/` covers deterministic logic only: the model server's browser, Host and model-path rules, the local CA, config defaults (checked against `config.example.yaml`) and loading, the dictation model rule, server settings precedence, and the small process/disk and listener helpers. Run it with `.venv/bin/python -m pytest -q`. The verify gate (pre-commit hook) runs it too when `.venv` exists; CI runs only the syntax check, since its Linux runner can't install the macOS lock. Tests import the app with `SNOOZY_SCRIBE_HOME` pointed at a temporary folder (`tests/conftest.py`), so they never touch your settings. UI, MLX and audio are still checked by hand: transcribe a real Craig export and dictate in the app.
+A narrow pytest suite in `tests/` covers deterministic logic only: the model server's browser, Host and model-path rules, the local CA, config defaults (checked against `config.example.yaml`) and loading, the dictation model rule, server settings precedence, the small process/disk and listener helpers, and transcription post-processing (repetition collapse, bleed dedup, merge, the transcript writer, the partial cache, Craig manifests, `--shared-mic` and vocabulary parsing). Run it with `.venv/bin/python -m pytest -q`. The verify gate (pre-commit hook) runs it too when `.venv` exists; CI runs only the syntax check, since its Linux runner can't install the macOS lock. Tests import the app with `SNOOZY_SCRIBE_HOME` pointed at a temporary folder (`tests/conftest.py`), so they never touch your settings. UI, MLX and audio are still checked by hand: transcribe a real Craig export and dictate in the app.
 
 ## Running the model server without the app
 

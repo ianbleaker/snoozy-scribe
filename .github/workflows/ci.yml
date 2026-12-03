@@ -1,5 +1,6 @@
-# Runs verify.gate from .snoozy-dev.json: a syntax check of every tracked
-# Python and shell file. There is no test suite (transcripts are checked by eye).
+# Runs verify.gate from .snoozy-dev.json, which here is only the syntax check
+# of every tracked Python and shell file: the pytest suite runs locally from
+# .venv via the same gate, since this Linux runner can't install mlx.
 name: ci
 
 on:

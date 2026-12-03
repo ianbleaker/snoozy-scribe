@@ -1,8 +1,8 @@
-"""Standalone session transcription window.
+"""Standalone transcription window.
 
 The same window the menu-bar app opens from "Transcribe audio…", for use
 without the app: `python3 gui.py`. Closing it quits. The window itself lives
-in snoozy_scribe/transcribe_window.py; see docs/session-transcription.md.
+in snoozy_scribe/transcribe_window.py; see docs/audio-file-transcription.md.
 """
 
 from __future__ import annotations

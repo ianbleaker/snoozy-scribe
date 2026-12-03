@@ -1,4 +1,4 @@
-"""Local LLM cleanup pass over a finished session transcript.
+"""Local LLM cleanup pass over a finished transcript.
 
 Each line is either dropped or lightly edited (punctuation, fillers,
 stutters) by the shared local model, guarded per line so a substantive line
@@ -18,16 +18,17 @@ import yaml
 
 from snoozy_scribe.config import DEFAULTS
 from snoozy_scribe.local_llm import LocalLLM, _words, load_prompt, prompt_source, word_similarity
+from snoozy_scribe.transcript_format import (
+    BLEED_PREFIX_RE,
+    CHANGES_SUFFIX,
+    CLEANED_SUFFIX,
+    INAUDIBLE_PLACEHOLDER,
+    LAUGHTER_MARKER,
+)
 
 DEFAULT_MAX_DROP_WORDS = 6
 
-# Same literal as transcribe.py's LAUGHTER_MARKER; not imported, since that
-# module pulls in Whisper.
-LAUGHTER_MARKER = "[laughter]"
-INAUDIBLE_PLACEHOLDER = "!! [inaudible]"
-
 _LINE = re.compile(r"^\[(?P<ts>[^\]]+)\] (?P<speaker>[^:]+): (?P<text>.*)$")
-_BLEED_PREFIX = re.compile(r"^\[possible bleed: [^\]]*\] ")
 _REPLY_LINE = re.compile(r"^(\d+):\s?(.*)$")
 
 STAT_KEYS = ("lines_sent", "dropped", "rewritten", "guard_fallbacks", "drop_refused")
@@ -166,7 +167,7 @@ def clean_transcript(
         text = match.group("text")
         if text in (INAUDIBLE_PLACEHOLDER, LAUGHTER_MARKER):
             continue
-        prefix_match = _BLEED_PREFIX.match(text)
+        prefix_match = BLEED_PREFIX_RE.match(text)
         prefix = prefix_match.group(0) if prefix_match else ""
         sendable.append((index, match, prefix, text[len(prefix) :]))
 
@@ -198,8 +199,8 @@ def clean_transcript(
                 rewritten.append((match.group("ts"), match.group("speaker"), text, new))
                 new_body[index] = new_line
 
-    cleaned_path = path.with_name(f"{path.stem}-cleaned.md")
-    changes_path = path.with_name(f"{path.stem}-cleaned.changes.md")
+    cleaned_path = path.with_name(f"{path.stem}{CLEANED_SUFFIX}")
+    changes_path = cleaned_path.with_suffix(CHANGES_SUFFIX)
 
     out_frontmatter = dict(frontmatter)
     if "title" in out_frontmatter:

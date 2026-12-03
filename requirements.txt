@@ -29,7 +29,7 @@ pyobjc-framework-ApplicationServices>=11.0
 pyobjc-framework-ServiceManagement>=11.0
 # Notification Center banners when the overlay is off.
 pyobjc-framework-UserNotifications>=11.0
-# Audio decoding for session transcription (AVAudioFile/AVAudioConverter), so
+# Audio decoding for audio file transcription (AVAudioFile/AVAudioConverter), so
 # no ffmpeg is needed except for .ogg.
 pyobjc-framework-AVFoundation>=11.0
 # HTTPS verified against the macOS trust store, for TLS-inspecting proxies

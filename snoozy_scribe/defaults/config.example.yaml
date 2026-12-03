@@ -117,7 +117,7 @@ bleed_max_offset_s: 2
 show_bleed_markers: false
 
 # Whether the transcription window saves its log panel next to the transcript
-# as `<session-title>.log` after a successful run. The window's "Save log"
+# as `<title>.log` after a successful run. The window's "Save log"
 # checkbox starts from this value. The CLI ignores it.
 save_gui_log: true
 
@@ -128,7 +128,7 @@ output_dir: ~/Documents/snoozy-scribe/transcripts
 
 # Each full run deletes cached per-track segments (data/cache/partial/<slug>/
 # under Application Support) that no run has used for this many days, never
-# the current session's. 0
+# the current input's. 0
 # turns automatic pruning off; `--prune-cache [DAYS]` prunes on demand.
 # Defaults to 30 if omitted.
 partial_max_age_days: 30
@@ -271,7 +271,7 @@ dictation:
 # Local LLM cleanup pass over a finished transcript (clean_transcript.py).
 # Every key is optional; the values below are the defaults. The system prompt
 # is built in; to change it, copy it to settings/prompts/transcript-cleanup.md
-# under Application Support. See docs/session-transcription.md ("LLM cleanup").
+# under Application Support. See docs/audio-file-transcription.md ("LLM cleanup").
 transcript_cleanup:
   # mlx-lm instruct model, downloaded into the model cache. The same model as
   # dictation's cleanup_model by default, so only one download is needed.
@@ -292,7 +292,7 @@ transcript_cleanup:
 # chat, speech-to-text and text-to-speech (see docs/model-server.md). Off until
 # you turn it on, here or with Access in Settings › Model Server
 # (that choice is saved in data/dictation-state.json and overrides this). Listens on
-# this Mac only unless lan_access is on. Dictation and session transcription
+# this Mac only unless lan_access is on. Dictation and audio file transcription
 # don't use it.
 server:
   enabled: false

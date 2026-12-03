@@ -1,4 +1,4 @@
-"""Settings › Transcription: the session-transcription choices people change.
+"""Settings › Transcription: the transcription choices people change.
 
 Every choice is a Settings override (settings_store) over config.yaml, which
 transcribe.py, the transcribe window and clean_transcript.py all read, so it

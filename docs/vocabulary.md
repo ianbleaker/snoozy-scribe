@@ -16,7 +16,7 @@ Vocabulary files live in `settings/vocabulary/` under
 corrections for known mis-transcriptions, and optional enrichment fields for
 prompt seeding.
 
-Any `*.md` there except `*.example.md` is a vocabulary, named by its file stem. Dictation applies the ones ticked under **Settings › Dictation › Vocabularies**; session transcription applies the ones ticked under **Settings › Transcription › Vocabularies** (the `vocabularies` config list), or the repeatable `--vocabulary NAME` flag. When several are applied they're merged alphabetically by name: a later vocabulary's term overrides an earlier one with the same name, and Whisper's prompt lists them in the same order, so the later ones survive when a long prompt is cut to its last ~224 tokens. Start from `vocabulary.example.md`, or create one in Settings. You can still edit the files by hand; the format is below.
+Any `*.md` there except `*.example.md` is a vocabulary, named by its file stem. Dictation applies the ones ticked under **Settings › Dictation › Vocabularies**; audio file transcription applies the ones ticked under **Settings › Transcription › Vocabularies** (the `vocabularies` config list), or the repeatable `--vocabulary NAME` flag. When several are applied they're merged alphabetically by name: a later vocabulary's term overrides an earlier one with the same name, and Whisper's prompt lists them in the same order, so the later ones survive when a long prompt is cut to its last ~224 tokens. Start from `vocabulary.example.md`, or create one in Settings. You can still edit the files by hand; the format is below.
 
 Format: `#`/`##` headings are free-form organizational grouping (e.g.
 "Factions", "Locations") and are ignored by the parser. `###` marks a term

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import numpy as np
@@ -131,3 +132,74 @@ def decode_mono16k(audio_path: Path) -> np.ndarray:
 
     samples = np.frombuffer(out, np.int16).astype(np.float32) / 32768.0
     return samples
+
+
+def probe_duration(audio_path: Path) -> float:
+    """Return an audio file's duration in seconds."""
+    if not uses_ffmpeg(audio_path):
+        audio_file = av_open(audio_path)
+        return audio_file.length() / audio_file.processingFormat().sampleRate()
+    cmd = [
+        "ffprobe", "-v", "error",
+        "-show_entries", "format=duration",
+        "-of", "csv=p=0",
+        str(audio_path),
+    ]
+    try:
+        out = subprocess.run(cmd, capture_output=True, check=True).stdout
+    except subprocess.CalledProcessError as e:
+        raise RuntimeError(f"failed to probe duration of {audio_path}: {e.stderr.decode()}") from e
+    return float(out.decode().strip())
+
+
+def _av_creation_time(audio_path: Path) -> datetime | None:
+    """The container's creation date from AVURLAsset's common metadata."""
+    import AVFoundation
+    import Foundation
+
+    asset = AVFoundation.AVURLAsset.URLAssetWithURL_options_(Foundation.NSURL.fileURLWithPath_(str(audio_path)), None)
+    item = asset.creationDate()
+    if item is None:
+        return None
+    date = item.dateValue()
+    if date is not None:
+        return datetime.fromtimestamp(date.timeIntervalSince1970(), tz=timezone.utc)
+    try:
+        stamp = datetime.fromisoformat(str(item.stringValue() or "").replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return stamp if stamp.tzinfo is not None else stamp.replace(tzinfo=timezone.utc)
+
+
+def _probe_creation_time(audio_path: Path) -> datetime | None:
+    """Return the container's `creation_time` tag, if it has one."""
+    if not uses_ffmpeg(audio_path):
+        return _av_creation_time(audio_path)
+    cmd = [
+        "ffprobe", "-v", "error",
+        "-show_entries", "format_tags=creation_time",
+        "-of", "csv=p=0",
+        str(audio_path),
+    ]
+    try:
+        out = subprocess.run(cmd, capture_output=True, check=True).stdout.decode().strip()
+        stamp = datetime.fromisoformat(out.replace("Z", "+00:00")) if out else None
+    except (subprocess.CalledProcessError, ValueError):
+        return None
+    if stamp is not None and stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    return stamp
+
+
+def recording_start(audio_path: Path) -> datetime:
+    """Approximate when a non-Craig recording started, in local time.
+
+    Uses the container's `creation_time` tag when present; otherwise the
+    file's mtime minus its duration, since a recorder writes the file when
+    the recording ends.
+    """
+    stamp = _probe_creation_time(audio_path)
+    if stamp is None:
+        mtime = datetime.fromtimestamp(audio_path.stat().st_mtime, tz=timezone.utc)
+        stamp = mtime - timedelta(seconds=probe_duration(audio_path))
+    return stamp.astimezone()

@@ -1,4 +1,4 @@
-"""Session transcription jobs for `/scribe/v1/transcriptions`.
+"""Audio file transcription jobs for `/scribe/v1/transcriptions`.
 
 Each job runs transcribe.py (through transcribe_runner) in its own temp dir:
 an upload lands in `input/`, the transcript in `output/`. One job runs at a

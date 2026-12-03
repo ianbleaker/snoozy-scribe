@@ -1,7 +1,7 @@
-"""Run the local LLM cleanup pass over an existing session transcript.
+"""Run the local LLM cleanup pass over an existing transcript.
 
 Writes <stem>-cleaned.md and <stem>-cleaned.changes.md next to the input.
-See docs/session-transcription.md ("LLM cleanup").
+See docs/audio-file-transcription.md ("LLM cleanup").
 """
 
 from __future__ import annotations
@@ -15,8 +15,7 @@ from pathlib import Path
 from snoozy_scribe import paths
 from snoozy_scribe.config import ConfigError, setting
 from snoozy_scribe.settings_store import effective_config
-
-DERIVED_SUFFIXES = ("-cleaned.md", ".changes.md", ".pruned.md", ".errors.md")
+from snoozy_scribe.transcript_format import DERIVED_SUFFIXES
 
 
 def main() -> None:

@@ -174,7 +174,7 @@ ENDPOINTS = {
     "stt": "Speech to text",
     "tts": "Text to speech",
     "scribe_dictation": "Scribe dictation",
-    "scribe_transcription": "Scribe session transcription",
+    "scribe_transcription": "Scribe audio file transcription",
 }
 
 
