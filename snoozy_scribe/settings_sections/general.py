@@ -386,6 +386,9 @@ class GeneralSection:
         if not cocoa_ui.ask_yes_no(
             f"Delete {short(repo)}?",
             f"This removes {repo} from the shared Hugging Face cache. Other apps that use it will need to download it again.",
+            yes_title="Delete",
+            no_title="Cancel",
+            destructive=True,
         ):
             return
         assigned_roles = [role for role in models.ROLES if models.assigned(role) == repo]
@@ -432,6 +435,9 @@ class GeneralSection:
         if not cocoa_ui.ask_yes_no(
             "Delete the old model folder?",
             "Models not yet in the shared cache will download again on next use.",
+            yes_title="Delete",
+            no_title="Cancel",
+            destructive=True,
         ):
             return
 

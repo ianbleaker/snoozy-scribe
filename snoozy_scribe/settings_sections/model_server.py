@@ -295,6 +295,9 @@ class ModelServerSection:
         if cocoa_ui.ask_yes_no(
             "Regenerate the API key?",
             "Apps and devices using the current key will stop working until they get the new one.",
+            yes_title="Regenerate",
+            no_title="Cancel",
+            destructive=True,
         ):
             self._server.regenerate_api_key()
 

@@ -400,7 +400,9 @@ class TranscribeRunGroup:
         if self._proc is None:
             return
         detail = "Windowed runs don't save progress." if self._windowed else "Progress so far is saved."
-        if not cocoa_ui.ask_yes_no("Cancel", f"Stop transcription? {detail}"):
+        if not cocoa_ui.ask_yes_no(
+            "Stop transcription?", detail, yes_title="Stop", no_title="Keep going", destructive=True
+        ):
             return
         # The run may have ended while the alert was up.
         if self._proc is not None:

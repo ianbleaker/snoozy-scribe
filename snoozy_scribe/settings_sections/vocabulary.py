@@ -538,7 +538,13 @@ class VocabularySection:
 
     def _delete_term(self) -> None:
         category, term = self._term_or_fail()
-        if not cocoa_ui.ask_yes_no(f"Delete {term.name}?", f"This removes {term.name} from {self._name}."):
+        if not cocoa_ui.ask_yes_no(
+            f"Delete {term.name}?",
+            f"This removes {term.name} from {self._name}.",
+            yes_title="Delete",
+            no_title="Cancel",
+            destructive=True,
+        ):
             return
         self._mutate(lambda _doc: category.terms.remove(term), select=(category.name, None))
 
@@ -631,7 +637,11 @@ class VocabularySection:
         if self._name is None:
             return
         if not cocoa_ui.ask_yes_no(
-            f"Move {self._name} to the Trash?", "It stops being used for dictation and transcription."
+            f"Move {self._name} to the Trash?",
+            "It stops being used for dictation and transcription.",
+            yes_title="Move to Trash",
+            no_title="Cancel",
+            destructive=True,
         ):
             return
         try:
