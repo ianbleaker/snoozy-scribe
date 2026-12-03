@@ -47,6 +47,7 @@ from snoozy_scribe.config import DEFAULTS, ConfigError, transcription_settings
 from snoozy_scribe.settings_store import effective_config
 from snoozy_scribe.models import resolve_model_path
 from snoozy_scribe.transcribe_runner import PROGRESS_EVENT_PREFIX
+from snoozy_scribe.transcription.common import TranscriptionError
 from snoozy_scribe.transcript_format import (
     ERRORS_SUFFIX,
     INAUDIBLE_PLACEHOLDER,
@@ -614,20 +615,20 @@ def parse_shared_mic(value: str) -> tuple[str, float, float, str]:
     when END is omitted and `label` is the names joined with `/`.
     """
     if "@" not in value or "=" not in value:
-        sys.exit(f"error: --shared-mic {value!r} must look like USERNAME@START[-END]=NAME1,NAME2")
+        raise TranscriptionError(f"--shared-mic {value!r} must look like USERNAME@START[-END]=NAME1,NAME2")
     username, _, rest = value.partition("@")
     span, _, names_part = rest.partition("=")
     names = [name.strip() for name in names_part.split(",")]
     if not username.strip() or len(names) < 2 or not all(names):
-        sys.exit(f"error: --shared-mic {value!r} needs a track name and at least two non-empty names")
+        raise TranscriptionError(f"--shared-mic {value!r} needs a track name and at least two non-empty names")
     start_text, _, end_text = span.partition("-")
     try:
         start_s = _parse_hms(start_text)
         end_s = _parse_hms(end_text) if end_text else float("inf")
     except ValueError as e:
-        sys.exit(f"error: invalid --shared-mic time in {value!r}: {e}")
+        raise TranscriptionError(f"invalid --shared-mic time in {value!r}: {e}") from e
     if end_s <= start_s:
-        sys.exit(f"error: --shared-mic {value!r} ends before it starts")
+        raise TranscriptionError(f"--shared-mic {value!r} ends before it starts")
     return username.strip(), start_s, end_s, "/".join(names)
 
 
@@ -1754,11 +1755,11 @@ def _rule(char: str = "=") -> str:
 
 
 def _config_number(config: dict, key: str, default: float) -> float:
-    """Read a numeric config key, exiting with a clear error if it isn't a number."""
+    """Read a numeric config key, raising a clear error if it isn't a number."""
     value = config.get(key, default)
     # bool is an int subclass, but `merge_gap_ms: true` is a typo, not 1.
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        sys.exit(f"error: config `{key}` must be a number, got {value!r}")
+        raise TranscriptionError(f"config `{key}` must be a number, got {value!r}")
     return value
 
 
@@ -1830,8 +1831,8 @@ def craig_source(input_path: Path, tmp_dir: str | None, title: str | None) -> Au
         craig_folder = input_path
     print()
     if is_zip and not (craig_folder / "info.txt").is_file():
-        sys.exit(
-            f"error: {input_path.name} is not a Craig export (no info.txt). "
+        raise TranscriptionError(
+            f"{input_path.name} is not a Craig export (no info.txt). "
             "Unzip it and pick the folder or files instead."
         )
 
@@ -1951,8 +1952,8 @@ def transcribe_audio(
         )
         if mismatches:
             details = "\n".join(f"  - {line}" for line in mismatches)
-            sys.exit(
-                f"error: saved partial output in {partial_dir} doesn't match this run's config:\n"
+            raise TranscriptionError(
+                f"saved partial output in {partial_dir} doesn't match this run's config:\n"
                 f"{details}\n"
                 "Rerun with the saved settings (e.g. --model <saved model_repo>) to reuse it, "
                 "or pass --fresh (or delete that directory) to discard it and retranscribe every track."
@@ -1964,13 +1965,13 @@ def transcribe_audio(
     shared_spans: dict[str, list[tuple[float, float, str]]] = {}
     for username, span_start, span_end, label in settings.shared_mic_specs:
         if username not in matched:
-            sys.exit(
-                f"error: --shared-mic track {username!r} not in this recording "
+            raise TranscriptionError(
+                f"--shared-mic track {username!r} not in this recording "
                 f"(tracks: {', '.join(matched)})"
             )
         for other_start, other_end, _ in shared_spans.get(username, []):
             if span_start < other_end and other_start < span_end:
-                sys.exit(f"error: --shared-mic spans on track {username!r} overlap")
+                raise TranscriptionError(f"--shared-mic spans on track {username!r} overlap")
         shared_spans.setdefault(username, []).append((span_start, span_end, label))
     warned_speakers: set[str] = set()
 
@@ -2007,10 +2008,10 @@ def transcribe_audio(
             f"{timedelta(seconds=round(window_start))}-{timedelta(seconds=round(window_end))}"
         )
         if window_end <= window_start:
-            sys.exit(f"error: requested window ({window_label}) ends before it starts")
+            raise TranscriptionError(f"requested window ({window_label}) ends before it starts")
         if window_end > session_duration:
-            sys.exit(
-                f"error: requested window ({window_label}) runs past the end of the "
+            raise TranscriptionError(
+                f"requested window ({window_label}) runs past the end of the "
                 f"recording ({timedelta(seconds=round(session_duration))})"
             )
         _progress_events.step("Cropping tracks to the window")
@@ -2312,10 +2313,10 @@ def transcribe_separately(
     settings: RunSettings,
     cancel_watcher: _CancelWatcher,
     exit_stack: contextlib.ExitStack,
-) -> None:
+) -> bool:
     """--separate: transcribe each file into its own transcript, in this
     process so the model loads once. A failed file is reported and skipped;
-    cancelling stops the batch. Exits 1 if any file failed."""
+    cancelling stops the batch. Returns True if any file failed."""
     titles = unique_stems(audio_files)
     prune_stale_partials(settings, keep={slugify(title) for title in titles.values()})
     model_path = resolve_whisper_model(settings)
@@ -2334,12 +2335,10 @@ def transcribe_separately(
             )
         except TranscriptionCancelled:
             raise
-        except (Exception, SystemExit) as e:
-            # A per-file sys.exit("error: ...") (e.g. a cache built with other
+        except Exception as e:
+            # A per-file TranscriptionError (e.g. a cache built with other
             # settings) fails that file, not the batch.
-            if isinstance(e, SystemExit) and not isinstance(e.code, str):
-                raise
-            message = (e.code if isinstance(e, SystemExit) else f"{type(e).__name__}: {e}").strip()
+            message = (f"error: {e}" if isinstance(e, TranscriptionError) else f"{type(e).__name__}: {e}").strip()
             print(f"!! {audio_path.name} failed: {message}")
             print()
             failed.append({"file": audio_path.name, "message": message})
@@ -2356,7 +2355,7 @@ def transcribe_separately(
     if not output_paths:
         _progress_events.emit(phase="error", message=f"All {total} files failed")
         print(_rule())
-        sys.exit(1)
+        return True
     resolved_paths = [str(path.resolve()) for path in output_paths]
     _progress_events.emit(
         phase="done",
@@ -2365,8 +2364,7 @@ def transcribe_separately(
         failed=failed,
     )
     print(_rule())
-    if failed:
-        sys.exit(1)
+    return bool(failed)
 
 
 def main() -> None:
@@ -2867,7 +2865,8 @@ def main() -> None:
             print("(press Escape, then y, to cancel — progress on completed tracks is saved)")
             print()
         if args.separate:
-            transcribe_separately(detected.audio_files, args.speaker, settings, cancel_watcher, exit_stack)
+            if transcribe_separately(detected.audio_files, args.speaker, settings, cancel_watcher, exit_stack):
+                sys.exit(1)
             return
         if detected.kind is InputKind.SINGLE_FILE:
             source = file_source(detected.path, args.title, args.speaker)
@@ -2897,10 +2896,11 @@ if __name__ == "__main__":
         print(message)
         _progress_events.emit(phase="error", message=message)
         sys.exit(130)
-    except (InputError, ConfigError) as e:
+    except (InputError, ConfigError, TranscriptionError) as e:
         # InputError: an .ogg track with no ffmpeg installed, found once a
         # Craig export is unpacked or a file is first probed.
         # ConfigError: config.yaml is missing or bad.
+        # TranscriptionError: anything else that stops the run.
         message = f"error: {e}"
         _progress_events.emit(phase="error", message=message)
         sys.exit(message)
