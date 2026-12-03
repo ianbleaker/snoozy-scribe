@@ -10,9 +10,11 @@ The dictation app is covered in the [README](../README.md).
 
 Audio is decoded by macOS (AVFoundation), so FLAC, WAV, MP3, M4A and AAC need nothing extra. `.ogg` recordings are the exception: they need ffmpeg (`brew install ffmpeg`), or convert them to FLAC first.
 
-Settings and data live in `~/Library/Application Support/snoozy-scribe/`, created on first run (see the README, "Where things live"); the paths below are relative to it unless they start with `~`. Edit `settings/config.yaml` there with your Discord usernames → display name mapping (`speaker_map`).
+Settings and data live in `~/Library/Application Support/snoozy-scribe/`, created on first run (see the README, "Where things live"); the paths below are relative to it unless they start with `~`. Map Discord usernames to display names in **Settings… › Transcription › Speakers** (or `speaker_map` in `settings/config.yaml` there).
 
-Optionally, copy `settings/vocabulary/vocabulary.example.md` to `settings/vocabulary/<name>.md`, fill in your terms and set `vocabularies: [<name>]` in the config — see [vocabulary.md](vocabulary.md).
+Settings › Transcription also sets the Whisper model, language, vocabularies, output and drop folders, timestamps, markers and the transcript cleanup model. Those choices are saved in `data/dictation-state.json` and layered over `settings/config.yaml`, so `transcribe.py`, `clean_transcript.py` and the transcription window all use them. They apply only with the default config: `--config <path>` reads that file as-is. Tuning keys (VAD, mic bleed, confidence thresholds, filler and hallucination lists) are config.yaml only.
+
+Optionally, create a vocabulary in **Settings… › Vocabulary**, add your terms and tick it under Settings › Transcription › Vocabularies (or set `vocabularies: [<name>]` in the config) — see [vocabulary.md](vocabulary.md).
 
 ## Usage
 
@@ -64,13 +66,13 @@ The syntax is `--shared-mic USERNAME@START[-END]=NAME1,NAME2[,...]`, with times 
 
 Whisper's stock silence phrases ("Thanks for watching!", "Subtitles by the Amara.org community", `www.` URLs) are stripped from each segment before merging; edit the list with `hallucination_phrases` in `settings/config.yaml`.
 
-On first run, the configured Whisper model is downloaded into `model_dir` (`data/models/` by default) and reused on subsequent runs.
+On first run, the configured Whisper model is downloaded into the shared Hugging Face cache (`model_cache_dir`, else `~/.cache/huggingface/hub`) and reused on subsequent runs. A copy an older version downloaded into `data/models/` is used from there until that folder is deleted.
 
 Config keys:
 
 - `output_dir` — directory transcript Markdown files are written to. Defaults to `~/Documents/snoozy-scribe/transcripts`. `--output-dir` (and the GUI's "Output folder") overrides it per run. The segment cache is always `data/cache/partial/`.
 - `input_dir` — directory to drop Craig `.zip` exports into for automatic pickup. Defaults to `./data/input`.
-- `model_dir` — where model weights are downloaded. Defaults to `./data/models`.
+- `model_cache_dir` — the Hugging Face hub cache models download into. Unset uses `server.model_cache_dir`, else `HF_HUB_CACHE`, else `HF_HOME/hub`, else `~/.cache/huggingface/hub`.
 - `vad_min_silence_ms` — minimum pause (in milliseconds) that splits speech into separate regions before transcription. Defaults to `800`.
 - `timestamp_format` — `strftime()` format for each line's timestamp. Defaults to `"%H:%M:%S"`.
 - `timestamp_mode` — `"elapsed"` stamps each line with time since the start of the recording, so the first segment reads `00:00:00`; `"clock"` stamps it with the real wall-clock time it was recorded. Defaults to `"elapsed"`. Overridden by `--elapsed-timestamps` / `--clock-timestamps`.
@@ -93,7 +95,7 @@ It writes two files next to the input, overwriting any from an earlier run:
 
 A full session (about 2,000 lines) takes several minutes. `--config <path>` uses a config file other than the Application Support `settings/config.yaml`.
 
-Config keys, all optional, under `transcript_cleanup:`:
+Config keys, all optional, under `transcript_cleanup:` (`model`, `chunk_lines` and `min_similarity` can also be set in Settings › Transcription):
 
 - `model` — mlx-lm instruct model. Defaults to dictation's default cleanup model.
 - `chunk_lines` — lines per model call. Defaults to `30`.
@@ -126,4 +128,4 @@ The window runs `transcribe.py` for you and shows a progress bar, the elapsed ti
 - Mark possible mic bleed (`--show-bleed-markers` / `--hide-bleed-markers`)
 - Shared mic (`--shared-mic`) — several entries separated by `;`
 
-Everything else still comes from `settings/config.yaml`, including `vocabularies`. Advanced flags (`--language`, `--vocabulary`, `--test`, `--fresh`, thresholds, etc.) need the CLI. Cancel stops the run after a confirmation, and progress on completed tracks is saved (except in windowed runs), just like the CLI's Escape-then-y. When a run finishes, the window offers buttons to open the transcript or reveal it in Finder, and its log is saved next to the transcript as `<session-title>.log` (uncheck "Save log next to the transcript", or set `save_gui_log: false` in the config, to skip it). A separate-files run that wrote several transcripts has no single transcript to open: "Open folder" opens the output folder, the log is saved there as `batch-YYYYmmdd-HHMMSS.log`, failed files are listed in red, and the status reads `Done — K of N failed` when any failed.
+Everything else comes from Settings › Transcription and `settings/config.yaml`, including `vocabularies`. Advanced flags (`--language`, `--vocabulary`, `--test`, `--fresh`, thresholds, etc.) need the CLI. Cancel stops the run after a confirmation, and progress on completed tracks is saved (except in windowed runs), just like the CLI's Escape-then-y. When a run finishes, the window offers buttons to open the transcript or reveal it in Finder, and its log is saved next to the transcript as `<session-title>.log` (uncheck "Save log next to the transcript", or set `save_gui_log: false` in the config, to skip it). A separate-files run that wrote several transcripts has no single transcript to open: "Open folder" opens the output folder, the log is saved there as `batch-YYYYmmdd-HHMMSS.log`, failed files are listed in red, and the status reads `Done — K of N failed` when any failed.

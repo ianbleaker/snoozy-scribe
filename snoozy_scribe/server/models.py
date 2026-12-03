@@ -2,8 +2,8 @@
 
 Clients name a role (`chat`, `stt`, `tts`) instead of a model; `assigned()`
 maps it to a Hugging Face repo. Engine models live in the Hugging Face hub
-cache shared with other MLX tools, not in data/models (dictation's own
-folder). Nothing here downloads: a role whose model isn't cached is reported
+cache shared with other MLX tools (snoozy_scribe.models.cache_dir), like
+every other model the app uses. Nothing here downloads: a role whose model isn't cached is reported
 as such and the gateway refuses it.
 
 Config is read on every call, so edits to config.yaml's `server:` section
@@ -14,13 +14,15 @@ from __future__ import annotations
 
 import logging
 import os
+import secrets
 import subprocess
 import threading
 from pathlib import Path
 
 from snoozy_scribe import paths
 from snoozy_scribe.config import load_config
-from snoozy_scribe.dictation.state import load_state
+from snoozy_scribe.dictation.state import load_state, update_state
+from snoozy_scribe.models import cache_complete, cache_dir, repo_folder  # noqa: F401 (re-exported)
 
 log = logging.getLogger(__name__)
 
@@ -87,6 +89,15 @@ def port() -> int:
         return DEFAULT_PORT
 
 
+def lan_port() -> int:
+    """The HTTPS port other devices use with LAN access on (#133): config
+    `lan_port`, else the port after `port`."""
+    try:
+        return int(server_config().get("lan_port", port() + 1))
+    except (TypeError, ValueError):
+        return port() + 1
+
+
 def idle_minutes() -> float:
     """Idle time before the engine stops. SNOOZY_SERVER_IDLE_MINUTES overrides config (testing)."""
     for value in (os.environ.get("SNOOZY_SERVER_IDLE_MINUTES"), server_config().get("idle_minutes")):
@@ -105,6 +116,70 @@ def allow_over_memory() -> bool:
     if "allow_over_memory" in state:
         return bool(state["allow_over_memory"])
     return server_config().get("allow_over_memory") is True
+
+
+# Endpoints Settings › Model Server can turn off, with their labels.
+ENDPOINTS = {
+    "chat": "Chat",
+    "stt": "Speech to text",
+    "tts": "Text to speech",
+    "scribe_dictation": "Scribe dictation",
+    "scribe_transcription": "Scribe session transcription",
+}
+
+
+def endpoint_enabled(name: str) -> bool:
+    """Whether an endpoint answers: Settings choice > config.yaml > on."""
+    for source in (server_state().get("endpoints"), server_config().get("endpoints")):
+        if isinstance(source, dict) and name in source:
+            return bool(source[name])
+    return True
+
+
+def set_endpoint_enabled(name: str, on: bool) -> None:
+    saved = server_state()
+    endpoints = saved.get("endpoints") if isinstance(saved.get("endpoints"), dict) else {}
+    endpoints[name] = on
+    saved["endpoints"] = endpoints
+    update_state(server=saved)
+
+
+def endpoint_disabled_message(name: str) -> str:
+    return f"The {ENDPOINTS[name]} endpoint is turned off in Settings › Model Server."
+
+
+def lan_access() -> bool:
+    """Whether other devices may reach the gateway: Settings choice > config.yaml > no."""
+    state = server_state()
+    if "lan_access" in state:
+        return bool(state["lan_access"])
+    return server_config().get("lan_access") is True
+
+
+def _save_server(**changes) -> None:
+    saved = server_state()
+    saved.update(changes)
+    update_state(server=saved)
+
+
+def api_key() -> str | None:
+    """The LAN API key, or None before the first LAN start."""
+    key = server_state().get("api_key")
+    return key if isinstance(key, str) and key else None
+
+
+def ensure_api_key() -> str:
+    """The API key, generated and saved the first time it's needed."""
+    key = api_key()
+    if key is None:
+        key = regenerate_api_key()
+    return key
+
+
+def regenerate_api_key() -> str:
+    key = secrets.token_urlsafe(32)
+    _save_server(api_key=key)
+    return key
 
 
 def added(role: str) -> list[str]:
@@ -189,19 +264,7 @@ def assigned(role: str) -> str | None:
     return default_model(role)
 
 
-def cache_dir() -> tuple[Path, str]:
-    """The hub cache engine models load from, and where that choice came from."""
-    configured = server_config().get("model_cache_dir")
-    if configured:
-        return paths.resolve(configured), "server.model_cache_dir"
-    if os.environ.get("HF_HUB_CACHE"):
-        return Path(os.environ["HF_HUB_CACHE"]).expanduser(), "HF_HUB_CACHE"
-    if os.environ.get("HF_HOME"):
-        return Path(os.environ["HF_HOME"]).expanduser() / "hub", "HF_HOME"
-    return Path.home() / ".cache/huggingface/hub", "default"
-
-
-# Repos the app is downloading right now (Settings › Models).
+# Repos the app is downloading right now (from Settings).
 _downloading: set[str] = set()
 _downloading_lock = threading.Lock()
 
@@ -221,28 +284,9 @@ def is_downloading(repo: str) -> bool:
         return repo in _downloading
 
 
-def repo_folder(repo: str) -> Path:
-    """The repo's folder in the hub cache (it may not exist)."""
-    return cache_dir()[0] / ("models--" + repo.replace("/", "--"))
-
-
 def is_downloaded(repo: str) -> bool:
-    """Whether the repo is fully in the cache.
-
-    config.json lands early, so a download in progress, or a cancelled one
-    (its blobs/<hash>.<random>.incomplete files are left to resume from),
-    doesn't count. A resumed download can leave an empty .incomplete beside
-    its finished blob, so only one whose blob is missing counts.
-    """
-    from huggingface_hub import try_to_load_from_cache
-
-    if is_downloading(repo):
-        return False
-    found = try_to_load_from_cache(repo, "config.json", cache_dir=cache_dir()[0])
-    if not isinstance(found, str):
-        return False
-    blobs = repo_folder(repo) / "blobs"
-    return not any(not (blobs / part.name.split(".")[0]).exists() for part in blobs.glob("*.incomplete"))
+    """Whether the repo is fully in the cache and not being downloaded."""
+    return not is_downloading(repo) and cache_complete(repo)
 
 
 # Remote sizes by repo, for this session; only successes are kept.

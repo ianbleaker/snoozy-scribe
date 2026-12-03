@@ -7,6 +7,7 @@ writes merge into what's there rather than replacing it.
 from __future__ import annotations
 
 import json
+import os
 
 from snoozy_scribe import paths
 
@@ -32,3 +33,5 @@ def update_state(**changes) -> None:
             state[key] = value
     STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
     STATE_PATH.write_text(json.dumps(state, indent=2) + "\n")
+    # It holds the model server's API key (#112).
+    os.chmod(STATE_PATH, 0o600)

@@ -43,7 +43,7 @@ from mlx_whisper.tokenizer import LANGUAGES
 from snoozy_scribe import identity, paths, silero
 from snoozy_scribe.audio_decode import SAMPLE_RATE, av_decode_mono16k, av_open, decode_mono16k, uses_ffmpeg
 from snoozy_scribe.audio_input import AUDIO_EXTENSIONS, InputError, InputKind, detect_input
-from snoozy_scribe.config import load_config
+from snoozy_scribe.settings_store import effective_config
 from snoozy_scribe.models import resolve_model_path
 from snoozy_scribe.transcribe_runner import PROGRESS_EVENT_PREFIX
 from snoozy_scribe.text_filters import (
@@ -1781,7 +1781,6 @@ class RunSettings:
     """Everything main() resolves from args and config before the input."""
 
     model_repo: str
-    model_dir: Path
     language: str | None
     compression_ratio_threshold: float
     logprob_threshold: float
@@ -1915,7 +1914,7 @@ def resolve_whisper_model(settings: RunSettings) -> Path:
         print("  Downloading model (first run)...")
         _progress_events.step("Downloading Whisper model (first run)")
 
-    model_path = resolve_model_path(settings.model_repo, settings.model_dir, on_download=announce_download)
+    model_path = resolve_model_path(settings.model_repo, on_download=announce_download)
     print()
     return model_path
 
@@ -2663,7 +2662,7 @@ def main() -> None:
     _saves_partials = not windowed
 
     paths.ensure_user_dirs()
-    config = load_config(args.config)
+    config = effective_config(args.config)
     if config.get("speaker_map") is not None and not isinstance(config["speaker_map"], dict):
         sys.exit(f"error: speaker_map in {args.config} must be a mapping of Discord name to speaker name")
     if args.prune_cache is not None:
@@ -2695,7 +2694,6 @@ def main() -> None:
     partial_max_age_days = _config_number(config, "partial_max_age_days", 30)
     if partial_max_age_days < 0:
         sys.exit(f"error: config `partial_max_age_days` must be 0 or more, got {partial_max_age_days!r}")
-    model_dir = paths.resolve(config.get("model_dir", paths.DEFAULT_MODEL_DIR))
     speaker_map = config.get("speaker_map") or {}
     vad_min_silence_ms = _config_number(config, "vad_min_silence_ms", 800)
     vad_min_speech_ms = _config_number(config, "vad_min_speech_ms", 250)
@@ -2798,7 +2796,6 @@ def main() -> None:
 
     settings = RunSettings(
         model_repo=model_repo,
-        model_dir=model_dir,
         language=language,
         compression_ratio_threshold=compression_ratio_threshold,
         logprob_threshold=logprob_threshold,

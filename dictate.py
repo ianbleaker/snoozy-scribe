@@ -18,7 +18,6 @@ import concurrent.futures
 import logging
 import queue
 import shutil
-import subprocess
 import sys
 import threading
 from collections import deque
@@ -27,20 +26,22 @@ from pathlib import Path
 import rumps
 from PyObjCTools.AppHelper import callAfter
 
-from snoozy_scribe import identity, paths
-from snoozy_scribe.config import load_config
+from snoozy_scribe import identity, paths, settings_store
 from snoozy_scribe.dictation import updater
 from snoozy_scribe.dictation.appearance import AppearanceSettings
 from snoozy_scribe.dictation.context import context_line, frontmost_context
 from snoozy_scribe.dictation.clipboard import copy_selection, paste_text, secure_input_active, set_clipboard_text
 from snoozy_scribe.dictation.hotkey_bindings import HotkeyBindings, config_hotkeys, hotkey_dictation_enabled
-from snoozy_scribe.dictation.hotkeys import HotkeyTap
+from snoozy_scribe.dictation.hotkeys import HotkeyTap, menu_key_equivalent
 from snoozy_scribe.dictation.permissions import all_granted, running_as_bundle
 from snoozy_scribe.dictation.recorder import SAMPLE_RATE, Recorder
-from snoozy_scribe.dictation.vocab_state import VocabState, get_selected_vocabularies, set_vocabulary_selected
+from snoozy_scribe.dictation.services import ServiceProvider
+from snoozy_scribe.dictation.services import register as register_services
+from snoozy_scribe.dictation.vocab_state import VocabState
 from snoozy_scribe.server.controller import ServerController
 from snoozy_scribe.server.errors import AudioTooLong, BadAudio, DictationUnavailable
 from snoozy_scribe.server.download import Downloader
+from snoozy_scribe.settings_store import effective_config
 from snoozy_scribe.transcribe_window import TranscribeWindow
 from snoozy_scribe.vocabulary import (
     VocabularyParseError,
@@ -58,6 +59,8 @@ log = logging.getLogger("dictate")
 # other apps through the model server) load them too, but report a failure
 # to their caller.
 MODEL_ITEM_KINDS = {"clip", "fix", "load"}
+# Settings changed a model: drop the loaded ones so the next item loads the new ones.
+UNLOAD_ITEM = "unload"
 # Longest dictation the model server accepts: a long clip would hold up
 # hotkey dictation queued behind it.
 API_MAX_SECONDS = 300
@@ -102,7 +105,7 @@ def init_notifications() -> None:
 
     class _Delegate(AppKit.NSObject):
         # Without this, banners are dropped while the app is frontmost, which
-        # it is right after an "Add term…" or "Fix last dictation…" dialog.
+        # it is right after an "Add to Vocabulary" or "Fix Last Dictation…" dialog.
         def userNotificationCenter_willPresentNotification_withCompletionHandler_(self, _c, _n, handler):
             handler(UN.UNNotificationPresentationOptionBanner | UN.UNNotificationPresentationOptionList)
 
@@ -136,6 +139,32 @@ def _post_notification(title: str, message: str) -> None:
     _center.addNotificationRequest_withCompletionHandler_(request, done)
 
 
+_KEY_HINT_MASKS = {
+    "ctrl": "NSEventModifierFlagControl",
+    "option": "NSEventModifierFlagOption",
+    "shift": "NSEventModifierFlagShift",
+    "cmd": "NSEventModifierFlagCommand",
+}
+
+
+def _key_hint(item, hint: tuple[str, list[str]] | None) -> None:
+    """Set (or clear) a rumps item's key equivalent. Cosmetic: a status
+    item's menu only handles key equivalents while it is open."""
+    import AppKit
+
+    menu_item = item._menuitem
+    if hint is None:
+        menu_item.setKeyEquivalent_("")
+        menu_item.setKeyEquivalentModifierMask_(0)
+        return
+    key, mods = hint
+    mask = 0
+    for name in mods:
+        mask |= getattr(AppKit, _KEY_HINT_MASKS[name])
+    menu_item.setKeyEquivalent_(key)
+    menu_item.setKeyEquivalentModifierMask_(mask)
+
+
 def notify(message: str, title: str = identity.APP_NAME) -> None:
     """Show a short message. Main thread only."""
     log.info("notify: %s", message)
@@ -151,52 +180,6 @@ def notify(message: str, title: str = identity.APP_NAME) -> None:
         log.exception("notification failed")
 
 
-def _login_service():
-    """SMAppService for this app, or None when not running as the app bundle.
-
-    mainAppService() acts on the process's main bundle, which is Python itself
-    when dictate.py runs from a terminal; registering that would open Python at
-    login.
-    """
-    import AppKit
-    import ServiceManagement
-
-    if AppKit.NSBundle.mainBundle().bundleIdentifier() != identity.BUNDLE_ID:
-        return None
-    return ServiceManagement.SMAppService.mainAppService()
-
-
-def login_item_enabled() -> bool:
-    import ServiceManagement
-
-    service = _login_service()
-    return service is not None and service.status() == ServiceManagement.SMAppServiceStatusEnabled
-
-
-def set_login_item(enabled: bool) -> str | None:
-    """Register or unregister the app as a login item. Returns an error message, or None."""
-    import ServiceManagement
-
-    service = _login_service()
-    if service is None:
-        return f"Launch at login works only from {identity.APP_NAME}.app, not from a terminal."
-    if enabled:
-        ok, err = service.registerAndReturnError_(None)
-    else:
-        ok, err = service.unregisterAndReturnError_(None)
-    if not ok:
-        log.error(
-            "couldn't %s login item: %s %s %s",
-            "register" if enabled else "unregister",
-            err.domain(),
-            err.code(),
-            err.localizedDescription(),
-        )
-        return str(err.localizedDescription())
-    if enabled and service.status() == ServiceManagement.SMAppServiceStatusRequiresApproval:
-        ServiceManagement.SMAppService.openSystemSettingsLoginItems()
-        return f"Turn {identity.APP_NAME} on under Open at Login in System Settings."
-    return None
 
 
 class DictateApp(rumps.App):
@@ -221,45 +204,33 @@ class DictateApp(rumps.App):
         # Control thread only: None, "hold" or "toggle".
         self._mode: str | None = None
         self._vocab_names: list[str] | None = None
+        settings_store.add_listener(self._settings_changed)
 
         self._status_item = rumps.MenuItem(STATUS_LABELS["idle"])
-        self._vocab_menu = rumps.MenuItem("Vocabulary")
-        self._history_menu = rumps.MenuItem("History")
-        self._login_item = rumps.MenuItem("Launch at login", callback=self._toggle_login)
-        self._login_item.state = login_item_enabled()
+        self._history_menu = rumps.MenuItem("Recent Dictations")
         # Model server for other apps (snoozy_scribe/server/).
         self._server = ServerController(notify=notify, dictate=self.dictate_api)
-        # Settings › Models downloads; one child process at a time.
+        # Settings model downloads; one child process at a time.
         self._downloader = Downloader()
-        self._server_item = rumps.MenuItem("Model server", callback=self._toggle_server)
-        self._server_status_item = rumps.MenuItem("Model server: off")
-        self._unload_item = rumps.MenuItem("Unload models", callback=lambda _s: self._server.unload())
-        self._unload_item.hidden = True
+        self._dictate_item = rumps.MenuItem("Start Dictation", callback=lambda _s: self._control.put(("toggle", True)))
+        # After the menu closes, so ⌘C reaches the app with the selection.
+        self._add_selection_item = rumps.MenuItem(
+            "Add Selection to Vocabulary", callback=lambda _s: self._after_menu(self._add_selection)
+        )
         self.menu = [
             self._status_item,
             None,
-            self._vocab_menu,
+            self._dictate_item,
+            rumps.MenuItem("Fix Last Dictation…", callback=self._fix_last),
+            self._add_selection_item,
             self._history_menu,
             None,
-            rumps.MenuItem("Fix last dictation…", callback=self._fix_last),
-            rumps.MenuItem("Add term…", callback=lambda _s: self._add_term_dialog("")),
-            # After the menu closes, so ⌘C reaches the app with the selection.
-            rumps.MenuItem("Add selected text", callback=lambda _s: self._after_menu(self._add_selection)),
-            None,
-            self._server_item,
-            self._server_status_item,
-            self._unload_item,
-            None,
             # After the menu closes: showing it switches the activation policy.
-            rumps.MenuItem("Transcribe audio…", callback=lambda _s: self._after_menu(self._open_transcribe_window)),
+            rumps.MenuItem("Transcribe Audio…", callback=lambda _s: self._after_menu(self._open_transcribe_window), key="t"),
             rumps.MenuItem("Settings…", callback=lambda _s: self._after_menu(self._open_settings_window), key=","),
-            rumps.MenuItem("Open settings folder", callback=self._open_settings),
-            rumps.MenuItem("Edit cleanup prompt…", callback=self._open_cleanup_prompt),
-            self._login_item,
             None,
             *self._release_items(),
         ]
-        self._refresh_vocab_menu()
         self._rebuild_history()
         self._overlay = None
         if dictation.get("overlay", True):
@@ -270,10 +241,6 @@ class DictateApp(rumps.App):
             _toast = self._overlay.show_message
         else:
             init_notifications()
-        # Picks up vocabulary files added or removed while running.
-        self._vocab_timer = rumps.Timer(lambda _t: self._refresh_vocab_menu(), 5)
-        self._vocab_timer.start()
-
         # Hotkey events -> control thread (mic); clips -> worker thread (MLX).
         self._control: queue.Queue = queue.Queue()
         self._clips: queue.Queue = queue.Queue()
@@ -296,6 +263,8 @@ class DictateApp(rumps.App):
             prompt=self._show_prompt,
             notify=notify,
         )
+        self._bindings.add_listener(self._refresh_key_hints)
+        self._refresh_key_hints()
         self._tap.start()
         self._transcribe_window: TranscribeWindow | None = None
         self._settings_window = None
@@ -303,6 +272,10 @@ class DictateApp(rumps.App):
         if running_as_bundle() and not all_granted():
             # NSApp isn't running until app.run(), so show on the first tick.
             self._after_menu(lambda: self._open_settings_window("Permissions"))
+        if running_as_bundle():
+            # Services route to the bundle named by Info.plist's NSPortName.
+            self._services = ServiceProvider(should_be=lambda text: self._after_menu(lambda: self._should_be(text)))
+            register_services(self._services)
 
         # Quitting must stop the engine child, remove server.json and stop a
         # model download. The notification center holds its observer weakly,
@@ -316,7 +289,7 @@ class DictateApp(rumps.App):
         AppKit.NSNotificationCenter.defaultCenter().addObserver_selector_name_object_(
             self._server_terminate_observer, "perform:", AppKit.NSApplicationWillTerminateNotification, None
         )
-        self._server.add_listener(self._refresh_server_menu)
+        self._server.add_listener(self._refresh_status_item)
         self._server.launch()
 
         # Preload the models on wake and screen unlock, when the user is about
@@ -333,7 +306,9 @@ class DictateApp(rumps.App):
 
     def _set_status(self, status: str) -> None:
         self.title = TITLES[status]
-        self._status_item.title = STATUS_LABELS[status]
+        self._status = status
+        self._refresh_status_item()
+        self._dictate_item.title = "Stop Dictation" if status == "recording" else "Start Dictation"
         if self._overlay is not None:
             if status == "recording":
                 self._overlay.show_recording()
@@ -342,26 +317,14 @@ class DictateApp(rumps.App):
             else:
                 self._overlay.hide_status()
 
-    def _refresh_vocab_menu(self) -> None:
-        names = list_vocabularies()
-        if names != self._vocab_names:
-            if self._vocab_names is not None:
-                self._vocab_menu.clear()
-            self._vocab_names = names
-            for name in names:
-                self._vocab_menu.add(rumps.MenuItem(name, callback=self._toggle_vocabulary))
-            if not names:
-                # No callback, so it shows disabled.
-                self._vocab_menu.add(rumps.MenuItem("(none)"))
-        if not names:
-            return
-        selected = get_selected_vocabularies()
-        for item in self._vocab_menu.values():
-            item.state = item.title in selected
+    def _refresh_status_item(self) -> None:
+        label = STATUS_LABELS[getattr(self, "_status", "idle")]
+        self._status_item.title = f"{label} · Server on" if self._server.running else label
 
-    def _toggle_vocabulary(self, sender) -> None:
-        set_vocabulary_selected(sender.title, not sender.state)
-        self._refresh_vocab_menu()
+    def _refresh_key_hints(self) -> None:
+        """Show the toggle and add-selection hotkeys as menu shortcut hints."""
+        for item, role in ((self._dictate_item, "toggle_hotkey"), (self._add_selection_item, "add_selection_hotkey")):
+            _key_hint(item, menu_key_equivalent(self._bindings.binding(role)))
 
     def _add_history(self, raw: str, clean: str, used_fallback: bool) -> None:
         self._history.appendleft({"raw": raw, "clean": clean, "used_fallback": used_fallback})
@@ -413,10 +376,13 @@ class DictateApp(rumps.App):
         self._updater = updater.start()
         if self._updater is not None:
             # After the menu closes, so Sparkle's window comes to the front.
-            check = lambda _s: self._after_menu(lambda: updater.check_for_updates(self._updater))  # noqa: E731
-            items.append(rumps.MenuItem("Check for Updates…", callback=check))
+            items.append(rumps.MenuItem("Check for Updates…", callback=lambda _s: self._check_for_updates()))
         items.append(rumps.MenuItem("Repair Installation…", callback=lambda _s: self._after_menu(self._repair)))
         return [*items, None]
+
+    def _check_for_updates(self) -> None:
+        # After the menu closes, so Sparkle's window comes to the front.
+        self._after_menu(lambda: updater.check_for_updates(self._updater))
 
     def _repair(self) -> None:
         """Delete the installed libraries and relaunch, so the setup window
@@ -464,7 +430,7 @@ class DictateApp(rumps.App):
 
         names = list_vocabularies()
         if not names:
-            notify("No vocabulary files. Add one in settings/vocabulary/ first.")
+            notify("No vocabularies yet. Create one in Settings › Vocabulary first.")
             return None
         window = rumps.Window(
             message=message, title=title, default_text=default, ok=names[0], cancel="Cancel", dimensions=(320, 24)
@@ -511,7 +477,7 @@ class DictateApp(rumps.App):
             self._clips.put(("fix", last["raw"], None))
 
     def _add_term_dialog(self, default: str) -> None:
-        answer = self._ask("Add term", "Term, or  Term | misheard1, misheard2", default)
+        answer = self._ask("Add to Vocabulary", "Term, or  Term | misheard1, misheard2", default)
         if answer is None:
             return
         text, target = answer
@@ -525,6 +491,15 @@ class DictateApp(rumps.App):
             return
         self._add_term_dialog(" ".join(selection.split()))
 
+    def _should_be(self, heard: str) -> None:
+        """Services › Should Be…: the selection is what Whisper heard; save
+        what it should be, with the selection as a Misheard as variant."""
+        answer = self._ask("Should Be", f"Heard as:\n{heard}\n\nWhat it should be:")
+        if answer is None:
+            return
+        right, target = answer
+        self._write_term(target, right, [heard])
+
     def _open_transcribe_window(self) -> None:
         # Created once and kept: closing it mid-run only hides it.
         if self._transcribe_window is None:
@@ -534,39 +509,35 @@ class DictateApp(rumps.App):
     def _open_settings_window(self, section: str | None = None) -> None:
         # Built on first open; kept, so sections keep their state.
         if self._settings_window is None:
-            from snoozy_scribe.settings_sections.appearance import AppearanceSection
-            from snoozy_scribe.settings_sections.hotkeys import HotkeysSection
-            from snoozy_scribe.settings_sections.models import ModelsSection
+            from snoozy_scribe.settings_sections.dictation import DictationSection
+            from snoozy_scribe.settings_sections.general import GeneralSection
+            from snoozy_scribe.settings_sections.model_picker import ModelStatus
+            from snoozy_scribe.settings_sections.model_server import ModelServerSection
             from snoozy_scribe.settings_sections.permissions import PermissionsSection
+            from snoozy_scribe.settings_sections.transcription import TranscriptionSection
+            from snoozy_scribe.settings_sections.vocabulary import VocabularySection
             from snoozy_scribe.settings_window import SettingsWindow
 
+            status = ModelStatus(self._downloader)
             self._settings_window = SettingsWindow(
                 [
-                    ModelsSection(self._server, self._downloader),
-                    HotkeysSection(self._bindings, self._config),
-                    AppearanceSection(self._appearance),
+                    GeneralSection(
+                        self._appearance,
+                        self._server,
+                        status,
+                        on_check_updates=self._check_for_updates if self._updater is not None else None,
+                        on_repair=(lambda: self._after_menu(self._repair)) if identity.IS_RELEASE else None,
+                    ),
+                    DictationSection(
+                        self._bindings, self._appearance, status, show_section=lambda name: self._settings_window.show(name)
+                    ),
+                    TranscriptionSection(status),
+                    VocabularySection(),
+                    ModelServerSection(self._server, status),
                     PermissionsSection(tap_active=lambda: self._tap.active, can_relaunch=running_as_bundle()),
                 ]
             )
         self._settings_window.show(section)
-
-    def _open_settings(self, _sender) -> None:
-        subprocess.run(["open", str(paths.SETTINGS_DIR)], check=False)
-
-    def _open_cleanup_prompt(self, _sender) -> None:
-        # The first edit copies the built-in prompt; from then on the copy overrides it.
-        override = paths.PROMPTS_DIR / "dictation-cleanup.md"
-        if not override.exists():
-            override.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(paths.DEFAULTS_DIR / "prompts" / "dictation-cleanup.md", override)
-        subprocess.run(["open", str(override)], check=False)
-
-    def _toggle_login(self, sender) -> None:
-        # Read the status fresh: the user may have changed it in System Settings.
-        error = set_login_item(not login_item_enabled())
-        sender.state = login_item_enabled()
-        if error:
-            rumps.alert(title="Launch at login", message=error)
 
     def _hotkey_dictation_on(self) -> bool:
         return hotkey_dictation_enabled(self._config)
@@ -588,17 +559,6 @@ class DictateApp(rumps.App):
     def _will_terminate(self) -> None:
         self._downloader.shutdown()
         self._server.stop()
-
-    def _toggle_server(self, sender) -> None:
-        enabled = not sender.state
-        self._server.set_enabled(enabled)
-        # Stopping finishes on a thread; show it off right away.
-        sender.state = enabled and self._server.running
-
-    def _refresh_server_menu(self) -> None:
-        self._server_item.state = self._server.running
-        self._server_status_item.title = f"Model server: {self._server.status_label()}"
-        self._unload_item.hidden = self._server.engine_state != "running"
 
     # --- control thread: mic on/off ----------------------------------------
 
@@ -665,6 +625,10 @@ class DictateApp(rumps.App):
                     callAfter(self._set_status, "idle")
                 continue
             try:
+                if kind == UNLOAD_ITEM:
+                    if self._models == "ready" and not self._recorder.recording:
+                        self._unload_models()
+                    continue
                 if kind in MODEL_ITEM_KINDS and not self._ensure_loaded(show_status=kind in ("load", "fix")):
                     continue
                 if kind == "fix":
@@ -681,6 +645,36 @@ class DictateApp(rumps.App):
                 # status, and an API dictation never touches it.
                 if kind != "api" and not self._recorder.recording and self._clips.empty():
                     callAfter(self._set_status, self._resting_status())
+
+    @staticmethod
+    def _model_choices(config: dict) -> tuple:
+        """What decides which models dictation loads."""
+        dictation = config.get("dictation") or {}
+        return (
+            dictation.get("whisper_model") or config.get("whisper_model"),
+            bool(dictation.get("cleanup", True)),
+            dictation.get("cleanup_model"),
+            config.get("language"),
+        )
+
+    def _settings_changed(self) -> None:
+        """Apply Settings › Dictation choices live. Main thread."""
+        try:
+            config = effective_config()
+        except SystemExit as e:
+            log.warning("settings: ignoring change, config unreadable: %s", e)
+            return
+        old_models = self._model_choices(self._config)
+        self._config = config
+        dictation = config.get("dictation") or {}
+        self._idle_seconds = 60 * float(dictation.get("idle_minutes", 15))
+        self._app_context = bool(dictation.get("app_context", True))
+        size = int(dictation.get("history_size", 20))
+        if size != self._history.maxlen:
+            self._history = deque(self._history, maxlen=size)
+            self._rebuild_history()
+        if self._model_choices(config) != old_models:
+            self._clips.put((UNLOAD_ITEM, None, None))
 
     def _resting_status(self) -> str:
         return "ready" if self._models == "ready" else "idle"
@@ -811,7 +805,7 @@ def run_once(wav_path: str) -> None:
     from snoozy_scribe.dictation import pipeline
 
     paths.ensure_user_dirs()
-    config = load_config(paths.DEFAULT_CONFIG_PATH)
+    config = effective_config()
     settings = pipeline.load_settings(config)
     vocabs = VocabState(notify=print).current_vocabs()
     audio = np.array(load_audio(wav_path), dtype=np.float32)
@@ -831,8 +825,7 @@ def load_cleaner(config: dict):
     dictation = config.get("dictation") or {}
     if not dictation.get("cleanup", True):
         return None
-    model_dir = paths.resolve(config.get("model_dir", paths.DEFAULT_MODEL_DIR))
-    return Cleaner(resolve_model_path(dictation.get("cleanup_model", DEFAULT_CLEANUP_MODEL), model_dir))
+    return Cleaner(resolve_model_path(dictation.get("cleanup_model", DEFAULT_CLEANUP_MODEL)))
 
 
 def main() -> None:
@@ -866,7 +859,7 @@ def main() -> None:
 
     try:
         paths.ensure_user_dirs()
-        config = load_config(paths.DEFAULT_CONFIG_PATH)
+        config = effective_config()
         app = DictateApp(config)
     except (SystemExit, ValueError, OSError) as e:
         # ValueError: a bad or clashing hotkey string in config.yaml.

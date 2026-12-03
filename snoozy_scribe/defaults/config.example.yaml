@@ -12,10 +12,13 @@
 # comparable speed.
 whisper_model: mlx-community/whisper-large-v3-turbo
 
-# Local directory model weights are downloaded into (and read from). Created
-# automatically on first run if missing. Defaults to ./data/models (under
-# Application Support) if omitted.
-model_dir: ./data/models
+# Where every model is downloaded: a Hugging Face hub cache, shared with
+# other MLX tools and with the model server. Unset uses
+# server.model_cache_dir (older configs), else HF_HUB_CACHE, else
+# HF_HOME/hub, else ~/.cache/huggingface/hub. Models an older version
+# downloaded into ./data/models (or a model_dir set here) are still used
+# from there until you delete that folder in Settings › General.
+# model_cache_dir: ~/.cache/huggingface/hub
 
 # Maps Craig's Discord usernames (discriminator stripped, e.g. "alice42#0"
 # becomes "alice42") to the name that should appear in the transcript.
@@ -215,7 +218,7 @@ line_format: "[{timestamp}] {speaker}: {text}"
 # Menu-bar dictation (dictate.py). Every key is optional; the values below
 # are the defaults. See README.md ("Config").
 dictation:
-  # Hotkeys can also be set in Settings… › Hotkeys by pressing them;
+  # Hotkeys can also be set in Settings… › Dictation by pressing them;
   # those are saved in data/dictation-state.json under Application Support
   # and override these.
   #
@@ -234,7 +237,7 @@ dictation:
   # add_selection_hotkey: ctrl+option+v
   # Whether the hold and toggle hotkeys dictate. false ignores them (Add
   # selected text still works, and other apps can still dictate through the
-  # model server). The switch in Settings… › Hotkeys overrides this.
+  # model server). The switch in Settings… › Dictation overrides this.
   hotkey_dictation: true
   # The Whisper and cleanup models load on first use (a dictation hotkey,
   # a dictation from another app through the model server, or "Fix last
@@ -246,7 +249,7 @@ dictation:
   cleanup: true
   # Small mlx-lm instruct model that fixes punctuation, false starts and
   # self-corrections ("X, no, Y" -> Y) after Whisper. Downloaded into
-  # model_dir. Qwen3-4B-Instruct-2507 took ~0.47 s per sentence on an M-series
+  # the model cache. Qwen3-4B-Instruct-2507 took ~0.47 s per sentence on an M-series
   # Mac and was the only one tested (vs Qwen3-1.7B, Llama-3.2-3B) that
   # applied self-corrections without answering dictated questions.
   cleanup_model: mlx-community/Qwen3-4B-Instruct-2507-4bit
@@ -270,7 +273,7 @@ dictation:
 # is built in; to change it, copy it to settings/prompts/transcript-cleanup.md
 # under Application Support. See docs/session-transcription.md ("LLM cleanup").
 transcript_cleanup:
-  # mlx-lm instruct model, downloaded into model_dir. The same model as
+  # mlx-lm instruct model, downloaded into the model cache. The same model as
   # dictation's cleanup_model by default, so only one download is needed.
   model: mlx-community/Qwen3-4B-Instruct-2507-4bit
   # Transcript lines sent to the model per call, with no overlap or context
@@ -287,28 +290,45 @@ transcript_cleanup:
 
 # Model server: a local OpenAI-compatible API other apps on this Mac call for
 # chat, speech-to-text and text-to-speech (see docs/model-server.md). Off until
-# you turn it on, here or with Model server in the menu or Settings › Models
+# you turn it on, here or with Access in Settings › Model Server
 # (that choice is saved in data/dictation-state.json and overrides this). Listens on
-# 127.0.0.1 only. Dictation and session transcription don't use it.
+# this Mac only unless lan_access is on. Dictation and session transcription
+# don't use it.
 server:
   enabled: false
+  # Let other devices on the network reach the server, over HTTPS on
+  # lan_port with a self-signed certificate, advertised over Bonjour as
+  # _snoozy-scribe._tcp. Every request then needs the API key shown in
+  # Settings › Model Server (also api_key in server.json), this Mac's own
+  # apps included. Access in Settings overrides this.
+  lan_access: false
+  # The HTTPS port other devices use (default: port + 1). This Mac's apps
+  # keep using plain HTTP on port. A taken port falls back to a free one.
+  # lan_port: 52711
+  # Turn individual endpoints off; they answer 403 and their models never
+  # load. All on by default. Settings › Model Server overrides these.
+  # endpoints:
+  #   chat: true
+  #   stt: true
+  #   tts: true
+  #   scribe_dictation: true
+  #   scribe_transcription: true
   # If this port is taken, a free one is used; clients read the actual URL
   # from server.json under Application Support.
   port: 52710
   # Models load on the first request and unload after this many minutes
   # with no requests. "Unload models" in the menu unloads them at once.
   idle_minutes: 10
-  # Where the server's models live: a Hugging Face hub cache, shared with
-  # other MLX tools. Unset uses HF_HUB_CACHE, else HF_HOME/hub, else
-  # ~/.cache/huggingface/hub. Download models in Settings… › Models;
-  # the server never downloads one by itself.
-  # model_cache_dir: ~/.cache/huggingface/hub
+  # The server's models live in the top-level model_cache_dir, like every
+  # other model. server.model_cache_dir is still read when that is unset.
+  # Download models in Settings… › Model Server; the server never downloads one
+  # by itself.
   # The server refuses to load models adding up to more than 75% of this
   # Mac's memory. true loads them anyway. "Allow loading anyway" in
-  # Settings › Models overrides this.
+  # Settings › Model Server overrides this.
   allow_over_memory: false
   # Which model serves each role clients ask for. Unset uses the default
-  # shown. Choices in Settings › Models override these.
+  # shown. Choices in Settings › Model Server override these.
   # models:
   #   # mlx-community/gemma-4-12B-it-4bit on Macs with less than 32 GB.
   #   chat: mlx-community/gemma-4-26b-a4b-it-4bit

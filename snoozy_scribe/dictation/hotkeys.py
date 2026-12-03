@@ -138,6 +138,18 @@ def format_binding(b: Binding) -> str:
     return "+".join([*_mod_names(b.mods), key])
 
 
+def menu_key_equivalent(b: Binding | None) -> tuple[str, list[str]] | None:
+    """(key, modifier names) for showing `b` as a menu item's shortcut hint,
+    or None when a menu can't show it: only modifiers plus one letter or
+    digit can be. Modifier names are ctrl, option, shift and cmd."""
+    if b is None or b.kind != "key" or not b.mods:
+        return None
+    name = _KEY_BY_CODE.get(b.code)
+    if name is None or len(name) != 1 or not name.isalnum():
+        return None
+    return name.lower(), _mod_names(b.mods)
+
+
 def display_binding(b: Binding | None) -> str:
     """Short label for menus, e.g. Right ⌥, ⌃⌥D, Mouse 4, F13."""
     if b is None:

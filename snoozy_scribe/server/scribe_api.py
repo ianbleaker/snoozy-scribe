@@ -13,6 +13,7 @@ docs/model-server.md for the client-facing contract.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import os
 import shutil
 import tempfile
@@ -22,6 +23,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from starlette.datastructures import FormData, UploadFile
 
+from snoozy_scribe.server import models
 from snoozy_scribe.server.errors import AudioTooLong, BadAudio, DictationUnavailable, ScribeError
 
 
@@ -32,19 +34,43 @@ def reject_browser(request: Request) -> None:
         raise ScribeError(403, "browser_request", "Browser requests aren't accepted; call the server from an app.")
 
 
+def is_remote(request: Request) -> bool:
+    """Whether the request came from another device (#112). A missing or
+    unparseable peer address counts as remote. A request from this Mac to its
+    own LAN address arrives as non-loopback too."""
+    client = request.client
+    if client is None:
+        return True
+    try:
+        return not ipaddress.ip_address(client.host).is_loopback
+    except ValueError:
+        return True
+
+
+def _require(endpoint: str):
+    def check() -> None:
+        if not models.endpoint_enabled(endpoint):
+            raise ScribeError(403, "endpoint_disabled", models.endpoint_disabled_message(endpoint))
+
+    return Depends(check)
+
+
 def _copy_upload(upload: UploadFile, dest) -> None:
     upload.file.seek(0)
     shutil.copyfileobj(upload.file, dest)
 
 
-async def read_input(form: FormData, job_dir: Path | None) -> Path:
-    """The request's input file. A `path` is used where it is. An upload is
-    streamed to `job_dir/input/`, or with no `job_dir` to a temp file the
-    caller deletes."""
+async def read_input(form: FormData, job_dir: Path | None, *, remote: bool) -> Path:
+    """The request's input file. A `path` is used where it is, and only from
+    this Mac: a key holder on another device must not make Scribe open its
+    files. An upload is streamed to `job_dir/input/`, or with no `job_dir` to
+    a temp file the caller deletes."""
     file = form.get("file")
     path = form.get("path")
     if (file is None) == (path is None):
         raise ScribeError(400, "bad_request", "Send exactly one of `file` (an upload) or `path` (a local path).")
+    if path is not None and remote:
+        raise ScribeError(403, "path_not_allowed", "`path` is only accepted from this Mac; upload the file as `file`.")
     if path is not None:
         if not isinstance(path, str):
             raise ScribeError(400, "bad_request", "`path` must be a text field, not an upload.")
@@ -95,7 +121,7 @@ def router(dictate, jobs) -> APIRouter:
     `jobs` is the gateway's TranscriptionJobs."""
     api = APIRouter(prefix="/scribe/v1", dependencies=[Depends(reject_browser)])
 
-    @api.post("/dictations")
+    @api.post("/dictations", dependencies=[_require("scribe_dictation")])
     async def dictation(request: Request):
         """A short clip through the app's dictation pipeline (vocabulary,
         cleanup prompt and guard). Sync: answers with the text."""
@@ -107,7 +133,7 @@ def router(dictate, jobs) -> APIRouter:
         cleanup = _choice(form, "cleanup", ("true", "false")) != "false"
         app_name, window = _text(form, "app"), _text(form, "window")
         context = {"app": app_name, "window": window} if app_name else None
-        path = await read_input(form, None)
+        path = await read_input(form, None, remote=is_remote(request))
         uploaded = form.get("path") is None
         try:
             return await asyncio.wrap_future(dictate(path, context, cleanup))
@@ -123,7 +149,7 @@ def router(dictate, jobs) -> APIRouter:
             if uploaded:
                 path.unlink(missing_ok=True)
 
-    @api.post("/transcriptions")
+    @api.post("/transcriptions", dependencies=[_require("scribe_transcription")])
     async def submit_transcription(request: Request):
         """A Craig export or audio file through the full session pipeline
         (transcribe.py). Job-shaped: answers 202 with the job to poll."""
@@ -141,21 +167,21 @@ def router(dictate, jobs) -> APIRouter:
         }
         job_dir = Path(tempfile.mkdtemp(prefix="scribe-job-"))
         try:
-            path = await read_input(form, job_dir)
+            path = await read_input(form, job_dir, remote=is_remote(request))
             job = jobs.submit(path, job_dir, options)
         except BaseException:
             shutil.rmtree(job_dir, ignore_errors=True)
             raise
         return JSONResponse(jobs.to_dict(job), status_code=202)
 
-    @api.get("/transcriptions/{job_id}")
+    @api.get("/transcriptions/{job_id}", dependencies=[_require("scribe_transcription")])
     def get_transcription(job_id: str):
         job = jobs.get(job_id)
         if job is None:
             raise ScribeError(404, "job_not_found", f"No transcription job {job_id!r}; finished jobs expire after an hour.")
         return jobs.to_dict(job)
 
-    @api.delete("/transcriptions/{job_id}")
+    @api.delete("/transcriptions/{job_id}", dependencies=[_require("scribe_transcription")])
     def delete_transcription(job_id: str):
         final = jobs.delete(job_id)
         if final is None:

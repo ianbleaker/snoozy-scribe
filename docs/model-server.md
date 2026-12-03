@@ -1,12 +1,16 @@
 # Model server
 
-snoozy-scribe can host local models for other apps on the same Mac: chat, speech-to-text and text-to-speech behind one OpenAI-compatible API on `127.0.0.1`. It also exposes Scribe's own dictation and session-transcription pipelines (see [Scribe endpoints](#scribe-endpoints)). This page is for authors of those client apps.
+snoozy-scribe can host local models for other apps on the same Mac: chat, speech-to-text and text-to-speech behind one OpenAI-compatible API on `127.0.0.1`, and optionally other devices on the local network (see [LAN access](#lan-access)). It also exposes Scribe's own dictation and session-transcription pipelines (see [Scribe endpoints](#scribe-endpoints)). This page is for authors of those client apps.
 
 ## Turning it on
 
-It is off by default. Tick **Model server** in the menu-bar menu (or turn it on in **Settings… › Models**), or set `server.enabled: true` in `settings/config.yaml` under `~/Library/Application Support/snoozy-scribe/`. The menu choice is saved and overrides the config. The menu shows the server's state (off, idle, loading…, or running with the models' approximate size) and, while models are loaded, **Unload models**.
+It is off by default. Set **Access** to **This Mac only** in **Settings… › Model Server**, or set `server.enabled: true` in `settings/config.yaml` under `~/Library/Application Support/snoozy-scribe/`. The Settings choice is saved and overrides the config. That section shows the server's state (off, idle, loading…, or running with the models' approximate size) and, while models are loaded, **Unload Models**; the menu-bar status line adds "· Server on" while it runs.
 
 Turning it on only starts a small gateway. Models load on the first request (about 5-10 s) and unload after `server.idle_minutes` (default 10) with no requests, or from **Unload models**. The gateway keeps listening either way, so a client never has to start anything.
+
+### Turning endpoints off
+
+Under **Endpoints** in Settings › Model Server, each of Chat, Speech to text, Text to speech, Scribe dictation and Scribe session transcription can be turned off (or set `server.endpoints.<name>: false`, with names `chat`, `stt`, `tts`, `scribe_dictation`, `scribe_transcription`). All are on by default. A turned-off endpoint answers 403 `endpoint_disabled`, its role disappears from `/v1/models`, and its model is never loaded or counted toward the memory check. Chat covers `/v1/chat/completions`, `/v1/completions` and `/v1/responses`; Speech to text covers `/v1/audio/transcriptions` and `/v1/audio/translations`; Text to speech covers `/v1/audio/speech` and `/v1/audio/voices`. A request naming a turned-off role in `model` is refused on any path.
 
 ## Finding it
 
@@ -24,10 +28,38 @@ While the server is on, Scribe writes `~/Library/Application Support/snoozy-scri
 - `url`: the base URL. Append `/v1/...`.
 - `pid`: the Scribe app process.
 - `engine_pid`: the model engine process while models are loaded, else `null`.
+- `api_key`, `lan_urls` and `lan_pin`: only while LAN access is on. The key every request needs, the HTTPS URLs another device uses (this Mac's `.local` name, then its IPv4 address), and the certificate's key pin (see [LAN access](#lan-access)).
+
+The file is readable only by your user (mode 0600), since it can hold the key.
 
 It's rewritten when models load or unload, and deleted when the server stops. If Scribe crashes, the engine exits by itself within a few seconds and the next launch removes the leftover file. Read `url` from it. If it is missing, try the fixed default `http://127.0.0.1:52710`: the server binds that port (or `server.port`) unless another program holds it, in which case it picks a free port and only `server.json` has it. A missing file plus a refused connection means the server is off or Scribe isn't running.
 
-The server binds `127.0.0.1` only and takes no API key.
+### LAN access
+
+Off by default: the server listens on `127.0.0.1` only and takes no key. Choose **This Mac and local network** under **Access** in **Settings… › Model Server** (or set `server.lan_access: true`) to let other devices in:
+
+- Other devices connect over **HTTPS** on a second port, `server.lan_port` (default: `server.port` + 1, so 52711). Apps on this Mac keep using plain HTTP at `url`; the plain port is never reachable from the network. Switching LAN access restarts the server, which unloads its models and drops running transcription jobs.
+- Every request then needs `Authorization: Bearer <key>`, on either port, including requests from this Mac, so one rule covers every client. The key is shown (with **Copy** and **Regenerate…**) in Settings and is `api_key` in `server.json`. Regenerating takes effect at once, with no restart.
+- Settings shows the addresses to use; `lan_urls` in `server.json` lists them too. Not every client resolves `.local` names, so the IP form is listed as well.
+- The certificate is issued by a CA that Scribe creates on this Mac, so clients must be told to trust it. Either way works:
+  - **Pin it.** Settings › Model Server › **Certificate** shows the pin (also `lan_pin` in `server.json` and `pin` in the Bonjour record), in the form `curl --pinnedpubkey` takes. It is the SHA-256 of the certificate's public key, base64-encoded. The key is kept when the certificate is reissued for a new address, so the pin doesn't change.
+  - **Install it.** **Export…** saves the CA as a `.pem`. On another Mac, open it and set it to Always Trust in Keychain Access. On iPhone or iPad, AirDrop it, install the profile in Settings › General › VPN & Device Management, then turn it on in Settings › General › About › Certificate Trust Settings. Normal HTTPS verification then works for the `.local` name and the IP address.
+- The server is advertised over Bonjour as `_snoozy-scribe._tcp` while LAN access is on, with TXT keys `version=1`, `tls=1` and `pin=sha256//…`. Browse with `dns-sd -B _snoozy-scribe._tcp` (or `NWBrowser` / `NSNetServiceBrowser`); the resolved port is the HTTPS port.
+- `path` inputs to the Scribe endpoints are refused from other devices (403 `path_not_allowed`): upload the file as `file` instead.
+- With the macOS firewall on, macOS may ask once whether to accept incoming connections. macOS may also ask once to allow local-network access, for the Bonjour advert.
+- If a configured port is already taken on this Mac (the other build's server, say), a free port is used: read it from Settings, `server.json` or the Bonjour record.
+
+From another device:
+
+```sh
+KEY=...   # Settings › Model Server › API key
+PIN=...   # Settings › Model Server › Certificate (sha256//...)
+curl --pinnedpubkey "$PIN" -k https://my-mac.local:52711/v1/models -H "Authorization: Bearer $KEY"
+# or, with the exported CA:
+curl --cacert "snoozy-scribe Local CA.pem" https://my-mac.local:52711/v1/models -H "Authorization: Bearer $KEY"
+```
+
+`-k` only skips the CA check; `--pinnedpubkey` still refuses any other certificate.
 
 ## Roles
 
@@ -39,9 +71,9 @@ Send a role as `model` rather than naming a model:
 | `stt` | `/v1/audio/transcriptions` | `mlx-community/whisper-large-v3-turbo-asr-fp16` |
 | `tts` | `/v1/audio/speech` | `mlx-community/Voxtral-4B-TTS-2603-mlx-4bit` |
 
-The user picks the model behind each role (in Settings › Models, or `server.models` in config.yaml), so every client follows when it changes. A `model` that isn't a role is passed to the engine unchanged. It must already be downloaded too.
+The user picks the model behind each role (in Settings › Model Server, or `server.models` in config.yaml), so every client follows when it changes. A `model` that isn't a role is passed to the engine unchanged. It must already be downloaded too.
 
-Models must be downloaded before use. The server never downloads one: a request for a model that isn't fully in the Hugging Face cache fails with `model_not_downloaded`, including one still downloading or a cancelled, partial download. The user picks, downloads and deletes models in **Settings… › Models** (the cache is `server.model_cache_dir`, else `HF_HUB_CACHE`, else `HF_HOME/hub`, else `~/.cache/huggingface/hub`, shared with other MLX tools).
+Models must be downloaded before use. The server never downloads one: a request for a model that isn't fully in the Hugging Face cache fails with `model_not_downloaded`, including one still downloading or a cancelled, partial download. The user picks and downloads models in **Settings… › Model Server** and deletes them in **Settings… › General** (the cache is `model_cache_dir`, else `server.model_cache_dir`, else `HF_HUB_CACHE`, else `HF_HOME/hub`, else `~/.cache/huggingface/hub`, shared with other MLX tools and with dictation and session transcription).
 
 ## Endpoints
 
@@ -63,6 +95,9 @@ URL=$(python3 -c 'import json,os; print(json.load(open(os.path.expanduser("~/Lib
 curl -N "$URL/v1/chat/completions" -H 'content-type: application/json' \
   -d '{"model": "chat", "stream": true, "messages": [{"role": "user", "content": "Hallo!"}]}'
 curl "$URL/v1/audio/transcriptions" -F model=stt -F file=@clip.wav
+# With LAN access on, add the key to every request:
+KEY=$(python3 -c 'import json,os; print(json.load(open(os.path.expanduser("~/Library/Application Support/snoozy-scribe/server.json")))["api_key"])')
+curl "$URL/v1/models" -H "Authorization: Bearer $KEY"
 ```
 
 Requests are served one at a time, so concurrent clients queue.
@@ -148,7 +183,7 @@ Gateway errors are JSON, `{"error": {"code": "…", "message": "…"}}`, with a 
 | --- | --- | --- |
 | 503 | `role_unassigned` | The user set this role to no model. |
 | 503 | `model_not_downloaded` | The model isn't in the cache. The message names the repo. |
-| 507 | `memory_guard` | The assigned models add up to more than 75% of the Mac's memory, so they weren't loaded. The user can pick smaller models, or tick **Allow loading anyway** in Settings › Models (`server.allow_over_memory: true` in config). |
+| 507 | `memory_guard` | The assigned models add up to more than 75% of the Mac's memory, so they weren't loaded. The user can pick smaller models, or tick **Allow loading anyway** in Settings › Model Server (`server.allow_over_memory: true` in config). |
 | 502 | `engine_start_failed` | The engine didn't start. The message names its log, `~/Library/Logs/<app name> engine.log`. |
 | 404 | `model_not_found` | `GET /v1/models/{id}` for something that is neither a role nor a model repo. |
 | 502 | `engine_unavailable` | The engine stopped answering mid-request. The next request restarts it. |
@@ -156,6 +191,9 @@ Gateway errors are JSON, `{"error": {"code": "…", "message": "…"}}`, with a 
 | 400 | `input_not_found` | `path` isn't absolute, doesn't exist or can't be read (see the privacy note under [Scribe endpoints](#scribe-endpoints)). |
 | 400 | `bad_audio` | The dictation audio couldn't be decoded. |
 | 403 | `browser_request` | A Scribe endpoint got a request with an `Origin` header. |
+| 401 | `invalid_api_key` | LAN access is on and the request had no `Authorization: Bearer <key>`, or the wrong key. |
+| 403 | `endpoint_disabled` | The endpoint (or the role named in `model`) is turned off in Settings › Model Server. |
+| 403 | `path_not_allowed` | Another device sent `path` to a Scribe endpoint; upload the file as `file`. |
 | 404 | `job_not_found` | Unknown or expired transcription job id. |
 | 413 | `audio_too_long` | The dictation clip is over 300 s. |
 | 503 | `dictation_unavailable` | No Scribe app hosts the server (the standalone dev server), or the dictation models failed to load (the message says which). |

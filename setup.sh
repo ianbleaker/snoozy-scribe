@@ -7,7 +7,8 @@
 # The app is signed with a self-signed certificate this script creates in the
 # login keychain, so permission grants survive rebuilds. It is rebuilt only
 # when it has to be: installed copy missing or ad-hoc signed while the
-# certificate exists, venv recreated, or --rebuild-app.
+# certificate exists, make-app.sh newer than the installed copy (a pull that
+# changes the bundle, such as its Info.plist), venv recreated, or --rebuild-app.
 set -eu
 
 usage() {
@@ -139,6 +140,7 @@ designated_requirement() {
 
 # 10-11. Build and install the app when needed.
 if [ ! -d "$INSTALLED" ] || [ "$VENV_RECREATED" = 1 ] || [ "$REBUILD" = 1 ] \
+    || [ make-app.sh -nt "$INSTALLED/Contents/Info.plist" ] \
     || { [ "$HAVE_CERT" = 1 ] && is_adhoc "$INSTALLED"; }; then
     if [ "$(osascript -e "application id \"$BUNDLE_ID\" is running" 2>/dev/null)" = true ]; then
         die "$APP_NAME is running. Quit $APP_NAME from its menu first, then rerun ./setup.sh."

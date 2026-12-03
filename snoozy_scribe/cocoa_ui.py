@@ -214,6 +214,16 @@ def row(title, *controls):
     spacer = AppKit.NSView.alloc().init()
     spacer.setContentHuggingPriority_forOrientation_(1, AppKit.NSLayoutConstraintOrientationHorizontal)
     leading.setContentCompressionResistancePriority_forOrientation_(250, AppKit.NSLayoutConstraintOrientationHorizontal)
+    for control in controls:
+        # A truncating value (a path, a key) gives way first, before the title.
+        if isinstance(control, AppKit.NSTextField) and control.lineBreakMode() in (
+            AppKit.NSLineBreakByTruncatingHead,
+            AppKit.NSLineBreakByTruncatingMiddle,
+            AppKit.NSLineBreakByTruncatingTail,
+        ):
+            control.setContentCompressionResistancePriority_forOrientation_(
+                240, AppKit.NSLayoutConstraintOrientationHorizontal
+            )
     return stack([leading, spacer, *controls], vertical=False, spacing=8)
 
 
@@ -263,6 +273,11 @@ def group(rows, heading: str | None = None, help: str | None = None):
         note = label(help, size=11, secondary=True)
         note.setLineBreakMode_(AppKit.NSLineBreakByWordWrapping)
         note.setMaximumNumberOfLines_(0)
+        # Wrap to the group's width instead of setting it: at the default
+        # (required-ish) resistance a long line widens the window for good.
+        note.setContentCompressionResistancePriority_forOrientation_(
+            AppKit.NSLayoutPriorityDefaultLow, AppKit.NSLayoutConstraintOrientationHorizontal
+        )
         parts.append(note)
     outer = stack(parts, spacing=6)
     _pin(box, outer)
@@ -272,6 +287,14 @@ def group(rows, heading: str | None = None, help: str | None = None):
 
 
 # --- modal panels ----------------------------------------------------------------
+
+
+def alert(title: str, message: str) -> None:
+    """A modal alert with an OK button."""
+    panel = AppKit.NSAlert.alloc().init()
+    panel.setMessageText_(title)
+    panel.setInformativeText_(message)
+    panel.runModal()
 
 
 def ask_yes_no(title: str, message: str) -> bool:
@@ -296,6 +319,20 @@ def choose_path(directories: bool, initial_dir: str | None = None, extensions: l
         # Deprecated but working; allowedContentTypes would need the
         # UniformTypeIdentifiers wrapper.
         panel.setAllowedFileTypes_(extensions)
+    if panel.runModal() != AppKit.NSModalResponseOK:
+        return None
+    url = panel.URL()
+    return url.path() if url is not None else None
+
+
+def save_path(name: str, extension: str | None = None) -> str | None:
+    """Ask where to save a new file, suggesting `name`; None if cancelled."""
+    panel = AppKit.NSSavePanel.savePanel()
+    panel.setNameFieldStringValue_(name)
+    panel.setCanCreateDirectories_(True)
+    if extension:
+        # Deprecated but working, as in choose_path.
+        panel.setAllowedFileTypes_([extension])
     if panel.runModal() != AppKit.NSModalResponseOK:
         return None
     url = panel.URL()

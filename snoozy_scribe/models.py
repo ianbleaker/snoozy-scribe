@@ -1,4 +1,10 @@
-"""Local model directory resolution, download progress and the disk-space check."""
+"""Where models live, download progress and the disk-space check.
+
+Every model (dictation, session transcription, transcript cleanup and the
+model server) is downloaded into the shared Hugging Face hub cache named by
+`cache_dir()`. Copies an older version downloaded into `model_dir`
+(data/models) are still read in place until deleted in Settings › General.
+"""
 
 from __future__ import annotations
 
@@ -11,8 +17,95 @@ from pathlib import Path
 from huggingface_hub import HfApi, snapshot_download
 from tqdm.std import tqdm
 
+from snoozy_scribe import paths
+
 # Headroom over the summed repo file sizes for the disk-space check.
 DISK_MARGIN = 1.10
+
+
+# Whisper models offered in the transcribe window and Settings: (label, repo).
+WHISPER_CHOICES = [
+    ("q4", "mlx-community/whisper-large-v3-turbo-q4"),
+    ("turbo", "mlx-community/whisper-large-v3-turbo"),
+    ("large-v3", "mlx-community/whisper-large-v3-mlx"),
+]
+
+
+def _config() -> dict:
+    """The effective config, or {} if it is missing or unreadable.
+
+    Loading exits on a bad file; that must not take down a model lookup
+    on a worker thread, so it is treated as empty.
+    """
+    from snoozy_scribe.settings_store import effective_config
+
+    try:
+        return effective_config()
+    except SystemExit:
+        return {}
+
+
+def cache_dir() -> tuple[Path, str]:
+    """The hub cache models are downloaded into, and where that choice came from."""
+    config = _config()
+    if config.get("model_cache_dir"):
+        return paths.resolve(config["model_cache_dir"]), "model_cache_dir"
+    server = config.get("server")
+    if isinstance(server, dict) and server.get("model_cache_dir"):
+        return paths.resolve(server["model_cache_dir"]), "server.model_cache_dir"
+    if os.environ.get("HF_HUB_CACHE"):
+        return Path(os.environ["HF_HUB_CACHE"]).expanduser(), "HF_HUB_CACHE"
+    if os.environ.get("HF_HOME"):
+        return Path(os.environ["HF_HOME"]).expanduser() / "hub", "HF_HOME"
+    return Path.home() / ".cache/huggingface/hub", "default"
+
+
+def repo_folder(repo: str) -> Path:
+    """The repo's folder in the hub cache (it may not exist)."""
+    return cache_dir()[0] / ("models--" + repo.replace("/", "--"))
+
+
+def _cached_snapshot(repo: str) -> Path | None:
+    """The snapshot folder of a fully downloaded repo in the hub cache, or None.
+
+    config.json lands early, so a download in progress, or a cancelled one
+    (its blobs/<hash>.<random>.incomplete files are left to resume from),
+    doesn't count. A resumed download can leave an empty .incomplete beside
+    its finished blob, so only one whose blob is missing counts. The folder
+    is config.json's: snapshot_download(local_files_only=True) refuses
+    snapshots that other MLX tools fetched with allow_patterns.
+    """
+    from huggingface_hub import try_to_load_from_cache
+
+    found = try_to_load_from_cache(repo, "config.json", cache_dir=cache_dir()[0])
+    if not isinstance(found, str):
+        return None
+    blobs = repo_folder(repo) / "blobs"
+    if any(not (blobs / part.name.split(".")[0]).exists() for part in blobs.glob("*.incomplete")):
+        return None
+    return Path(found).parent
+
+
+def cache_complete(repo: str) -> bool:
+    """Whether the repo is fully in the hub cache."""
+    return _cached_snapshot(repo) is not None
+
+
+def legacy_model_dir() -> Path:
+    """The folder older versions downloaded models into (config `model_dir`)."""
+    return paths.resolve(_config().get("model_dir", paths.DEFAULT_MODEL_DIR))
+
+
+def local_model_path(repo: str) -> Path | None:
+    """The repo's local folder: the hub cache snapshot, else a complete copy
+    in the legacy folder, else None. Never touches the network."""
+    snapshot = _cached_snapshot(repo)
+    if snapshot is not None:
+        return snapshot
+    legacy = legacy_model_dir()
+    if model_is_complete(repo, legacy):
+        return model_target_dir(repo, legacy)
+    return None
 
 
 class NotEnoughDiskSpace(OSError):
@@ -96,20 +189,19 @@ def _progress_tqdm(on_progress: Callable[[int, int], None]) -> type[tqdm]:
 
 def resolve_model_path(
     model_repo: str,
-    model_dir: Path,
     on_download: Callable[[], None] | None = None,
     on_progress: Callable[[int, int], None] | None = None,
 ) -> Path:
-    """Resolve (downloading if needed) the local directory for a model repo.
+    """Resolve (downloading into the hub cache if needed) the local folder for a model repo.
 
     `on_download` is called just before a download starts, so callers can
     announce it. `on_progress(done_bytes, total_bytes)` is called from the
     download threads as bytes are written.
     """
-    target_dir = model_target_dir(model_repo, model_dir)
-    if not model_is_complete(model_repo, model_dir):
-        if on_download is not None:
-            on_download()
-        kwargs = {"tqdm_class": _progress_tqdm(on_progress)} if on_progress is not None else {}
-        snapshot_download(repo_id=model_repo, local_dir=str(target_dir), **kwargs)
-    return target_dir
+    found = local_model_path(model_repo)
+    if found is not None:
+        return found
+    if on_download is not None:
+        on_download()
+    kwargs = {"tqdm_class": _progress_tqdm(on_progress)} if on_progress is not None else {}
+    return Path(snapshot_download(repo_id=model_repo, cache_dir=str(cache_dir()[0]), **kwargs))

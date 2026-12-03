@@ -1,5 +1,14 @@
 # Vocabulary
 
+Edit vocabularies in **Settings… › Vocabulary**: create, rename, duplicate
+or trash a vocabulary on the left; pick a term on the right to edit its
+name, category, **Misheard as** variants and other fields. Each change saves
+the file at once. Saving keeps every term, field and category in order and
+only tidies blank lines. If the file changed on disk meanwhile (a hand edit,
+or a capture from the menu), the editor reloads it and drops its own
+unsaved edit rather than overwriting yours. A file that doesn't parse shows
+its error with **Show File** until it's fixed.
+
 Vocabulary files live in `settings/vocabulary/` under
 `~/Library/Application Support/snoozy-scribe/`. The first run puts
 `vocabulary.example.md` there (the original is
@@ -7,7 +16,7 @@ Vocabulary files live in `settings/vocabulary/` under
 corrections for known mis-transcriptions, and optional enrichment fields for
 prompt seeding.
 
-Any `*.md` there except `*.example.md` is a vocabulary, named by its file stem. Dictation applies the ones ticked in its **Vocabulary ▸** menu; session transcription applies the config `vocabularies` list, or the repeatable `--vocabulary NAME` flag. When several are applied they're merged alphabetically by name: a later vocabulary's term overrides an earlier one with the same name, and Whisper's prompt lists them in the same order, so the later ones survive when a long prompt is cut to its last ~224 tokens. Start from `vocabulary.example.md`.
+Any `*.md` there except `*.example.md` is a vocabulary, named by its file stem. Dictation applies the ones ticked under **Settings › Dictation › Vocabularies**; session transcription applies the ones ticked under **Settings › Transcription › Vocabularies** (the `vocabularies` config list), or the repeatable `--vocabulary NAME` flag. When several are applied they're merged alphabetically by name: a later vocabulary's term overrides an earlier one with the same name, and Whisper's prompt lists them in the same order, so the later ones survive when a long prompt is cut to its last ~224 tokens. Start from `vocabulary.example.md`, or create one in Settings. You can still edit the files by hand; the format is below.
 
 Format: `#`/`##` headings are free-form organizational grouping (e.g.
 "Factions", "Locations") and are ignored by the parser. `###` marks a term
@@ -57,8 +66,11 @@ won't fire inside a correct `sky-ward`.
 
 ## Capturing terms from the menu
 
-The dictation app's menu has **Fix last dictation…**, **Add term…** and
-**Add selected text** (see the [README](../README.md#menu)).
+The dictation app's menu has **Fix Last Dictation…** and **Add Selection to
+Vocabulary** (see the [README](../README.md#menu)); type a new term straight
+into Settings › Vocabulary with **+ Term**. In any app, right-click a
+misheard word or phrase and choose **Services › Should Be…** to save it as a
+`Misheard as` variant of the term you type.
 
 The capture dialogs ask which file to write, with one button per vocabulary file, ticked or not. New terms go under a `## Inbox` heading at the end of that file
 for you to re-file later. Edits to vocabulary files take effect on the next
