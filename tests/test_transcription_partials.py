@@ -1,6 +1,6 @@
 """Partial cache: track checkpoints and _meta.json comparison."""
 
-from transcribe import (
+from snoozy_scribe.transcription.partials import (
     PARTIAL_SCHEMA_VERSION,
     TrackPartial,
     load_partial_meta,
