@@ -71,7 +71,6 @@ def _folder_bytes(folder) -> int:
 def model_users() -> dict[str, list[str]]:
     """Repo -> what uses it, from the effective config and the server roles."""
     config = settings_store.effective_config_or_empty()
-    dictation = config.get("dictation") if isinstance(config.get("dictation"), dict) else {}
     cleanup = config.get("transcript_cleanup") if isinstance(config.get("transcript_cleanup"), dict) else {}
     users: dict[str, list[str]] = {}
 
@@ -79,9 +78,9 @@ def model_users() -> dict[str, list[str]]:
         if repo:
             users.setdefault(str(repo), []).append(label)
 
-    add(dictation.get("whisper_model") or config.get("whisper_model"), "Dictation")
-    if dictation.get("cleanup", True):
-        add(dictation.get("cleanup_model", DEFAULT_CLEANUP_MODEL), "Dictation cleanup")
+    dictation_whisper, dictation_cleanup = local_models.dictation_models(config)
+    add(dictation_whisper, "Dictation")
+    add(dictation_cleanup, "Dictation cleanup")
     add(config.get("whisper_model"), "Transcription")
     add(cleanup.get("model", DEFAULT_CLEANUP_MODEL), "Transcript cleanup")
     for role in models.ROLES:

@@ -24,7 +24,7 @@ from PyObjCTools.AppHelper import callAfter
 from snoozy_scribe import cocoa_ui, identity, paths
 from snoozy_scribe.audio_input import AUDIO_EXTENSIONS, InputError, InputKind, detect_input
 from snoozy_scribe.config import setting
-from snoozy_scribe.models import WHISPER_CHOICES
+from snoozy_scribe.models import DEFAULT_WHISPER_MODEL, WHISPER_CHOICES
 from snoozy_scribe.settings_store import effective_config_or_empty
 from snoozy_scribe.transcribe_runner import TranscribeRun, build_argv, traceback_from
 
@@ -140,7 +140,7 @@ class TranscribeWindow:
         self._windowed = False
         # Window height to restore when the log is expanded again.
         self._expanded_height = 860
-        self._model = default_model if default_model in model_repos else model_repos[0]
+        self._model = default_model if default_model in model_repos else DEFAULT_WHISPER_MODEL
 
         style = (
             AppKit.NSWindowStyleMaskTitled

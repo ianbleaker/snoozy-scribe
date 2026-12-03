@@ -97,13 +97,15 @@ def _base_dictation() -> dict:
 
 def _whisper_default() -> str:
     """Dictation's model with no override: config.yaml's dictation.whisper_model,
-    else its whisper_model, else turbo."""
-    base = settings_store.base_config().get("whisper_model") or local_models.WHISPER_CHOICES[1][1]
-    return _base_dictation().get("whisper_model") or base
+    else its whisper_model, else the default."""
+    return local_models.dictation_models(settings_store.base_config())[0]
 
 
 def _cleanup_default() -> str:
-    return _base_dictation().get("cleanup_model") or DEFAULT_CLEANUP_MODEL
+    """The cleanup model with no override, shown even while cleanup is off."""
+    base = settings_store.base_config()
+    base["dictation"] = {**_base_dictation(), "cleanup": True}
+    return local_models.dictation_models(base)[1]
 
 
 class DictationSection:

@@ -650,13 +650,9 @@ class DictateApp(rumps.App):
     @staticmethod
     def _model_choices(config: dict) -> tuple:
         """What decides which models dictation loads."""
-        dictation = config.get("dictation") or {}
-        return (
-            dictation.get("whisper_model") or config.get("whisper_model"),
-            bool(dictation.get("cleanup", True)),
-            dictation.get("cleanup_model"),
-            config.get("language"),
-        )
+        from snoozy_scribe.models import dictation_models
+
+        return (*dictation_models(config), config.get("language"))
 
     def _settings_changed(self) -> None:
         """Apply Settings › Dictation choices live. Main thread."""
@@ -829,13 +825,11 @@ def run_once(wav_path: str) -> None:
 
 def load_cleaner(config: dict):
     """The cleanup model, or None when `dictation.cleanup` is false."""
-    from snoozy_scribe.dictation.cleanup import DEFAULT_CLEANUP_MODEL, Cleaner
-    from snoozy_scribe.models import resolve_model_path
+    from snoozy_scribe.dictation.cleanup import Cleaner
+    from snoozy_scribe.models import dictation_models, resolve_model_path
 
-    dictation = config.get("dictation") or {}
-    if not dictation.get("cleanup", True):
-        return None
-    return Cleaner(resolve_model_path(dictation.get("cleanup_model", DEFAULT_CLEANUP_MODEL)))
+    repo = dictation_models(config)[1]
+    return None if repo is None else Cleaner(resolve_model_path(repo))
 
 
 def main() -> None:

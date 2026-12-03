@@ -17,7 +17,7 @@ from mlx_whisper.transcribe import ModelHolder
 from snoozy_scribe import audio_decode, silero
 from snoozy_scribe.config import setting
 from snoozy_scribe.dictation.recorder import SAMPLE_RATE
-from snoozy_scribe.models import resolve_model_path
+from snoozy_scribe.models import dictation_models, resolve_model_path
 from snoozy_scribe.text_filters import (
     DEFAULT_HALLUCINATION_PHRASES,
     compile_hallucination_patterns,
@@ -58,7 +58,7 @@ def load_settings(config: dict) -> PipelineSettings:
     dictation = config.get("dictation") or {}
     return PipelineSettings(
         # Dictation's own model (Settings › Dictation), else the session one.
-        whisper_model_dir=resolve_model_path(dictation.get("whisper_model") or config["whisper_model"]),
+        whisper_model_dir=resolve_model_path(dictation_models(config)[0]),
         language=config.get("language"),
         hallucination_patterns=compile_hallucination_patterns(
             config.get("hallucination_phrases", DEFAULT_HALLUCINATION_PHRASES)

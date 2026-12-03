@@ -18,6 +18,8 @@ from huggingface_hub import HfApi, snapshot_download
 from tqdm.std import tqdm
 
 from snoozy_scribe import paths
+from snoozy_scribe.config import setting
+from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
 from snoozy_scribe.settings_store import effective_config_or_empty
 
 # Headroom over the summed repo file sizes for the disk-space check.
@@ -30,6 +32,25 @@ WHISPER_CHOICES = [
     ("turbo", "mlx-community/whisper-large-v3-turbo"),
     ("large-v3", "mlx-community/whisper-large-v3-mlx"),
 ]
+
+# The Whisper model used when config names none (dictation, the Transcribe
+# window and Settings).
+DEFAULT_WHISPER_MODEL = "mlx-community/whisper-large-v3-turbo"
+assert DEFAULT_WHISPER_MODEL in (repo for _label, repo in WHISPER_CHOICES)
+
+
+def dictation_models(config: dict) -> tuple[str, str | None]:
+    """Dictation's (Whisper repo, cleanup repo or None when cleanup is off).
+
+    Whisper: `dictation.whisper_model`, else `whisper_model`, else
+    DEFAULT_WHISPER_MODEL. Cleanup: `dictation.cleanup_model`, else
+    local_llm's default.
+    """
+    dictation = config.get("dictation") if isinstance(config.get("dictation"), dict) else {}
+    whisper = dictation.get("whisper_model") or config.get("whisper_model") or DEFAULT_WHISPER_MODEL
+    if not setting(config, "cleanup", "dictation"):
+        return whisper, None
+    return whisper, dictation.get("cleanup_model") or DEFAULT_CLEANUP_MODEL
 
 
 def cache_dir() -> tuple[Path, str]:

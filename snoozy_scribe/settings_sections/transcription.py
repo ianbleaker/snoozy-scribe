@@ -123,7 +123,7 @@ class TranscriptionSection:
 
     @staticmethod
     def _whisper_default() -> str:
-        return settings_store.base_config().get("whisper_model") or local_models.WHISPER_CHOICES[1][1]
+        return settings_store.base_config().get("whisper_model") or local_models.DEFAULT_WHISPER_MODEL
 
     def _vocab_group(self):
         def selected():
