@@ -22,9 +22,13 @@ def _leaves(table, prefix=()):
 @pytest.mark.parametrize("path,value", list(_leaves(DEFAULTS)), ids=lambda p: ".".join(p) if isinstance(p, tuple) else None)
 def test_defaults_match_example(path, value):
     node = yaml.safe_load(EXAMPLE.read_text())
-    for key in path:
+    for key in path[:-1]:
         node = node[key]
-    assert node == value
+    if value is None:
+        # A None default means "unset"; the example leaves it commented out.
+        assert node.get(path[-1]) is None
+    else:
+        assert node[path[-1]] == value
 
 
 def test_setting_present_value_wins():
@@ -130,3 +134,24 @@ def test_effective_config_or_empty_warns_once(caplog):
             config_path.unlink(missing_ok=True)
         else:
             config_path.write_text(saved)
+
+
+def test_tuning_key_falls_back_to_default():
+    assert setting({}, "merge_gap_ms") == 2000
+    assert setting({}, "best_of") is None
+    assert setting({"transcript_cleanup": None}, "max_drop_words", "transcript_cleanup") == 6
+
+
+def test_tuning_key_explicit_value_wins():
+    assert setting({"bleed_level_gap_db": 7.5}, "bleed_level_gap_db") == 7.5
+    assert setting({"filler_words": []}, "filler_words") == []
+    assert setting({"dictation": {"inline_fillers": ["hm"]}}, "inline_fillers", "dictation") == ["hm"]
+
+
+def test_list_default_not_aliased():
+    words = setting({}, "filler_words")
+    words.append("added")
+    fillers = setting({}, "inline_fillers", "dictation")
+    fillers.clear()
+    assert "added" not in DEFAULTS["filler_words"]
+    assert DEFAULTS["dictation"]["inline_fillers"]

@@ -24,6 +24,7 @@ from snoozy_scribe import cocoa_ui, paths, settings_store
 from snoozy_scribe import models as local_models
 from snoozy_scribe.config import setting
 from snoozy_scribe.dictation.appearance import THEMES, TOAST_POSITIONS, AppearanceSettings
+from snoozy_scribe.dictation.permissions import running_as_bundle
 from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
 from snoozy_scribe.login_item import login_item_enabled, set_login_item
 from snoozy_scribe.server import models
@@ -58,6 +59,12 @@ NOTICE_LABELS = {
     "preload": "Dictation preload on wake or unlock",
 }
 ROLE_LABELS = {"chat": "Server chat", "stt": "Server speech to text", "tts": "Server text to speech"}
+
+
+FOLDER_HELP = (
+    "Every model the app uses, shared with other MLX tools. Models already downloaded "
+    "stay in the old folder when you choose another."
+)
 
 
 def _tilde(path) -> str:
@@ -144,16 +151,12 @@ class GeneralSection:
         t.append(theme_target)
         self._theme.setTarget_(theme_target)
         self._theme.setAction_("perform:")
-        self._toast_position = AppKit.NSPopUpButton.alloc().initWithFrame_pullsDown_(
-            AppKit.NSMakeRect(0, 0, 160, 26), False
+        self._toast_position = cocoa_ui.popup(
+            [(TOAST_POSITION_LABELS[p], p) for p in TOAST_POSITIONS],
+            lambda _s: self._appearance.set(toast_position=TOAST_POSITIONS[self._toast_position.indexOfSelectedItem()]),
+            t,
+            160,
         )
-        self._toast_position.addItemsWithTitles_([TOAST_POSITION_LABELS[p] for p in TOAST_POSITIONS])
-        position_target = cocoa_ui.ActionTarget(
-            lambda _s: self._appearance.set(toast_position=TOAST_POSITIONS[self._toast_position.indexOfSelectedItem()])
-        )
-        t.append(position_target)
-        self._toast_position.setTarget_(position_target)
-        self._toast_position.setAction_("perform:")
         look = cocoa_ui.group(
             [cocoa_ui.row("Theme", self._theme), cocoa_ui.row("Toast position", self._toast_position)],
             heading="Appearance",
@@ -176,10 +179,11 @@ class GeneralSection:
         show = cocoa_ui.button("Show in Finder", lambda _s: _show_in_finder(local_models.cache_dir()[0]), t)
         show.setImage_(cocoa_ui.symbol("folder", 13))
         show.setImagePosition_(AppKit.NSImageLeading)
+        choose = cocoa_ui.button("Choose…", lambda _s: self._choose_model_folder(), t)
         folder_group = cocoa_ui.group(
-            [cocoa_ui.row(self._folder, show)],
+            [cocoa_ui.row(self._folder, show, choose)],
             heading="Model folder",
-            help="Every model the app uses, shared with other MLX tools. Set by model_cache_dir in config.yaml.",
+            help=FOLDER_HELP,
         )
         self._folder_help = folder_group.arrangedSubviews()[-1]
 
@@ -353,10 +357,21 @@ class GeneralSection:
     def _refresh_folder(self) -> None:
         directory, source = local_models.cache_dir()
         self._folder.setStringValue_(_tilde(directory))
-        self._folder_help.setStringValue_(
-            f"Every model the app uses, shared with other MLX tools. From {source}"
-            + (" in config.yaml." if source in ("model_cache_dir", "server.model_cache_dir") else "; set model_cache_dir in config.yaml to change it.")
-        )
+        # Say where an inherited folder comes from; a chosen one needs no note.
+        origin = f" From {source}." if source in ("HF_HUB_CACHE", "HF_HOME") else ""
+        self._folder_help.setStringValue_(FOLDER_HELP + origin)
+
+    def _choose_model_folder(self) -> None:
+        chosen = cocoa_ui.choose_path(directories=True, initial_dir=str(local_models.cache_dir()[0]))
+        if not chosen:
+            return
+        settings_store.set_override("model_cache_dir", _tilde(chosen))
+        self._refresh_folder()
+        # The model libraries fix their cache path when they load.
+        if not running_as_bundle():
+            cocoa_ui.alert("Restart to use the new folder", "Quit and start the app again to use the new model folder.")
+        elif cocoa_ui.ask_yes_no("Relaunch", "Relaunch now to use the new model folder?"):
+            cocoa_ui.relaunch()
 
     # --- actions -------------------------------------------------------------
 
@@ -371,6 +386,9 @@ class GeneralSection:
         if not cocoa_ui.ask_yes_no(
             f"Delete {short(repo)}?",
             f"This removes {repo} from the shared Hugging Face cache. Other apps that use it will need to download it again.",
+            yes_title="Delete",
+            no_title="Cancel",
+            destructive=True,
         ):
             return
         assigned_roles = [role for role in models.ROLES if models.assigned(role) == repo]
@@ -417,6 +435,9 @@ class GeneralSection:
         if not cocoa_ui.ask_yes_no(
             "Delete the old model folder?",
             "Models not yet in the shared cache will download again on next use.",
+            yes_title="Delete",
+            no_title="Cancel",
+            destructive=True,
         ):
             return
 

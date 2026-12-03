@@ -4,18 +4,6 @@ from __future__ import annotations
 
 import re
 
-# Stock phrases Whisper emits from its training data on near-silent or noisy
-# audio, removed as case-insensitive substrings from each segment before
-# merging. Kept narrow on purpose: only phrases nobody says at a game table
-# (so not "See you next time!" — that belongs in `filler_words`). The
-# `hallucination_phrases` config key replaces this list rather than extending
-# it.
-DEFAULT_HALLUCINATION_PHRASES = [
-    r"Subtitles by the Amara\.org community",
-    r"Thanks? (you )?for watching[.!]?",
-    r"www\.\S+",
-]
-
 
 def compile_hallucination_patterns(phrases: list[str]) -> list[re.Pattern]:
     """Compile `hallucination_phrases` entries as case-insensitive regexes.

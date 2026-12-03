@@ -82,14 +82,6 @@ def looks_garbled(text: str) -> bool:
 # keeps the `[ts] Speaker: text` grammar downstream parsers rely on.
 LAUGHTER_SPEAKER = "Table"
 
-# `backchannel_phrases` default: whole-line reactions that add nothing when
-# said over another speaker (see merge_tracks()).
-DEFAULT_BACKCHANNEL_PHRASES = [
-    "yeah", "yep", "yup", "yes", "okay", "ok", "alright", "all right", "right", "nice", "cool",
-    "sure", "wow", "ooh", "oh", "oh yeah", "oh okay", "oh nice", "oh wow", "oh no", "oh my god",
-    "hell yeah", "uh-huh", "mm-hmm", "mhm", "true", "gotcha", "got it", "damn",
-]
-
 _LAUGH_ANNOTATION = re.compile(
     r"^[(\[*]?\s*(?:laugh(?:s|ing|ter)?|chuckles?|giggles?)\s*[)\]*]?[.!]*$", re.IGNORECASE
 )

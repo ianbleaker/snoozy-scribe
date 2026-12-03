@@ -15,6 +15,7 @@ views or writes the state file. Main thread only, except where noted.
 from __future__ import annotations
 
 import logging
+from urllib.parse import urlsplit
 
 import AppKit
 
@@ -22,6 +23,7 @@ from snoozy_scribe import cocoa_ui
 from snoozy_scribe.server import models
 from snoozy_scribe.server.controller import ServerController
 from snoozy_scribe.sysutil import format_gb
+from snoozy_scribe.settings_sections.controls import ListField, NumberField, advanced_area
 from snoozy_scribe.settings_sections.model_picker import (
     ModelPickerRow,
     ModelStatus,
@@ -36,6 +38,25 @@ ACCESS_OFF = "off"
 ACCESS_LOCAL = "local"
 ACCESS_LAN = "lan"
 ACCESS_ITEMS = [(ACCESS_OFF, "Off"), (ACCESS_LOCAL, "This Mac only"), (ACCESS_LAN, "This Mac and local network")]
+
+# Server keys the Advanced area writes; Reset to defaults removes exactly these.
+ADVANCED_KEYS = ("port", "lan_port", "allowed_origins")
+
+
+def validate_origins(values: list[str]) -> str | None:
+    """None when every entry is an exact http(s) origin, else the first problem."""
+    for value in values:
+        parts = urlsplit(value)
+        if (
+            "*" in value
+            or parts.scheme not in ("http", "https")
+            or not parts.hostname
+            or parts.path not in ("", "/")
+            or parts.query
+            or parts.fragment
+        ):
+            return f"{value!r} isn't an origin. Use the scheme, host and port only, such as http://localhost:3000."
+    return None
 
 
 class ModelServerSection:
@@ -86,18 +107,12 @@ class ModelServerSection:
 
     def build(self):
         t = self._targets
-        self._access = AppKit.NSPopUpButton.alloc().initWithFrame_pullsDown_(AppKit.NSMakeRect(0, 0, 240, 26), False)
+        self._access = cocoa_ui.popup(
+            [(title, value) for value, title in ACCESS_ITEMS], lambda _s: self._access_picked(), t, 240
+        )
         self._access.setAutoenablesItems_(False)
-        for value, title in ACCESS_ITEMS:
-            self._access.addItemWithTitle_(title)
-            item = self._access.lastItem()
-            item.setRepresentedObject_(value)
-        access_target = cocoa_ui.ActionTarget(lambda _s: self._access_picked())
-        t.append(access_target)
-        self._access.setTarget_(access_target)
-        self._access.setAction_("perform:")
         self._status_label = cocoa_ui.label("", secondary=True)
-        self._unload = cocoa_ui.button("Unload Models", lambda _s: self._server.unload(), t)
+        self._unload = cocoa_ui.button("Unload models", lambda _s: self._server.unload(), t)
         self._address = cocoa_ui.label("", secondary=True)
         self._address.setSelectable_(True)
         self._address_more = cocoa_ui.label("", size=11, secondary=True)
@@ -134,10 +149,6 @@ class ModelServerSection:
             "HTTPS and find it over Bonjour; they trust it by pinning the certificate, or by installing the "
             "exported one.",
         )
-        # Hide the rows' separators with them.
-        self._lan_holders = [self._address_row.superview(), self._key_row.superview(), self._pin_row.superview()]
-        siblings = list(self._lan_holders[0].superview().arrangedSubviews())
-        self._lan_lines = [siblings[siblings.index(h) - 1] for h in self._lan_holders]
 
         for role in models.ROLES:
             self._rows[role] = self._role_row(role)
@@ -157,18 +168,63 @@ class ModelServerSection:
         self._memory = cocoa_ui.label("", secondary=True)
         self._memory.setFont_(AppKit.NSFont.monospacedDigitSystemFontOfSize_weight_(13, AppKit.NSFontWeightRegular))
         self._allow = cocoa_ui.checkbox("Allow loading anyway", lambda _s: self._allow_changed(), t)
+        self._idle = NumberField(
+            lambda v: models.update_server_state(lambda s: s.__setitem__("idle_minutes", v)),
+            t,
+            minimum=1,
+            maximum=1440,
+        )
         memory_group = cocoa_ui.group(
-            [cocoa_ui.row(self._memory), cocoa_ui.row(self._allow)],
+            [
+                cocoa_ui.row("Unload models after", self._idle.field, cocoa_ui.label("minutes idle", secondary=True)),
+                cocoa_ui.row(self._memory),
+                cocoa_ui.row(self._allow),
+            ],
             heading="Memory",
             help=f"The server refuses to load models over {models.MEMORY_LIMIT:.0%} of RAM unless allowed.",
         )
 
         self._column = cocoa_ui.stack(
-            [server_group, roles_group, memory_group], spacing=20, fill=True
+            [server_group, roles_group, memory_group, self._advanced_area()], spacing=cocoa_ui.SECTION_SPACING, fill=True
         )
         self._refresh_server()
         self._refresh_roles()
+        self._refresh_advanced()
         return self._column
+
+    def _advanced_area(self):
+        t = self._targets
+        self._port = NumberField(lambda v: self._set_advanced("port", v), t, minimum=1024, maximum=65535)
+        self._lan_port = NumberField(lambda v: self._set_advanced("lan_port", v), t, minimum=1024, maximum=65535)
+        self._origins = ListField(lambda v: self._set_advanced("allowed_origins", v), t, validate=validate_origins)
+        network = cocoa_ui.group(
+            [
+                cocoa_ui.row("Port", self._port.field),
+                cocoa_ui.row("LAN port", self._lan_port.field),
+                cocoa_ui.row("Allowed browser origins", self._origins.view),
+            ],
+            heading="Network",
+            help="Takes effect the next time the server starts (turn Access off and on). Browser origins are "
+            "exact, one per line, such as http://localhost:3000; any other page gets 403.",
+        )
+        return advanced_area([network], self._reset_advanced, t)
+
+    def _set_advanced(self, key: str, value) -> None:
+        models.update_server_state(lambda saved: saved.__setitem__(key, value))
+        self._refresh_advanced()
+
+    def _reset_advanced(self) -> None:
+        def change(saved: dict) -> None:
+            for key in ADVANCED_KEYS:
+                saved.pop(key, None)
+
+        models.update_server_state(change)
+        self._refresh_advanced()
+
+    def _refresh_advanced(self) -> None:
+        self._port.set_value(models.port())
+        self._lan_port.set_value(models.lan_port())
+        self._origins.set_values(models.allowed_origins())
 
     # --- shown / hidden ------------------------------------------------------
 
@@ -239,6 +295,9 @@ class ModelServerSection:
         if cocoa_ui.ask_yes_no(
             "Regenerate the API key?",
             "Apps and devices using the current key will stop working until they get the new one.",
+            yes_title="Regenerate",
+            no_title="Cancel",
+            destructive=True,
         ):
             self._server.regenerate_api_key()
 
@@ -246,8 +305,8 @@ class ModelServerSection:
         access = self._access_value()
         self._access.selectItemAtIndex_(self._access.indexOfItemWithRepresentedObject_(access))
         lan = access == ACCESS_LAN
-        for view in (*self._lan_holders, *self._lan_lines):
-            view.setHidden_(not lan)
+        for row in (self._address_row, self._key_row, self._pin_row):
+            cocoa_ui.set_row_hidden(row, not lan)
         urls = self._server.lan_urls()
         self._address.setStringValue_(urls[0] if urls else "Shown while the server runs")
         self._address_more.setStringValue_("\n".join(urls[1:]))
@@ -259,6 +318,7 @@ class ModelServerSection:
         pin = self._server.lan_pin()
         self._pin.setStringValue_(pin or "Shown while the server runs")
         self._copy_pin.setEnabled_(pin is not None)
+        self._idle.set_value(models.idle_minutes())
         self._status_label.setStringValue_(self._server.status_label())
         self._unload.setHidden_(self._server.engine_state != "running")
 

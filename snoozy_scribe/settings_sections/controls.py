@@ -11,6 +11,7 @@ from collections.abc import Callable
 import AppKit
 
 from snoozy_scribe import cocoa_ui
+from snoozy_scribe.settings_sections.model_picker import set_warning, warning_line
 from snoozy_scribe.vocabulary import list_vocabularies
 
 ON = AppKit.NSControlStateValueOn
@@ -84,6 +85,96 @@ class NumberField:
         if number != self._value:
             self._value = number
             self._on_commit(number)
+
+
+def parse_lines(text: str) -> list[str]:
+    """One entry per line: each stripped, empty lines dropped, order and
+    duplicates kept."""
+    return [line.strip() for line in text.splitlines() if line.strip()]
+
+
+class ListField:
+    """A small bordered text area holding a list, one entry per line.
+
+    `on_commit(values)` runs when editing ends with a changed list; an empty
+    area commits `[]`. `validate(values)` may return an error string, which
+    is shown as an inline warning under the area, cleared on the next edit,
+    and reverts to the last good values.
+    """
+
+    def __init__(
+        self,
+        on_commit: Callable[[list[str]], None],
+        targets: list,
+        *,
+        min_height: float = 72,
+        width: float = 260,
+        validate: Callable[[list[str]], str | None] | None = None,
+    ) -> None:
+        self._on_commit = on_commit
+        self._validate = validate
+        self._values: list[str] = []
+        text = AppKit.NSTextView.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, width, min_height))
+        text.setRichText_(False)
+        text.setFont_(AppKit.NSFont.systemFontOfSize_(13))
+        # Entries can be regexes: no smart quotes, dashes or replacements.
+        text.setAutomaticQuoteSubstitutionEnabled_(False)
+        text.setAutomaticDashSubstitutionEnabled_(False)
+        text.setAutomaticTextReplacementEnabled_(False)
+        text.setAutomaticSpellingCorrectionEnabled_(False)
+        text.setMinSize_((0, min_height))
+        text.setMaxSize_((1e7, 1e7))
+        text.setVerticallyResizable_(True)
+        text.setHorizontallyResizable_(False)
+        text.setAutoresizingMask_(AppKit.NSViewWidthSizable)
+        text.textContainer().setWidthTracksTextView_(True)
+        self._warning, self._warning_text = warning_line()
+        self._warning_text.setLineBreakMode_(AppKit.NSLineBreakByWordWrapping)
+        self._warning_text.setMaximumNumberOfLines_(0)
+        self._warning_text.setPreferredMaxLayoutWidth_(width - 16)
+        delegate = cocoa_ui.Delegate(
+            text_changed=lambda _n: set_warning(self._warning, self._warning_text, None),
+            text_did_end=lambda _n: self._commit(),
+        )
+        targets.append(delegate)
+        text.setDelegate_(delegate)
+        self.text = text
+        self.view = cocoa_ui.stack([cocoa_ui.scroll_view(text, min_height, width), self._warning], spacing=4)
+
+    def set_values(self, values) -> None:
+        self._values = [str(v) for v in values] if isinstance(values, list) else []
+        self.text.setString_("\n".join(self._values))
+
+    def _commit(self) -> None:
+        values = parse_lines(self.text.string())
+        if values == self._values:
+            return
+        error = self._validate(values) if self._validate is not None else None
+        if error:
+            self.set_values(self._values)
+            set_warning(self._warning, self._warning_text, error)
+            return
+        self._values = values
+        self._on_commit(values)
+
+
+def advanced_area(groups: list, on_reset: Callable[[], None], targets: list):
+    """A section's Advanced disclosure (docs/visual-language.md): `groups`,
+    then a trailing "Reset to defaults" that confirms before `on_reset()`."""
+
+    def reset(_sender) -> None:
+        if cocoa_ui.ask_yes_no(
+            "Reset the Advanced settings?",
+            "Every option under Advanced in this section goes back to its default.",
+            yes_title="Reset",
+            no_title="Cancel",
+            destructive=True,
+        ):
+            on_reset()
+
+    reset_row = cocoa_ui.row("", cocoa_ui.button("Reset to defaults", reset, targets))
+    content = cocoa_ui.stack([*groups, reset_row], spacing=cocoa_ui.SECTION_SPACING, fill=True)
+    return cocoa_ui.disclosure("Advanced", content, targets)
 
 
 class VocabularyChecklist:

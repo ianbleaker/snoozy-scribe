@@ -45,36 +45,6 @@ def _stretch(stack) -> None:
     stack.setContentHuggingPriority_forOrientation_(1, VERTICAL)
 
 
-def _scroll(view, width: float | None, height: float):
-    """A bordered scroll view at least `height` tall, stretching vertically."""
-    scroll = AppKit.NSScrollView.alloc().init()
-    scroll.setDocumentView_(view)
-    scroll.setHasVerticalScroller_(True)
-    scroll.setBorderType_(AppKit.NSBezelBorder)
-    scroll.setTranslatesAutoresizingMaskIntoConstraints_(False)
-    scroll.heightAnchor().constraintGreaterThanOrEqualToConstant_(height).setActive_(True)
-    scroll.setContentHuggingPriority_forOrientation_(1, VERTICAL)
-    if width is not None:
-        scroll.widthAnchor().constraintEqualToConstant_(width).setActive_(True)
-    return scroll
-
-
-def _ask_name(title: str, message: str, default: str = "") -> str | None:
-    alert = AppKit.NSAlert.alloc().init()
-    alert.setMessageText_(title)
-    alert.setInformativeText_(message)
-    field = cocoa_ui.text_field()
-    field.setStringValue_(default)
-    field.setFrame_(AppKit.NSMakeRect(0, 0, 280, 24))
-    alert.setAccessoryView_(field)
-    alert.addButtonWithTitle_("OK")
-    alert.addButtonWithTitle_("Cancel")
-    alert.window().setInitialFirstResponder_(field)
-    if alert.runModal() != AppKit.NSAlertFirstButtonReturn:
-        return None
-    return field.stringValue().strip() or None
-
-
 class _Node(AppKit.NSObject):
     """An outline item. AppKit compares items by pointer, so nodes are built
     once per reload and kept in Python."""
@@ -178,8 +148,7 @@ class VocabularySection:
         add.setToolTip_("New vocabulary")
         remove = cocoa_ui.button("−", lambda _s: self._trash(), t)
         remove.setToolTip_("Move to Trash")
-        self._more = AppKit.NSPopUpButton.alloc().initWithFrame_pullsDown_(AppKit.NSMakeRect(0, 0, 50, 26), True)
-        self._more.addItemWithTitle_("⋯")
+        self._more = cocoa_ui.popup([("⋯", None)], None, t, 50, pulls_down=True)
         for title, fn in (("Rename…", self._rename), ("Duplicate…", self._duplicate), ("Show File", self._show_file)):
             self._more.addItemWithTitle_(title)
             item = self._more.lastItem()
@@ -188,7 +157,7 @@ class VocabularySection:
             item.setTarget_(target)
             item.setAction_("perform:")
         left = cocoa_ui.stack(
-            [_scroll(self._list, LIST_WIDTH, LIST_HEIGHT), cocoa_ui.stack([add, remove, self._more], vertical=False, spacing=4)],
+            [cocoa_ui.scroll_view(self._list, LIST_HEIGHT, LIST_WIDTH), cocoa_ui.stack([add, remove, self._more], vertical=False, spacing=4)],
             spacing=6,
         )
 
@@ -208,7 +177,7 @@ class VocabularySection:
         self._search.setPlaceholderString_("Search terms")
         self._search_delegate = cocoa_ui.Delegate(text_changed=lambda _n: self._reload_outline())
         self._search.setDelegate_(self._search_delegate)
-        outline_scroll = _scroll(self._outline, None, LIST_HEIGHT - 32)
+        outline_scroll = cocoa_ui.scroll_view(self._outline, LIST_HEIGHT - 32)
         add_term = cocoa_ui.button("+ Term", lambda _s: self._add_term(), t)
         add_category = cocoa_ui.button("+ Category", lambda _s: self._add_category(), t)
         right = cocoa_ui.stack(
@@ -406,18 +375,17 @@ class VocabularySection:
         self._commit_field(name, self._rename_term)
         self._add_detail(cocoa_ui.row("Term", name))
 
-        popup = AppKit.NSPopUpButton.alloc().initWithFrame_pullsDown_(AppKit.NSMakeRect(0, 0, 220, 26), False)
-        for other in self._doc.categories:
-            popup.addItemWithTitle_(other.name or "No category")
-            popup.lastItem().setRepresentedObject_(other.name if other.name is not None else NO_CATEGORY)
-        popup.menu().addItem_(AppKit.NSMenuItem.separatorItem())
-        popup.addItemWithTitle_("New Category…")
-        popup.lastItem().setRepresentedObject_(NEW_CATEGORY)
+        popup = cocoa_ui.popup(
+            [
+                *((c.name or "No category", NO_CATEGORY if c.name is None else c.name) for c in self._doc.categories),
+                None,
+                ("New Category…", NEW_CATEGORY),
+            ],
+            lambda s: self._move_term(s.selectedItem().representedObject()),
+            t,
+            220,
+        )
         popup.selectItemAtIndex_(self._doc.categories.index(category))
-        target = cocoa_ui.ActionTarget(lambda s: self._move_term(s.selectedItem().representedObject()))
-        t.append(target)
-        popup.setTarget_(target)
-        popup.setAction_("perform:")
         self._add_detail(cocoa_ui.row("Category", popup))
 
         tokens = AppKit.NSTokenField.alloc().init()
@@ -508,7 +476,7 @@ class VocabularySection:
     def _move_term(self, target) -> None:
         category, term = self._term_or_fail()
         if target == NEW_CATEGORY:
-            name = _ask_name("New Category", "A heading for a group of terms, such as Characters or Places.")
+            name = cocoa_ui.text_entry_alert("New Category", "A heading for a group of terms, such as Characters or Places.", width=280)
             if not name:
                 self._show_detail()
                 return
@@ -570,14 +538,20 @@ class VocabularySection:
 
     def _delete_term(self) -> None:
         category, term = self._term_or_fail()
-        if not cocoa_ui.ask_yes_no(f"Delete {term.name}?", f"This removes {term.name} from {self._name}."):
+        if not cocoa_ui.ask_yes_no(
+            f"Delete {term.name}?",
+            f"This removes {term.name} from {self._name}.",
+            yes_title="Delete",
+            no_title="Cancel",
+            destructive=True,
+        ):
             return
         self._mutate(lambda _doc: category.terms.remove(term), select=(category.name, None))
 
     def _add_term(self) -> None:
         if self._doc is None:
             return
-        name = _ask_name("New Term", "The correct spelling, as it should appear in transcripts.")
+        name = cocoa_ui.text_entry_alert("New Term", "The correct spelling, as it should appear in transcripts.", width=280)
         if not name:
             return
         current = self._current()
@@ -599,7 +573,7 @@ class VocabularySection:
     def _add_category(self) -> None:
         if self._doc is None:
             return
-        name = _ask_name("New Category", "A heading for a group of terms, such as Characters or Places.")
+        name = cocoa_ui.text_entry_alert("New Category", "A heading for a group of terms, such as Characters or Places.", width=280)
         if not name:
             return
 
@@ -636,7 +610,7 @@ class VocabularySection:
     # --- file actions -----------------------------------------------------------
 
     def _ask_vocabulary_name(self, title: str, default: str = "") -> str | None:
-        name = _ask_name(title, "Letters, digits, spaces, - and _.", default)
+        name = cocoa_ui.text_entry_alert(title, "Letters, digits, spaces, - and _.", default, width=280)
         if not name:
             return None
         problem = vocab.valid_vocabulary_name(name)
@@ -663,7 +637,11 @@ class VocabularySection:
         if self._name is None:
             return
         if not cocoa_ui.ask_yes_no(
-            f"Move {self._name} to the Trash?", "It stops being used for dictation and transcription."
+            f"Move {self._name} to the Trash?",
+            "It stops being used for dictation and transcription.",
+            yes_title="Move to Trash",
+            no_title="Cancel",
+            destructive=True,
         ):
             return
         try:

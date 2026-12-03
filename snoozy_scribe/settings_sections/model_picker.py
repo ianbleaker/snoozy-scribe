@@ -220,13 +220,9 @@ class ModelPickerRow:
         self._switch = switch
         status.watch(lambda: [*self._choices(), self._current() or ""])
 
-        self.popup = AppKit.NSPopUpButton.alloc().initWithFrame_pullsDown_(AppKit.NSMakeRect(0, 0, POPUP_WIDTH, 26), False)
+        self.popup = cocoa_ui.popup([], lambda _s: self._picked(), targets, POPUP_WIDTH)
         self.popup.setTranslatesAutoresizingMaskIntoConstraints_(False)
         self.popup.widthAnchor().constraintEqualToConstant_(POPUP_WIDTH).setActive_(True)
-        target = cocoa_ui.ActionTarget(lambda _s: self._picked())
-        targets.append(target)
-        self.popup.setTarget_(target)
-        self.popup.setAction_("perform:")
 
         self.state = cocoa_ui.label("", size=12, secondary=True)
         self.state.setFont_(AppKit.NSFont.monospacedDigitSystemFontOfSize_weight_(12, AppKit.NSFontWeightRegular))
@@ -355,19 +351,14 @@ class ModelPickerRow:
         self.refresh()
 
     def _ask_repo(self) -> None:
-        alert = AppKit.NSAlert.alloc().init()
-        alert.setMessageText_(f"Other model for {self.label}")
-        alert.setInformativeText_("A Hugging Face repo id, such as mlx-community/whisper-large-v3-turbo.")
-        field = cocoa_ui.text_field("owner/name")
-        field.setFrame_(AppKit.NSMakeRect(0, 0, 320, 24))
-        alert.setAccessoryView_(field)
-        alert.addButtonWithTitle_("Add")
-        alert.addButtonWithTitle_("Cancel")
-        alert.window().setInitialFirstResponder_(field)
-        if alert.runModal() != AppKit.NSAlertFirstButtonReturn:
-            return
-        repo = field.stringValue().strip()
-        if not repo:
+        repo = cocoa_ui.text_entry_alert(
+            f"Other model for {self.label}",
+            "A Hugging Face repo id, such as mlx-community/whisper-large-v3-turbo.",
+            placeholder="owner/name",
+            ok_title="Add",
+            width=320,
+        )
+        if repo is None:
             return
         self.state.setStringValue_(f"Checking {repo}…")
         threading.Thread(target=self._check_repo, args=(repo,), name="models-check", daemon=True).start()

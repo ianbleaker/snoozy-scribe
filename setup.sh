@@ -41,7 +41,8 @@ xcode-select -p >/dev/null 2>&1 || die "Xcode command-line tools not found. Run:
 # framework build, which Apple's /usr/bin/python3 doesn't provide. Pinned to
 # the minor version the lock's cp314 wheels are built for, since Homebrew's
 # plain `python3` moves on to newer releases.
-PY_VERSION=3.14
+. "$REPO_DIR/packaging/versions.env"
+PY_VERSION=$PYTHON_MINOR
 PY="$(brew --prefix)/bin/python$PY_VERSION"
 [ -x "$PY" ] || die "Homebrew Python $PY_VERSION not found. Run: brew install python@$PY_VERSION"
 

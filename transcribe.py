@@ -7,7 +7,6 @@ import contextlib
 import difflib
 import json
 import random
-import re
 import select
 import shutil
 import signal
@@ -41,16 +40,14 @@ from snoozy_scribe.audio_decode import (
     uses_ffmpeg,
 )
 from snoozy_scribe.audio_input import InputError, InputKind, detect_input
-from snoozy_scribe.config import DEFAULTS, ConfigError, transcription_settings
+from snoozy_scribe.config import ConfigError, setting, transcription_settings
 from snoozy_scribe.settings_store import effective_config
 from snoozy_scribe.models import resolve_model_path
 from snoozy_scribe.transcribe_runner import PROGRESS_EVENT_PREFIX
-from snoozy_scribe.text_filters import DEFAULT_HALLUCINATION_PHRASES, compile_hallucination_patterns
+from snoozy_scribe.text_filters import compile_hallucination_patterns
 from snoozy_scribe.transcript_format import slugify
 from snoozy_scribe.transcription.bleed import dedup_bleed
 from snoozy_scribe.transcription.common import (
-    COMPRESSION_RATIO_THRESHOLD,
-    LOGPROB_THRESHOLD,
     TranscriptionCancelled,
     TranscriptionError,
 )
@@ -61,7 +58,7 @@ from snoozy_scribe.transcription.craig import (
     match_tracks,
     parse_manifest,
 )
-from snoozy_scribe.transcription.merge import DEFAULT_BACKCHANNEL_PHRASES, merge_tracks
+from snoozy_scribe.transcription.merge import merge_tracks
 from snoozy_scribe.transcription.partials import (
     TrackPartial,
     load_partial_meta,
@@ -1086,12 +1083,12 @@ def main() -> None:
         "--progress-events",
         action="store_true",
         help="Also print machine-readable '@@PROGRESS@@ {json}' progress lines "
-        "to stdout. Used by the transcription window; not meant for interactive use.",
+        "to stdout. Used by the app's Transcribe audio window; not meant for interactive use.",
     )
     args = parser.parse_args()
     _progress_events.enabled = args.progress_events
     if args.progress_events:
-        # The transcription window cancels by terminating this process. Turning SIGTERM into the
+        # The app cancels by terminating this process. Turning SIGTERM into the
         # same exception the Escape-then-y cancel raises lets the `with` blocks
         # below unwind, so temp dirs (zip extraction, --test crops) are cleaned
         # up instead of leaking a whole extracted Craig export per cancel.
@@ -1151,36 +1148,34 @@ def main() -> None:
     compression_ratio_threshold = (
         args.compression_ratio_threshold
         if args.compression_ratio_threshold is not None
-        else config.get("compression_ratio_threshold", COMPRESSION_RATIO_THRESHOLD)
+        else setting(config, "compression_ratio_threshold")
     )
     logprob_threshold = (
         args.logprob_threshold
         if args.logprob_threshold is not None
-        else config.get("logprob_threshold", LOGPROB_THRESHOLD)
+        else setting(config, "logprob_threshold")
     )
-    best_of = args.best_of if args.best_of is not None else config.get("best_of")
+    best_of = args.best_of if args.best_of is not None else setting(config, "best_of")
     input_dir = shared.input_dir
     output_dir = shared.output_dir
-    partial_max_age_days = _config_number(config, "partial_max_age_days", 30)
+    partial_max_age_days = _config_number(config, "partial_max_age_days", setting(config, "partial_max_age_days"))
     if partial_max_age_days < 0:
         sys.exit(f"error: config `partial_max_age_days` must be 0 or more, got {partial_max_age_days!r}")
     speaker_map = config.get("speaker_map") or {}
-    vad_min_silence_ms = _config_number(config, "vad_min_silence_ms", DEFAULTS["vad_min_silence_ms"])
-    vad_min_speech_ms = _config_number(config, "vad_min_speech_ms", DEFAULTS["vad_min_speech_ms"])
-    merge_gap_ms = _config_number(config, "merge_gap_ms", 2000)
-    timestamp_format = config.get("timestamp_format", "%H:%M:%S")
-    line_format = config.get("line_format", "[{timestamp}] {speaker}: {text}")
-    filler_words = config.get(
-        "filler_words", ["so", "you", "um", "uh", "hm", "hmm", "mm", "ah", "eh", "er", "thank you"]
-    )
-    backchannel_phrases = config.get("backchannel_phrases", DEFAULT_BACKCHANNEL_PHRASES)
+    vad_min_silence_ms = _config_number(config, "vad_min_silence_ms", setting(config, "vad_min_silence_ms"))
+    vad_min_speech_ms = _config_number(config, "vad_min_speech_ms", setting(config, "vad_min_speech_ms"))
+    merge_gap_ms = _config_number(config, "merge_gap_ms", setting(config, "merge_gap_ms"))
+    timestamp_format = setting(config, "timestamp_format")
+    line_format = setting(config, "line_format")
+    filler_words = setting(config, "filler_words")
+    backchannel_phrases = setting(config, "backchannel_phrases")
     if not isinstance(backchannel_phrases, list) or not all(
         isinstance(phrase, str) for phrase in backchannel_phrases
     ):
         sys.exit(f"error: config `backchannel_phrases` must be a list of strings, got {backchannel_phrases!r}")
-    collapse_laughter = bool(config.get("collapse_laughter", True))
-    laughter_run_gap_ms = _config_number(config, "laughter_run_gap_ms", 5000)
-    hallucination_phrases = config.get("hallucination_phrases", DEFAULT_HALLUCINATION_PHRASES)
+    collapse_laughter = bool(setting(config, "collapse_laughter"))
+    laughter_run_gap_ms = _config_number(config, "laughter_run_gap_ms", setting(config, "laughter_run_gap_ms"))
+    hallucination_phrases = setting(config, "hallucination_phrases")
     if not isinstance(hallucination_phrases, list) or not all(
         isinstance(phrase, str) for phrase in hallucination_phrases
     ):
@@ -1200,13 +1195,8 @@ def main() -> None:
         else shared.show_bleed_markers
     )
     bleed_thresholds = {
-        key: _config_number(config, key, default)
-        for key, default in (
-            ("bleed_level_gap_db", 4),
-            ("bleed_min_correlation", 0.3),
-            ("bleed_text_similarity", 0.6),
-            ("bleed_max_offset_s", 2),
-        )
+        key: _config_number(config, key, setting(config, key))
+        for key in ("bleed_level_gap_db", "bleed_min_correlation", "bleed_text_similarity", "bleed_max_offset_s")
     }
     timestamp_mode = shared.timestamp_mode
     if args.elapsed_timestamps is not None:

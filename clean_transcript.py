@@ -45,11 +45,7 @@ def main() -> None:
     # Imported after argument checks: these pull in MLX.
     from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL, LocalLLM
     from snoozy_scribe.models import resolve_model_path
-    from snoozy_scribe.transcript_cleanup import (
-        DEFAULT_MAX_DROP_WORDS,
-        clean_transcript,
-        parse_transcript,
-    )
+    from snoozy_scribe.transcript_cleanup import clean_transcript, parse_transcript
 
     try:
         parse_transcript(transcript.read_text())
@@ -73,7 +69,7 @@ def main() -> None:
         model,
         chunk_lines=setting(config, "chunk_lines", "transcript_cleanup"),
         min_similarity=setting(config, "min_similarity", "transcript_cleanup"),
-        max_drop_words=settings.get("max_drop_words", DEFAULT_MAX_DROP_WORDS),
+        max_drop_words=setting(config, "max_drop_words", "transcript_cleanup"),
     )
     elapsed = time.monotonic() - start_time
 

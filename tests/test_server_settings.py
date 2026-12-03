@@ -82,3 +82,39 @@ def test_update_server_state_writes_whole_dict(server):
     assert models.server_state() == {"api_key": "k", "enabled": True}
     models.set_endpoint_enabled("chat", False)
     assert models.server_state()["endpoints"] == {"chat": False}
+
+
+def test_state_beats_config_for_port_lan_port_origins_idle(server):
+    server(
+        state={"port": 9100, "lan_port": 9200, "allowed_origins": ["http://a.test/"], "idle_minutes": 3},
+        config={"port": 8100, "lan_port": 8200, "allowed_origins": ["http://b.test"], "idle_minutes": 30},
+    )
+    assert models.port() == 9100
+    assert models.lan_port() == 9200
+    assert models.allowed_origins() == ["http://a.test"]
+    assert models.idle_minutes() == 3
+
+
+def test_config_used_when_state_unset(server):
+    server(config={"port": 8100, "allowed_origins": ["http://b.test"], "idle_minutes": 30})
+    assert models.port() == 8100
+    assert models.lan_port() == 8101
+    assert models.allowed_origins() == ["http://b.test"]
+    assert models.idle_minutes() == 30
+
+
+def test_invalid_state_value_falls_back_to_default(server):
+    server(
+        state={"port": "nope", "lan_port": "nope", "allowed_origins": "http://a.test", "idle_minutes": "soon"},
+        config={"port": 8100, "lan_port": 8200, "allowed_origins": ["http://b.test"], "idle_minutes": 30},
+    )
+    assert models.port() == models.DEFAULT_PORT
+    assert models.lan_port() == models.DEFAULT_PORT + 1
+    assert models.allowed_origins() == []
+    assert models.idle_minutes() == models.DEFAULT_IDLE_MINUTES
+
+
+def test_env_idle_minutes_beats_state(server, monkeypatch):
+    server(state={"idle_minutes": 3})
+    monkeypatch.setenv("SNOOZY_SERVER_IDLE_MINUTES", "0.5")
+    assert models.idle_minutes() == 0.5

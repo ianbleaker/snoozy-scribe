@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 
+from snoozy_scribe.config import DEFAULTS
+
 
 class TranscriptionError(Exception):
     """A run can't continue. The message is shown as `error: <message>`."""
@@ -14,7 +16,7 @@ class TranscriptionError(Exception):
 # at higher temperatures internally. If it's still above threshold here,
 # every retry failed and mlx_whisper fell back to the last (still bad)
 # decode rather than dropping it.
-COMPRESSION_RATIO_THRESHOLD = 2.4
+COMPRESSION_RATIO_THRESHOLD = DEFAULTS["compression_ratio_threshold"]
 
 
 # Matches mlx_whisper.transcribe's own default: a segment whose average
@@ -24,7 +26,7 @@ COMPRESSION_RATIO_THRESHOLD = 2.4
 # garbled/wrong-language hallucinations that compression_ratio_threshold
 # misses, since made-up words are high-entropy (they don't compress well)
 # even though the model had no real signal for them.
-LOGPROB_THRESHOLD = -1.0
+LOGPROB_THRESHOLD = DEFAULTS["logprob_threshold"]
 
 
 class TranscriptionCancelled(Exception):

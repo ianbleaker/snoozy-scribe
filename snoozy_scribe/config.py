@@ -2,25 +2,67 @@
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
 
-# Defaults for keys read in more than one module, so the copies can't drift.
-# A default read by only one module stays beside its reader. Never merged into
-# load_config()/effective_config() output: an absent key keeps its meaning
-# (e.g. no `language` means auto-detect). tests/test_config.py checks these
-# against defaults/config.example.yaml.
+# Defaults for keys read in more than one module or shown in Settings, so the
+# copies can't drift. Never merged into load_config()/effective_config()
+# output: an absent key keeps its meaning (e.g. no `language` means
+# auto-detect). tests/test_config.py checks these against
+# defaults/config.example.yaml.
 DEFAULTS = {
     "vad_min_silence_ms": 800,
     "vad_min_speech_ms": 250,
+    # Both match mlx_whisper.transcribe's own defaults: a segment past either
+    # after mlx_whisper's temperature retries is flagged as a failed decode
+    # (see snoozy_scribe/transcription/common.py).
+    "compression_ratio_threshold": 2.4,
+    "logprob_threshold": -1.0,
+    # None: mlx_whisper's single resample per temperature retry.
+    "best_of": None,
+    "partial_max_age_days": 30,
+    "merge_gap_ms": 2000,
+    "timestamp_format": "%H:%M:%S",
+    "line_format": "[{timestamp}] {speaker}: {text}",
+    "filler_words": ["so", "you", "um", "uh", "hm", "hmm", "mm", "ah", "eh", "er", "thank you"],
+    # Whole-line reactions that add nothing when said over another speaker
+    # (see transcription/merge.py merge_tracks()).
+    "backchannel_phrases": [
+        "yeah", "yep", "yup", "yes", "okay", "ok", "alright", "all right", "right", "nice", "cool",
+        "sure", "wow", "ooh", "oh", "oh yeah", "oh okay", "oh nice", "oh wow", "oh no", "oh my god",
+        "hell yeah", "uh-huh", "mm-hmm", "mhm", "true", "gotcha", "got it", "damn",
+    ],
+    "collapse_laughter": True,
+    "laughter_run_gap_ms": 5000,
+    # Stock phrases Whisper emits from its training data on near-silent or
+    # noisy audio, removed as case-insensitive regexes from each segment.
+    # Kept narrow on purpose: only phrases nobody says at a game table (so not
+    # "See you next time!", which belongs in `filler_words`). A configured
+    # list replaces this one rather than extending it.
+    "hallucination_phrases": [
+        r"Subtitles by the Amara\.org community",
+        r"Thanks? (you )?for watching[.!]?",
+        r"www\.\S+",
+    ],
+    "bleed_level_gap_db": 4,
+    "bleed_min_correlation": 0.3,
+    "bleed_text_similarity": 0.6,
+    "bleed_max_offset_s": 2,
     "timestamp_mode": "elapsed",
     "show_inaudible_placeholders": False,
     "show_bleed_markers": False,
     "save_gui_log": True,
-    "dictation": {"idle_minutes": 15, "history_size": 20, "cleanup": True, "app_context": True},
-    "transcript_cleanup": {"chunk_lines": 30, "min_similarity": 0.8},
+    "dictation": {
+        "idle_minutes": 15,
+        "history_size": 20,
+        "cleanup": True,
+        "app_context": True,
+        "inline_fillers": ["um", "uh", "er", "erm", "ah", "hmm", "mm"],
+    },
+    "transcript_cleanup": {"chunk_lines": 30, "min_similarity": 0.8, "max_drop_words": 6},
     "notifications": {
         "loading_chat": True,
         "loading_stt": True,
@@ -60,22 +102,24 @@ def load_config(path: Path) -> dict:
 def setting(cfg: dict, key: str, section: str | None = None):
     """cfg[section][key] (or cfg[key]) when present, else its DEFAULTS entry.
 
-    Raises KeyError for a key with no DEFAULTS entry, so a typo fails loudly.
+    A list or dict default comes back as a copy, so a caller can't change
+    DEFAULTS. Raises KeyError for a key with no DEFAULTS entry, so a typo
+    fails loudly.
     """
     default = (DEFAULTS[section] if section is not None else DEFAULTS)[key]
     source = cfg.get(section) if section is not None else cfg
     if isinstance(source, dict) and key in source:
         return source[key]
-    return default
+    return copy.deepcopy(default)
 
 
 @dataclass(frozen=True)
 class TranscriptionSettings:
-    """The transcription choices shared by transcribe.py, the
-    Transcribe window and Settings › Transcription."""
+    """The transcription choices shared by transcribe.py, Settings ›
+    Transcription and the Transcribe audio window (read when a run starts)."""
 
-    # No fallback: transcribe.py errors without one; the window and Settings
-    # apply models.DEFAULT_WHISPER_MODEL themselves.
+    # No fallback: transcribe.py errors without one; Settings applies
+    # models.DEFAULT_WHISPER_MODEL itself.
     whisper_model: str | None
     language: str | None
     input_dir: Path

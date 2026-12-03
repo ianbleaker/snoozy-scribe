@@ -43,7 +43,6 @@ from snoozy_scribe.server.errors import AudioTooLong, BadAudio, BadLanguage, Dic
 from snoozy_scribe.server.download import Downloader
 from snoozy_scribe.config import ConfigError, setting
 from snoozy_scribe.settings_store import effective_config
-from snoozy_scribe.transcribe_window import TranscribeWindow
 from snoozy_scribe.vocabulary import (
     VocabularyParseError,
     add_term,
@@ -282,8 +281,8 @@ class DictateApp(rumps.App):
         self._bindings.add_listener(self._refresh_key_hints)
         self._refresh_key_hints()
         self._tap.start()
-        self._transcribe_window: TranscribeWindow | None = None
         self._settings_window = None
+        self._transcribe_window = None
         # Terminal runs skip this: their grants belong to Python, not the app.
         if running_as_bundle() and not all_granted():
             # NSApp isn't running until app.run(), so show on the first tick.
@@ -536,7 +535,11 @@ class DictateApp(rumps.App):
     def _open_transcribe_window(self) -> None:
         # Created once and kept: closing it mid-run only hides it.
         if self._transcribe_window is None:
-            self._transcribe_window = TranscribeWindow(standalone=False)
+            from snoozy_scribe.transcribe_window import TranscribeWindow
+
+            self._transcribe_window = TranscribeWindow(
+                on_open_settings=lambda: self._open_settings_window("Transcription")
+            )
         self._transcribe_window.show()
 
     def _open_settings_window(self, section: str | None = None, anchor: str | None = None) -> None:
@@ -567,7 +570,7 @@ class DictateApp(rumps.App):
                     DictationSection(
                         self._bindings, self._appearance, status, show_section=lambda name: self._settings_window.show(name)
                     ),
-                    TranscriptionSection(status),
+                    TranscriptionSection(status, open_transcribe=self._open_transcribe_window),
                     VocabularySection(),
                     ModelServerSection(self._server, status),
                 ]

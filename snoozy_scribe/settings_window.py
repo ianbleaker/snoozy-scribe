@@ -26,7 +26,9 @@ import objc
 from snoozy_scribe import cocoa_ui, identity
 
 SIDEBAR_WIDTH = 200
-SECTION_MARGIN = 20
+SECTION_MARGIN = cocoa_ui.SECTION_SPACING
+# Gap between a section's floating action button and its content at rest.
+FLOATING_GAP = 8
 ROW_HEIGHT = 28
 
 # Glass shell (macOS 26+).
@@ -56,6 +58,9 @@ class Section(Protocol):
     # Optional: `fills_height = True` stretches the view to the panel's height.
     # Optional: `reveal(anchor)` scrolls the part named `anchor` into view;
     # SettingsWindow.show(title, anchor) calls it when the section has it.
+    # Optional: `floating_action = (title, fn)` floats an accent glass button,
+    # centred at the panel's top, while the section shows; content scrolls
+    # under it.
 
 
 class _FlippedView(AppKit.NSView):
@@ -190,7 +195,7 @@ class SettingsWindow:
             | AppKit.NSWindowStyleMaskFullSizeContentView
         )
         window = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
-            AppKit.NSMakeRect(0, 0, 780, 560), style, AppKit.NSBackingStoreBuffered, False
+            AppKit.NSMakeRect(0, 0, *cocoa_ui.SETTINGS_WINDOW_SIZE), style, AppKit.NSBackingStoreBuffered, False
         )
         window.setTitle_(f"{identity.APP_NAME} Settings")
         window.setTitlebarAppearsTransparent_(True)
@@ -247,7 +252,7 @@ class SettingsWindow:
         toolbar.setDisplayMode_(AppKit.NSToolbarDisplayModeIconOnly)
         window.setToolbar_(toolbar)
         window.setToolbarStyle_(AppKit.NSWindowToolbarStyleUnified)
-        window.setContentSize_((780, 560))
+        window.setContentSize_(cocoa_ui.SETTINGS_WINDOW_SIZE)
 
     def _build_glass(self, window, scroll) -> None:
         """The whole window is Liquid Glass (like Quick Look). The sidebar sits
@@ -261,7 +266,7 @@ class SettingsWindow:
         window.setTitleVisibility_(AppKit.NSWindowTitleHidden)
         self._table.setBackgroundColor_(AppKit.NSColor.clearColor())
 
-        glass = objc.lookUpClass("NSGlassEffectView").alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, 780, 560))
+        glass = objc.lookUpClass("NSGlassEffectView").alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, *cocoa_ui.SETTINGS_WINDOW_SIZE))
         glass.setStyle_(GLASS_STYLE)
         glass.setCornerRadius_(WINDOW_RADIUS)
         if GLASS_TINT:
@@ -291,7 +296,7 @@ class SettingsWindow:
         header.trailingAnchor().constraintLessThanOrEqualToAnchor_(scroll.trailingAnchor()).setActive_(True)
         scroll.widthAnchor().constraintEqualToConstant_(SIDEBAR_WIDTH - 2 * SIDEBAR_PADDING).setActive_(True)
         window.setContentView_(glass)
-        window.setContentSize_((780, 560))
+        window.setContentSize_(cocoa_ui.SETTINGS_WINDOW_SIZE)
 
     def _sidebar_header(self):
         """The app's mark and name, under the traffic lights."""
@@ -311,14 +316,19 @@ class SettingsWindow:
         """The section's view in a top-aligned, vertically scrolling container."""
         if index in self._views:
             return self._views[index]
-        view = self._sections[index].build()
+        section = self._sections[index]
+        view = section.build()
+        action = getattr(section, "floating_action", None)
+        floating = cocoa_ui.glass_button(action[0], lambda _s: action[1](), self._targets) if action else None
+        # Room above the content for the floating button, so nothing sits under it at rest.
+        top = SECTION_MARGIN + (floating.fittingSize().height + FLOATING_GAP if floating is not None else 0)
         doc = _FlippedView.alloc().init()
         doc.setTranslatesAutoresizingMaskIntoConstraints_(False)
         view.setTranslatesAutoresizingMaskIntoConstraints_(False)
         doc.addSubview_(view)
         for a, b, c in (
             (view.leadingAnchor(), doc.leadingAnchor(), SECTION_MARGIN),
-            (view.topAnchor(), doc.topAnchor(), SECTION_MARGIN),
+            (view.topAnchor(), doc.topAnchor(), top),
             (doc.trailingAnchor(), view.trailingAnchor(), SECTION_MARGIN),
             (doc.bottomAnchor(), view.bottomAnchor(), SECTION_MARGIN),
         ):
@@ -337,10 +347,21 @@ class SettingsWindow:
         if getattr(self._sections[index], "fills_height", False):
             # The margins are inside doc, so the view gets the extra height.
             doc.heightAnchor().constraintGreaterThanOrEqualToAnchor_(clip.heightAnchor()).setActive_(True)
-        scroll.setHidden_(True)
-        self._content.addSubview_(scroll)
-        self._views[index] = scroll
-        return scroll
+        holder = scroll
+        if floating is not None:
+            holder = AppKit.NSView.alloc().initWithFrame_(self._content.bounds())
+            holder.setAutoresizingMask_(AppKit.NSViewWidthSizable | AppKit.NSViewHeightSizable)
+            scroll.setFrame_(holder.bounds())
+            holder.addSubview_(scroll)
+            floating.setTranslatesAutoresizingMaskIntoConstraints_(False)
+            holder.addSubview_(floating)
+            guide = holder.safeAreaLayoutGuide()
+            floating.topAnchor().constraintEqualToAnchor_constant_(guide.topAnchor(), SECTION_MARGIN).setActive_(True)
+            floating.centerXAnchor().constraintEqualToAnchor_(guide.centerXAnchor()).setActive_(True)
+        holder.setHidden_(True)
+        self._content.addSubview_(holder)
+        self._views[index] = holder
+        return holder
 
     # --- switching -------------------------------------------------------------
 
@@ -366,15 +387,22 @@ class SettingsWindow:
         self._showing = True
         self._sections[index].did_show()
 
+    def _end_editing(self) -> None:
+        """Commit a field being edited (a number or list field saves when
+        editing ends) before its section hides or the window closes."""
+        self._window.makeFirstResponder_(None)
+
     def _hide_current(self) -> None:
         if self._current is None:
             return
+        self._end_editing()
         self._views[self._current].setHidden_(True)
         if self._showing:
             self._showing = False
             self._sections[self._current].did_hide()
 
     def _will_close(self) -> None:
+        self._end_editing()
         if self._current is not None and self._showing:
             self._showing = False
             self._sections[self._current].did_hide()

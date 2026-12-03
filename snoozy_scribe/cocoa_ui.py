@@ -35,15 +35,17 @@ class ActionTarget(AppKit.NSObject):
 class Delegate(AppKit.NSObject):
     """Window and text-field delegate forwarding to optional Python callables.
 
-    `should_close() -> bool` (default True), `will_close()` and
-    `text_changed(notification)`.
+    `should_close() -> bool` (default True), `will_close()`,
+    `text_changed(notification)` (a text field or NSTextView edit) and
+    `text_did_end(notification)` (an NSTextView losing focus after an edit).
     """
 
-    def __new__(cls, should_close=None, will_close=None, text_changed=None):
+    def __new__(cls, should_close=None, will_close=None, text_changed=None, text_did_end=None):
         delegate = cls.alloc().init()
         delegate._should_close = should_close
         delegate._will_close = will_close
         delegate._text_changed = text_changed
+        delegate._text_did_end = text_did_end
         return delegate
 
     def windowShouldClose_(self, _sender):
@@ -57,11 +59,27 @@ class Delegate(AppKit.NSObject):
         if self._text_changed is not None:
             self._text_changed(notification)
 
+    def textDidChange_(self, notification):
+        if self._text_changed is not None:
+            self._text_changed(notification)
+
+    def textDidEndEditing_(self, notification):
+        if self._text_did_end is not None:
+            self._text_did_end(notification)
+
 
 def _target(fn: Callable, owner_targets: list) -> ActionTarget:
     target = ActionTarget(fn)
     owner_targets.append(target)
     return target
+
+
+# --- named sizes (design language, Typography and Spacing) -----------------------
+
+POPUP_HEIGHT = 26
+HELP_FONT_SIZE = 11
+SECTION_SPACING = 20
+SETTINGS_WINDOW_SIZE = (780, 560)
 
 
 # --- control factories ---------------------------------------------------------
@@ -79,6 +97,16 @@ def button(title: str, fn: Callable, owner_targets: list):
     return AppKit.NSButton.buttonWithTitle_target_action_(title, _target(fn, owner_targets), "perform:")
 
 
+def glass_button(title: str, fn: Callable, owner_targets: list):
+    """A push button floating over content, tinted with the accent: the glass
+    bezel on macOS 26+, else the standard rounded one."""
+    view = button(title, fn, owner_targets)
+    if has_glass():
+        view.setBezelStyle_(getattr(AppKit, "NSBezelStyleGlass", 16))
+    view.setBezelColor_(AppKit.NSColor.controlAccentColor())
+    return view
+
+
 def text_field(placeholder: str = "", delegate: Delegate | None = None):
     field = AppKit.NSTextField.textFieldWithString_("")
     if placeholder:
@@ -86,6 +114,40 @@ def text_field(placeholder: str = "", delegate: Delegate | None = None):
     if delegate is not None:
         field.setDelegate_(delegate)
     return field
+
+
+def popup(items, fn: Callable | None, owner_targets: list, width: float, pulls_down: bool = False):
+    """An NSPopUpButton `width` wide. `items` is a list of (title,
+    represented_object), None for a separator; `fn(popup)` runs on a pick.
+    `fn` None leaves the action unset (a pull-down whose items have their own)."""
+    view = AppKit.NSPopUpButton.alloc().initWithFrame_pullsDown_(AppKit.NSMakeRect(0, 0, width, POPUP_HEIGHT), pulls_down)
+    for item in items:
+        if item is None:
+            view.menu().addItem_(AppKit.NSMenuItem.separatorItem())
+            continue
+        title, represented = item
+        view.addItemWithTitle_(title)
+        view.lastItem().setRepresentedObject_(represented)
+    if fn is not None:
+        view.setTarget_(_target(fn, owner_targets))
+        view.setAction_("perform:")
+    return view
+
+
+def scroll_view(document_view, min_height: float, width: float | None = None, bordered: bool = True):
+    """A scroll view around `document_view`, at least `min_height` tall and
+    stretching vertically (lowest hugging), `width` wide when given."""
+    scroll = AppKit.NSScrollView.alloc().init()
+    scroll.setDocumentView_(document_view)
+    scroll.setHasVerticalScroller_(True)
+    if bordered:
+        scroll.setBorderType_(AppKit.NSBezelBorder)
+    scroll.setTranslatesAutoresizingMaskIntoConstraints_(False)
+    scroll.heightAnchor().constraintGreaterThanOrEqualToConstant_(min_height).setActive_(True)
+    scroll.setContentHuggingPriority_forOrientation_(1, AppKit.NSLayoutConstraintOrientationVertical)
+    if width is not None:
+        scroll.widthAnchor().constraintEqualToConstant_(width).setActive_(True)
+    return scroll
 
 
 def checkbox(title: str, fn: Callable, owner_targets: list):
@@ -270,7 +332,7 @@ def group(rows, heading: str | None = None, help: str | None = None):
         parts.append(title)
     parts.append(box)
     if help:
-        note = label(help, size=11, secondary=True)
+        note = label(help, size=HELP_FONT_SIZE, secondary=True)
         note.setLineBreakMode_(AppKit.NSLineBreakByWordWrapping)
         note.setMaximumNumberOfLines_(0)
         # Wrap to the group's width instead of setting it: at the default
@@ -286,6 +348,64 @@ def group(rows, heading: str | None = None, help: str | None = None):
     return outer
 
 
+class _Disclosure(AppKit.NSStackView):
+    """A disclosure() view; holds its toggle, content and callback."""
+
+
+def disclosure(title: str, content_view, owner_targets: list, on_toggle: Callable[[bool], None] | None = None):
+    """A disclosure triangle titled `title` above `content_view`, which stays
+    hidden (and out of the layout) until expanded. `on_toggle(expanded)` runs
+    on each click. Open or close it from code with set_expanded()."""
+    view = _Disclosure.stackViewWithViews_([])
+    view.setOrientation_(AppKit.NSUserInterfaceLayoutOrientationVertical)
+    view.setAlignment_(AppKit.NSLayoutAttributeLeading)
+    view.setSpacing_(8)
+
+    def clicked(sender):
+        # The triangle flips its own state; the title toggles the content.
+        if sender is view._title:
+            expanded = view._content.isHidden()
+        else:
+            expanded = view._toggle.state() == AppKit.NSControlStateValueOn
+        set_expanded(view, expanded)
+        if view._on_toggle is not None:
+            view._on_toggle(expanded)
+
+    toggle = AppKit.NSButton.alloc().init()
+    toggle.setBezelStyle_(AppKit.NSBezelStyleDisclosure)
+    toggle.setButtonType_(AppKit.NSButtonTypeOnOff)
+    toggle.setTitle_("")
+    toggle.setTarget_(_target(clicked, owner_targets))
+    toggle.setAction_("perform:")
+    heading = button(title, clicked, owner_targets)
+    heading.setBordered_(False)
+    heading.setFont_(AppKit.NSFont.systemFontOfSize_weight_(13, AppKit.NSFontWeightSemibold))
+    view._toggle, view._title, view._content, view._on_toggle = toggle, heading, content_view, on_toggle
+    view.addArrangedSubview_(stack([toggle, heading], vertical=False, spacing=4))
+    view.addArrangedSubview_(content_view)
+    _pin(content_view, view)
+    content_view.setHidden_(True)
+    return view
+
+
+def set_expanded(view, expanded: bool) -> None:
+    """Open or close a disclosure() view without calling its on_toggle."""
+    view._toggle.setState_(AppKit.NSControlStateValueOn if expanded else AppKit.NSControlStateValueOff)
+    view._content.setHidden_(not expanded)
+
+
+def set_row_hidden(row_view, hidden: bool) -> None:
+    """Hide or show one row of a group() together with its hairline (the one
+    above it, or below for the first row)."""
+    holder = row_view.superview()
+    siblings = list(holder.superview().arrangedSubviews())
+    index = siblings.index(holder)
+    line = siblings[index - 1] if index > 0 else siblings[index + 1] if index + 1 < len(siblings) else None
+    holder.setHidden_(hidden)
+    if line is not None:
+        line.setHidden_(hidden)
+
+
 # --- modal panels ----------------------------------------------------------------
 
 
@@ -297,13 +417,37 @@ def alert(title: str, message: str) -> None:
     panel.runModal()
 
 
-def ask_yes_no(title: str, message: str) -> bool:
+def ask_yes_no(
+    title: str, message: str, yes_title: str = "Yes", no_title: str = "No", destructive: bool = False
+) -> bool:
+    """True when the first button is chosen. `destructive` marks it so."""
     alert = AppKit.NSAlert.alloc().init()
     alert.setMessageText_(title)
     alert.setInformativeText_(message)
-    alert.addButtonWithTitle_("Yes")
-    alert.addButtonWithTitle_("No")
+    yes = alert.addButtonWithTitle_(yes_title)
+    alert.addButtonWithTitle_(no_title)
+    if destructive:
+        yes.setHasDestructiveAction_(True)
     return alert.runModal() == AppKit.NSAlertFirstButtonReturn
+
+
+def text_entry_alert(
+    title: str, message: str, default: str = "", placeholder: str = "", ok_title: str = "OK", width: float = 300
+) -> str | None:
+    """Ask for one line of text; the stripped text, or None on cancel or empty."""
+    panel = AppKit.NSAlert.alloc().init()
+    panel.setMessageText_(title)
+    panel.setInformativeText_(message)
+    field = text_field(placeholder)
+    field.setStringValue_(default)
+    field.setFrame_(AppKit.NSMakeRect(0, 0, width, 24))
+    panel.setAccessoryView_(field)
+    panel.addButtonWithTitle_(ok_title)
+    panel.addButtonWithTitle_("Cancel")
+    panel.window().setInitialFirstResponder_(field)
+    if panel.runModal() != AppKit.NSAlertFirstButtonReturn:
+        return None
+    return field.stringValue().strip() or None
 
 
 def choose_path(directories: bool, initial_dir: str | None = None, extensions: list[str] | None = None) -> str | None:

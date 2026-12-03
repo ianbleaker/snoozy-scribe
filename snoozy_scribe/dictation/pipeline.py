@@ -20,7 +20,6 @@ from snoozy_scribe.config import setting
 from snoozy_scribe.dictation.recorder import SAMPLE_RATE
 from snoozy_scribe.models import dictation_models, resolve_model_path
 from snoozy_scribe.text_filters import (
-    DEFAULT_HALLUCINATION_PHRASES,
     compile_hallucination_patterns,
     strip_hallucination_phrases,
     strip_inline_fillers,
@@ -29,8 +28,6 @@ from snoozy_scribe.vocabulary import apply_vocabulary, build_combined_prompt, me
 
 # Shorter clips are accidental taps, not speech.
 MIN_CLIP_SECONDS = 0.3
-
-DEFAULT_INLINE_FILLERS = ["um", "uh", "er", "erm", "ah", "hmm", "mm"]
 
 # Whisper copies the style of its initial prompt. A prompt with written-out
 # disfluencies makes it transcribe fillers as "um"/"uh" (which
@@ -56,15 +53,14 @@ class PipelineSettings:
 
 def load_settings(config: dict) -> PipelineSettings:
     """Build settings from the loaded config, downloading the Whisper model if needed."""
-    dictation = config.get("dictation") or {}
     return PipelineSettings(
         # Dictation's own model (Settings › Dictation), else the session one.
         whisper_model_dir=resolve_model_path(dictation_models(config)[0]),
         language=config.get("language"),
         hallucination_patterns=compile_hallucination_patterns(
-            config.get("hallucination_phrases", DEFAULT_HALLUCINATION_PHRASES)
+            setting(config, "hallucination_phrases")
         ),
-        inline_fillers=dictation.get("inline_fillers", DEFAULT_INLINE_FILLERS),
+        inline_fillers=setting(config, "inline_fillers", "dictation"),
         vad_min_silence_ms=int(setting(config, "vad_min_silence_ms")),
         vad_min_speech_ms=int(setting(config, "vad_min_speech_ms")),
     )

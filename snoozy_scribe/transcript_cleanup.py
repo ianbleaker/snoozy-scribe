@@ -26,7 +26,7 @@ from snoozy_scribe.transcript_format import (
     LAUGHTER_MARKER,
 )
 
-DEFAULT_MAX_DROP_WORDS = 6
+DEFAULT_MAX_DROP_WORDS = DEFAULTS["transcript_cleanup"]["max_drop_words"]
 
 _LINE = re.compile(r"^\[(?P<ts>[^\]]+)\] (?P<speaker>[^:]+): (?P<text>.*)$")
 _REPLY_LINE = re.compile(r"^(\d+):\s?(.*)$")

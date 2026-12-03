@@ -31,7 +31,14 @@ from snoozy_scribe.dictation.hotkeys import display_binding
 from snoozy_scribe.dictation.overlay import HEIGHT, Pill
 from snoozy_scribe.dictation.vocab_state import get_selected_vocabularies, set_vocabulary_selected
 from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
-from snoozy_scribe.settings_sections.controls import NumberField, VocabularyChecklist, set_on, switch
+from snoozy_scribe.settings_sections.controls import (
+    ListField,
+    NumberField,
+    VocabularyChecklist,
+    advanced_area,
+    set_on,
+    switch,
+)
 from snoozy_scribe.settings_sections.model_picker import ModelPickerRow, ModelStatus
 
 CAPTURE_TEXT = "Press a key or mouse button… Esc cancels"
@@ -135,8 +142,8 @@ class DictationSection:
     def build(self):
         column = cocoa_ui.stack(
             [self._hotkeys_group(), self._vocab_group(), self._models_group(), self._cleanup_group(),
-             self._pill_group(), self._memory_group()],
-            spacing=20,
+             self._pill_group(), self._memory_group(), self._advanced_area()],
+            spacing=cocoa_ui.SECTION_SPACING,
             fill=True,
         )
         self._refresh()
@@ -264,6 +271,20 @@ class DictationSection:
             help="Recent Dictations live in memory only.",
         )
 
+    def _advanced_area(self):
+        t = self._targets
+        self._fillers = ListField(lambda v: settings_store.set_override("inline_fillers", v, SECTION), t)
+        fillers = cocoa_ui.group(
+            [cocoa_ui.row("Inline fillers", self._fillers.view)],
+            heading="Inline fillers",
+            help="Removed wherever they appear in a dictation.",
+        )
+        return advanced_area([fillers], self._reset_advanced, t)
+
+    @staticmethod
+    def _reset_advanced() -> None:
+        settings_store.set_override("inline_fillers", None, SECTION)
+
     def _swatch_row(self, title: str, key: str):
         swatches = []
         for color_id in COLOR_IDS:
@@ -341,6 +362,7 @@ class DictationSection:
         set_on(self._overlay, bool(_dictation("overlay", True)))
         self._idle.set_value(_dictation_setting("idle_minutes"))
         self._history.set_value(_dictation_setting("history_size"))
+        self._fillers.set_values(_dictation_setting("inline_fillers"))
         self._refresh_pill()
         self._refresh_models()
 

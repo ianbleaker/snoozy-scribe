@@ -12,7 +12,7 @@ Audio is decoded by macOS (AVFoundation), so FLAC, WAV, MP3, M4A and AAC need no
 
 Settings and data live in `~/Library/Application Support/snoozy-scribe/`, created on first run (see the README, "Where things live"); the paths below are relative to it unless they start with `~`. Map Discord usernames to display names in **Settings… › Transcription › Speakers** (or `speaker_map` in `settings/config.yaml` there).
 
-Settings › Transcription also sets the Whisper model, language, vocabularies, output and drop folders, timestamps, markers and the transcript cleanup model. Those choices are saved in `data/dictation-state.json` and layered over `settings/config.yaml`, so `transcribe.py`, `clean_transcript.py` and the transcription window all use them. They apply only with the default config: `--config <path>` reads that file as-is. Tuning keys (VAD, mic bleed, confidence thresholds, filler and hallucination lists) are config.yaml only.
+Settings › Transcription also sets the Whisper model, language, vocabularies, output and drop folders, timestamps, markers and the transcript cleanup model. Its **Advanced** area, collapsed at the bottom of the section, holds the tuning keys: decoding thresholds and `best_of`, VAD and merge timings, the mic-bleed thresholds, the filler, backchannel and hallucination lists (one entry per line), the laughter gap, `timestamp_format`, `line_format`, the cache-prune age and the transcript cleanup limits. "Reset to defaults" there clears just those. Every choice is saved in `data/dictation-state.json` and layered over `settings/config.yaml`, so `transcribe.py`, `clean_transcript.py` and the Transcribe audio window all use them, and config.yaml never needs editing. They apply only with the default config: `--config <path>` reads that file as-is.
 
 Optionally, create a vocabulary in **Settings… › Vocabulary**, add your terms and tick it under Settings › Transcription › Vocabularies (or set `vocabularies: [<name>]` in the config) — see [vocabulary.md](vocabulary.md).
 
@@ -51,7 +51,7 @@ Options:
 - `--keep-zip` — leave a Craig zip where it is instead of moving it into `<input_dir>/processed/` after a successful run. The model server's transcription jobs always pass it, so a client's zip is never moved.
 - `--prune-cache [DAYS]` — delete cached segments under `data/cache/partial/` (all of them, or only those unused for DAYS) and exit.
 
-When two players share a room on separate headsets, each mic picks up the other, and the transcript can show the same line under both speakers. Matching cross-track lines are deduplicated before merging, but only when the audio confirms bleed. The quieter track has to carry an attenuated, correlated copy of the louder one, so a player echoing someone else is never removed. The thresholds are config keys (`bleed_level_gap_db`, `bleed_min_correlation`, `bleed_text_similarity`, `bleed_max_offset_s`; see the comments in `settings/config.yaml`). Pairs that match on text but miss the audio thresholds are kept. `show_bleed_markers: true` (or `--show-bleed-markers`) prefixes the quieter copy with `[possible bleed: <speaker>]` for review. `--verbose` prints the level gap and correlation of each pair, so you can tune the thresholds and rerun the cached zip cheaply.
+When two players share a room on separate headsets, each mic picks up the other, and the transcript can show the same line under both speakers. Matching cross-track lines are deduplicated before merging, but only when the audio confirms bleed. The quieter track has to carry an attenuated, correlated copy of the louder one, so a player echoing someone else is never removed. The thresholds are set under Settings › Transcription › Advanced › Mic bleed (config keys `bleed_level_gap_db`, `bleed_min_correlation`, `bleed_text_similarity`, `bleed_max_offset_s`; see the comments in `settings/config.yaml`). Pairs that match on text but miss the audio thresholds are kept. `show_bleed_markers: true` (or `--show-bleed-markers`) prefixes the quieter copy with `[possible bleed: <speaker>]` for review. `--verbose` prints the level gap and correlation of each pair, so you can tune the thresholds and rerun the cached zip cheaply.
 
 
 ### Players sharing a mic
@@ -62,17 +62,17 @@ If players switch to one mic mid-session (say a headset dies), declare the span 
 .venv/bin/python transcribe.py session.zip --shared-mic bob42@01:44:00=Bob,Carol
 ```
 
-The syntax is `--shared-mic USERNAME@START[-END]=NAME1,NAME2[,...]`, with times in recording time (`HH:MM:SS`, the same clock as `--start`/`--end`). Without `-END` the span runs to the end of the recording. Repeat the flag for more spans. Every line from that track in the span is labelled `Bob/Carol`, and each Whisper segment stays its own line, so you can attribute lines by hand afterwards. The label is used as-is and bypasses `speaker_map`. Because the segment cache is kept, adding an override after a run only re-runs VAD and merging. In the GUI, use the "Shared mic" field, with several entries separated by `;`.
+The syntax is `--shared-mic USERNAME@START[-END]=NAME1,NAME2[,...]`, with times in recording time (`HH:MM:SS`, the same clock as `--start`/`--end`). Without `-END` the span runs to the end of the recording. Repeat the flag for more spans. Every line from that track in the span is labelled `Bob/Carol`, and each Whisper segment stays its own line, so you can attribute lines by hand afterwards. The label is used as-is and bypasses `speaker_map`. Because the segment cache is kept, adding an override after a run only re-runs VAD and merging. In the Transcribe audio window, use the "Shared mic" field, with several entries separated by `;`.
 
-Whisper's stock silence phrases ("Thanks for watching!", "Subtitles by the Amara.org community", `www.` URLs) are stripped from each segment before merging; edit the list with `hallucination_phrases` in `settings/config.yaml`.
+Whisper's stock silence phrases ("Thanks for watching!", "Subtitles by the Amara.org community", `www.` URLs) are stripped from each segment before merging; edit the list under Settings › Transcription › Advanced › Line filtering (`hallucination_phrases`).
 
 On first run, the configured Whisper model is downloaded into the shared Hugging Face cache (`model_cache_dir`, else `~/.cache/huggingface/hub`) and reused on subsequent runs. A copy an older version downloaded into `data/models/` is used from there until that folder is deleted.
 
 Config keys:
 
-- `output_dir` — directory transcript Markdown files are written to. Defaults to `~/Documents/snoozy-scribe/transcripts`. `--output-dir` (and the GUI's "Output folder") overrides it per run. The segment cache is always `data/cache/partial/`.
+- `output_dir` — directory transcript Markdown files are written to. Defaults to `~/Documents/snoozy-scribe/transcripts`. `--output-dir` overrides it per run. The segment cache is always `data/cache/partial/`.
 - `input_dir` — directory to drop Craig `.zip` exports into for automatic pickup. Defaults to `./data/input`.
-- `model_cache_dir` — the Hugging Face hub cache models download into. Unset uses `server.model_cache_dir`, else `HF_HUB_CACHE`, else `HF_HOME/hub`, else `~/.cache/huggingface/hub`.
+- `model_cache_dir` — the Hugging Face hub cache models download into (Settings › General › Model folder; models already downloaded stay in the old folder). Unset uses `server.model_cache_dir`, else `HF_HUB_CACHE`, else `HF_HOME/hub`, else `~/.cache/huggingface/hub`.
 - `vad_min_silence_ms` — minimum pause (in milliseconds) that splits speech into separate regions before transcription. Defaults to `800`.
 - `timestamp_format` — `strftime()` format for each line's timestamp. Defaults to `"%H:%M:%S"`.
 - `timestamp_mode` — `"elapsed"` stamps each line with time since the start of the recording, so the first segment reads `00:00:00`; `"clock"` stamps it with the real wall-clock time it was recorded. Defaults to `"elapsed"`. Overridden by `--elapsed-timestamps` / `--clock-timestamps`.
@@ -95,7 +95,7 @@ It writes two files next to the input, overwriting any from an earlier run:
 
 A long transcript (about 2,000 lines) takes several minutes. `--config <path>` uses a config file other than the Application Support `settings/config.yaml`.
 
-Config keys, all optional, under `transcript_cleanup:` (`model`, `chunk_lines` and `min_similarity` can also be set in Settings › Transcription):
+Config keys, all optional, under `transcript_cleanup:` (all set in Settings › Transcription: `model` in Transcript cleanup, the rest under Advanced):
 
 - `model` — mlx-lm instruct model. Defaults to dictation's default cleanup model.
 - `chunk_lines` — lines per model call. Defaults to `30`.
@@ -104,28 +104,17 @@ Config keys, all optional, under `transcript_cleanup:` (`model`, `chunk_lines` a
 
 The prompt is built in (`snoozy_scribe/defaults/prompts/transcript-cleanup.md`). To tune what gets dropped or edited, copy it to `settings/prompts/transcript-cleanup.md` under Application Support and edit the copy. The copy then always wins, so later changes to the built-in prompt don't reach you until you delete it. The run logs which file it used, and the cleaned transcript's `llm_cleanup.prompt` says `built-in transcript-cleanup.md` or `settings/prompts/transcript-cleanup.md`.
 
-## GUI
+## In the app
 
-A basic desktop window you can use instead of the CLI. Open it from the dictation app's menu ("Transcribe audio…"), or run it on its own:
+"Transcribe Audio…" in the dictation app's menu, or the floating **Transcribe audio…** button at the top of Settings › Transcription, opens the **Transcribe audio** window, which runs `transcribe.py` for you. It shows a progress bar, the elapsed time, and the log output (collapsed by default; it opens by itself if a run fails). While it's open the app shows a Dock icon, so a long run can't get lost behind other windows. Closing the window during a run keeps the run going: open it again to see its progress, or its result if it has finished. Quitting the dictation app stops the run.
 
-```sh
-python3 gui.py
-```
+The window holds only the per-run inputs, a subset of the CLI's options:
 
-While it's open the app shows a Dock icon, so a long run can't get lost behind other windows. Closing the window during a run keeps the run going: choose "Transcribe audio…" again to see its progress, or its result if it has finished. Quitting the dictation app stops the run. Started from `gui.py`, there's nothing to reopen it from, so closing it during a run asks whether to stop the run and quit.
-
-The window runs `transcribe.py` for you and shows a progress bar, the elapsed time, and its log output (collapsed by default; it opens by itself if a run fails). It exposes only a subset of the CLI's options:
-
-- Audio — a Craig `.zip` or export folder, an audio file, or a folder of audio files ("File…" or "Folder…"). Leave it blank to pick up the oldest `.zip` in `input_dir`, as the CLI does. The line under it shows what was detected: Craig export, single audio file, or the number of audio files in a folder.
-- Output folder (`--output-dir`) — prefilled with the config `output_dir`.
+- Audio input — a Craig `.zip` or export folder, an audio file, or a folder of audio files ("File…" or "Folder…"). Leave it blank to pick up the oldest `.zip` in `input_dir`, as the CLI does. The line under it shows what was detected: Craig export, single audio file, or the number of audio files in a folder.
 - Transcribe each file separately (`--separate`) — only for a folder of audio files. While it's checked, Output name, Time window and Shared mic are disabled.
-- Speaker name (`--speaker`) — only for a single audio file, or with "Transcribe each file separately".
 - Output name (`--output-name`)
 - Time window — start and end as `HH:MM:SS` (`--start` / `--end`). Leave both blank to transcribe the whole recording.
-- Model — q4 / turbo / large-v3 (`--model`)
-- Timestamp mode — elapsed or wall-clock (`--elapsed-timestamps` / `--clock-timestamps`)
-- Show `[inaudible]` placeholders (`--show-inaudible` / `--hide-inaudible`)
-- Mark possible mic bleed (`--show-bleed-markers` / `--hide-bleed-markers`)
 - Shared mic (`--shared-mic`) — several entries separated by `;`
+- Speaker name (`--speaker`) — only for a single audio file, or with "Transcribe each file separately".
 
-Everything else comes from Settings › Transcription and `settings/config.yaml`, including `vocabularies`. Advanced flags (`--language`, `--vocabulary`, `--test`, `--fresh`, thresholds, etc.) need the CLI. Cancel stops the run after a confirmation, and progress on completed tracks is saved (except in windowed runs), just like the CLI's Escape-then-y. When a run finishes, the window offers buttons to open the transcript or reveal it in Finder, and its log is saved next to the transcript as `<title>.log` (uncheck "Save log next to the transcript", or set `save_gui_log: false` in the config, to skip it). A separate-files run that wrote several transcripts has no single transcript to open: "Open folder" opens the output folder, the log is saved there as `batch-YYYYmmdd-HHMMSS.log`, failed files are listed in red, and the status reads `Done — K of N failed` when any failed.
+The model, output folder, timestamp mode, `[inaudible]` placeholders, mic-bleed markers and saving the log come from Settings › Transcription ("Transcription Settings…" in the window opens it), read when Start is pressed, so changing one during a run applies to the next run. Everything else comes from Settings › Transcription (Advanced included) and `settings/config.yaml`, including `vocabularies`. Per-run flags such as `--language`, `--vocabulary`, `--test`, `--fresh` and the threshold overrides need the CLI. Cancel stops the run after a confirmation, and progress on completed tracks is saved (except in windowed runs), just like the CLI's Escape-then-y. When a run finishes, "Open transcript" opens it and "Open folder" reveals it in Finder, and the log is saved next to the transcript as `<title>.log` (turn off "Save log next to the transcript" to skip it). A separate-files run that wrote several transcripts has no single transcript to open: "Open folder" opens the output folder, the log is saved there as `batch-YYYYmmdd-HHMMSS.log`, failed files are listed in red, and the status reads `done — K of N failed` when any failed.
