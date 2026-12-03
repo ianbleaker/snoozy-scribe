@@ -22,9 +22,13 @@ def _leaves(table, prefix=()):
 @pytest.mark.parametrize("path,value", list(_leaves(DEFAULTS)), ids=lambda p: ".".join(p) if isinstance(p, tuple) else None)
 def test_defaults_match_example(path, value):
     node = yaml.safe_load(EXAMPLE.read_text())
-    for key in path:
+    for key in path[:-1]:
         node = node[key]
-    assert node == value
+    if value is None:
+        # A None default means "unset"; the example leaves it commented out.
+        assert node.get(path[-1]) is None
+    else:
+        assert node[path[-1]] == value
 
 
 def test_setting_present_value_wins():
