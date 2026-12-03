@@ -316,7 +316,7 @@ class ModelPickerRow:
         elif downloading:
             done, total = status.downloader.progress
             self.progress.setDoubleValue_(done / total if total else 0)
-            state = f"{done / 1024**3:.1f} of {total / 1024**3:.1f} GB" if total else "Starting…"
+            state = f"{format_gb(done)} of {format_gb(total)}" if total else "Starting…"
         elif status.in_legacy_folder(current):
             state = "✓ Downloaded (old folder)"
         elif downloaded:

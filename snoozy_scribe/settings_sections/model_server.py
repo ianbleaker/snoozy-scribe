@@ -298,7 +298,7 @@ class ModelServerSection:
                 unknown = True
         ram = scan["ram"]
         limit = ram * models.MEMORY_LIMIT
-        text = f"Assigned models: {format_gb(total)} of {ram / 1024**3:.0f} GB RAM (limit {limit / 1024**3:.0f} GB)"
+        text = f"Assigned models: {format_gb(total)} of {format_gb(ram)} RAM (limit {format_gb(int(limit))})"
         if missing:
             text += ", incl. not downloaded"
         if unknown:
