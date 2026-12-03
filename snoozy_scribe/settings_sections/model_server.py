@@ -22,6 +22,7 @@ from snoozy_scribe import cocoa_ui
 from snoozy_scribe.server import models
 from snoozy_scribe.server.controller import ServerController
 from snoozy_scribe.sysutil import format_gb
+from snoozy_scribe.settings_sections.controls import NumberField
 from snoozy_scribe.settings_sections.model_picker import (
     ModelPickerRow,
     ModelStatus,
@@ -151,8 +152,18 @@ class ModelServerSection:
         self._memory = cocoa_ui.label("", secondary=True)
         self._memory.setFont_(AppKit.NSFont.monospacedDigitSystemFontOfSize_weight_(13, AppKit.NSFontWeightRegular))
         self._allow = cocoa_ui.checkbox("Allow loading anyway", lambda _s: self._allow_changed(), t)
+        self._idle = NumberField(
+            lambda v: models.update_server_state(lambda s: s.__setitem__("idle_minutes", v)),
+            t,
+            minimum=1,
+            maximum=1440,
+        )
         memory_group = cocoa_ui.group(
-            [cocoa_ui.row(self._memory), cocoa_ui.row(self._allow)],
+            [
+                cocoa_ui.row("Unload models after", self._idle.field, cocoa_ui.label("minutes idle", secondary=True)),
+                cocoa_ui.row(self._memory),
+                cocoa_ui.row(self._allow),
+            ],
             heading="Memory",
             help=f"The server refuses to load models over {models.MEMORY_LIMIT:.0%} of RAM unless allowed.",
         )
@@ -253,6 +264,7 @@ class ModelServerSection:
         pin = self._server.lan_pin()
         self._pin.setStringValue_(pin or "Shown while the server runs")
         self._copy_pin.setEnabled_(pin is not None)
+        self._idle.set_value(models.idle_minutes())
         self._status_label.setStringValue_(self._server.status_label())
         self._unload.setHidden_(self._server.engine_state != "running")
 
