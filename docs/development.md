@@ -3,10 +3,10 @@
 ## Repo layout
 
 ```
-transcribe.py  gui.py  dictate.py               entry points
-snoozy_scribe/transcribe_window.py               the transcription window (dictate.py and gui.py)
-snoozy_scribe/cocoa_ui.py                        AppKit helpers (stdlib + PyObjC only): glass, form groups
+transcribe.py  dictate.py                       entry points
+snoozy_scribe/cocoa_ui.py                        AppKit helpers (stdlib + PyObjC only): glass, form groups, popups, disclosures
 snoozy_scribe/settings_window.py                 the Settings window shell; sections in snoozy_scribe/settings_sections/
+snoozy_scribe/settings_sections/transcribe_run.py   Settings › Transcription's Transcribe group ("Transcribe Audio…")
 snoozy_scribe/defaults/Assets.xcassets           accent and pill colours, compiled into the app by make-app.sh
 setup.sh       make-app.sh                       install, app bundle build
 snoozy_scribe/    internal Python
@@ -103,9 +103,13 @@ Jinja2 and MarkupSafe stay in the lock: transformers (pulled in by mlx-lm) needs
 
 Then rebuild `.venv` from the lock: `rm -rf .venv && python3.14 -m venv .venv && .venv/bin/pip install --require-hashes --no-deps -r requirements.lock`. `pip check` will report that mlx-whisper requires torch and numba, which are not installed — that's expected.
 
+### Version pins
+
+`packaging/versions.env` holds the project pins the shell scripts share: `MIN_MACOS` (the app's floor), `PYTHON_MINOR` (the Python the lock's wheels are built for) and `REPO` (the GitHub slug the release feed points at), beside the packaging inputs. `setup.sh`, `packaging/build-release-app.sh` and `packaging/make-update.sh` source it. `install.sh` runs piped from curl and can't, so it repeats `MIN_MACOS` (major only) and `REPO`, and `.github/workflows/ci.yml` names the Python version. `packaging/check-pins.sh`, the first step of the verify gate, fails when any of those drift from `versions.env`. To move to a new Python, update `PYTHON_MINOR`, `ci.yml` and the lock together.
+
 ## Tests
 
-A narrow pytest suite in `tests/` covers deterministic logic only: the model server's browser, Host and model-path rules, the local CA, config defaults (checked against `config.example.yaml`) and loading, the dictation model rule, server settings precedence, the small process/disk and listener helpers, and transcription post-processing (repetition collapse, bleed dedup, merge, the transcript writer, the partial cache, Craig manifests, `--shared-mic` and vocabulary parsing). Run it with `.venv/bin/python -m pytest -q`. The verify gate (pre-commit hook) runs it too when `.venv` exists; CI runs only the syntax check, since its Linux runner can't install the macOS lock. Tests import the app with `SNOOZY_SCRIBE_HOME` pointed at a temporary folder (`tests/conftest.py`), so they never touch your settings. UI, MLX and audio are still checked by hand: transcribe a real Craig export and dictate in the app.
+A narrow pytest suite in `tests/` covers deterministic logic only: the model server's browser, Host and model-path rules, the local CA, config defaults (checked against `config.example.yaml`) and loading, the dictation model rule, server settings precedence, Settings' one-entry-per-line list parsing, the small process/disk and listener helpers, and transcription post-processing (repetition collapse, bleed dedup, merge, the transcript writer, the partial cache, Craig manifests, `--shared-mic` and vocabulary parsing). Run it with `.venv/bin/python -m pytest -q`. The verify gate (pre-commit hook) runs it too when `.venv` exists; CI runs only the pin check and the syntax check, since its Linux runner can't install the macOS lock. Tests import the app with `SNOOZY_SCRIBE_HOME` pointed at a temporary folder (`tests/conftest.py`), so they never touch your settings. UI, MLX and audio are still checked by hand: transcribe a real Craig export and dictate in the app.
 
 ## Running the model server without the app
 
