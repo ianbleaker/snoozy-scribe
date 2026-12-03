@@ -64,6 +64,14 @@ def _target(fn: Callable, owner_targets: list) -> ActionTarget:
     return target
 
 
+# --- named sizes (design language, Typography and Spacing) -----------------------
+
+POPUP_HEIGHT = 26
+HELP_FONT_SIZE = 11
+SECTION_SPACING = 20
+SETTINGS_WINDOW_SIZE = (780, 560)
+
+
 # --- control factories ---------------------------------------------------------
 
 
@@ -270,7 +278,7 @@ def group(rows, heading: str | None = None, help: str | None = None):
         parts.append(title)
     parts.append(box)
     if help:
-        note = label(help, size=11, secondary=True)
+        note = label(help, size=HELP_FONT_SIZE, secondary=True)
         note.setLineBreakMode_(AppKit.NSLineBreakByWordWrapping)
         note.setMaximumNumberOfLines_(0)
         # Wrap to the group's width instead of setting it: at the default
