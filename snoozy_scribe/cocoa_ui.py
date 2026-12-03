@@ -114,6 +114,22 @@ def popup(items, fn: Callable | None, owner_targets: list, width: float, pulls_d
     return view
 
 
+def scroll_view(document_view, min_height: float, width: float | None = None, bordered: bool = True):
+    """A scroll view around `document_view`, at least `min_height` tall and
+    stretching vertically (lowest hugging), `width` wide when given."""
+    scroll = AppKit.NSScrollView.alloc().init()
+    scroll.setDocumentView_(document_view)
+    scroll.setHasVerticalScroller_(True)
+    if bordered:
+        scroll.setBorderType_(AppKit.NSBezelBorder)
+    scroll.setTranslatesAutoresizingMaskIntoConstraints_(False)
+    scroll.heightAnchor().constraintGreaterThanOrEqualToConstant_(min_height).setActive_(True)
+    scroll.setContentHuggingPriority_forOrientation_(1, AppKit.NSLayoutConstraintOrientationVertical)
+    if width is not None:
+        scroll.widthAnchor().constraintEqualToConstant_(width).setActive_(True)
+    return scroll
+
+
 def checkbox(title: str, fn: Callable, owner_targets: list):
     return AppKit.NSButton.checkboxWithTitle_target_action_(title, _target(fn, owner_targets), "perform:")
 

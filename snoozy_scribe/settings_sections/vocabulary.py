@@ -45,20 +45,6 @@ def _stretch(stack) -> None:
     stack.setContentHuggingPriority_forOrientation_(1, VERTICAL)
 
 
-def _scroll(view, width: float | None, height: float):
-    """A bordered scroll view at least `height` tall, stretching vertically."""
-    scroll = AppKit.NSScrollView.alloc().init()
-    scroll.setDocumentView_(view)
-    scroll.setHasVerticalScroller_(True)
-    scroll.setBorderType_(AppKit.NSBezelBorder)
-    scroll.setTranslatesAutoresizingMaskIntoConstraints_(False)
-    scroll.heightAnchor().constraintGreaterThanOrEqualToConstant_(height).setActive_(True)
-    scroll.setContentHuggingPriority_forOrientation_(1, VERTICAL)
-    if width is not None:
-        scroll.widthAnchor().constraintEqualToConstant_(width).setActive_(True)
-    return scroll
-
-
 def _ask_name(title: str, message: str, default: str = "") -> str | None:
     alert = AppKit.NSAlert.alloc().init()
     alert.setMessageText_(title)
@@ -187,7 +173,7 @@ class VocabularySection:
             item.setTarget_(target)
             item.setAction_("perform:")
         left = cocoa_ui.stack(
-            [_scroll(self._list, LIST_WIDTH, LIST_HEIGHT), cocoa_ui.stack([add, remove, self._more], vertical=False, spacing=4)],
+            [cocoa_ui.scroll_view(self._list, LIST_HEIGHT, LIST_WIDTH), cocoa_ui.stack([add, remove, self._more], vertical=False, spacing=4)],
             spacing=6,
         )
 
@@ -207,7 +193,7 @@ class VocabularySection:
         self._search.setPlaceholderString_("Search terms")
         self._search_delegate = cocoa_ui.Delegate(text_changed=lambda _n: self._reload_outline())
         self._search.setDelegate_(self._search_delegate)
-        outline_scroll = _scroll(self._outline, None, LIST_HEIGHT - 32)
+        outline_scroll = cocoa_ui.scroll_view(self._outline, LIST_HEIGHT - 32)
         add_term = cocoa_ui.button("+ Term", lambda _s: self._add_term(), t)
         add_category = cocoa_ui.button("+ Category", lambda _s: self._add_category(), t)
         right = cocoa_ui.stack(
