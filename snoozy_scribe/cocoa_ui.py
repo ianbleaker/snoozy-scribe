@@ -380,6 +380,18 @@ def set_expanded(view, expanded: bool) -> None:
     view._content.setHidden_(not expanded)
 
 
+def set_row_hidden(row_view, hidden: bool) -> None:
+    """Hide or show one row of a group() together with its hairline (the one
+    above it, or below for the first row)."""
+    holder = row_view.superview()
+    siblings = list(holder.superview().arrangedSubviews())
+    index = siblings.index(holder)
+    line = siblings[index - 1] if index > 0 else siblings[index + 1] if index + 1 < len(siblings) else None
+    holder.setHidden_(hidden)
+    if line is not None:
+        line.setHidden_(hidden)
+
+
 # --- modal panels ----------------------------------------------------------------
 
 
@@ -391,12 +403,17 @@ def alert(title: str, message: str) -> None:
     panel.runModal()
 
 
-def ask_yes_no(title: str, message: str) -> bool:
+def ask_yes_no(
+    title: str, message: str, yes_title: str = "Yes", no_title: str = "No", destructive: bool = False
+) -> bool:
+    """True when the first button is chosen. `destructive` marks it so."""
     alert = AppKit.NSAlert.alloc().init()
     alert.setMessageText_(title)
     alert.setInformativeText_(message)
-    alert.addButtonWithTitle_("Yes")
-    alert.addButtonWithTitle_("No")
+    yes = alert.addButtonWithTitle_(yes_title)
+    alert.addButtonWithTitle_(no_title)
+    if destructive:
+        yes.setHasDestructiveAction_(True)
     return alert.runModal() == AppKit.NSAlertFirstButtonReturn
 
 

@@ -13,7 +13,7 @@ from collections.abc import Callable
 
 from snoozy_scribe import cocoa_ui, settings_store
 from snoozy_scribe.config import setting
-from snoozy_scribe.settings_sections.controls import ListField, NumberField
+from snoozy_scribe.settings_sections.controls import ListField, NumberField, advanced_area
 from snoozy_scribe.text_filters import compile_hallucination_patterns
 
 CLEANUP = "transcript_cleanup"
@@ -81,7 +81,7 @@ class TranscriptionAdvanced:
         self._numbers: list[tuple[NumberField, str, str | None]] = []
         self._lists: list[tuple[ListField, str]] = []
         self._texts: list[tuple[_TextSetting, str]] = []
-        self.view = cocoa_ui.disclosure("Advanced", self._build(), targets)
+        self.view = advanced_area(self._build(), self._reset, targets)
 
     # --- build ---------------------------------------------------------------
 
@@ -175,10 +175,7 @@ class TranscriptionAdvanced:
             help="A rewrite less similar to the original line than the minimum (0–1) is discarded. "
             "A longer line the model asks to drop is kept.",
         )
-        reset = cocoa_ui.row("", cocoa_ui.button("Reset to defaults", lambda _s: self._reset(), self._targets))
-        return cocoa_ui.stack(
-            [decoding, speech, bleed, filtering, fmt, cache, cleanup, reset], spacing=cocoa_ui.SECTION_SPACING, fill=True
-        )
+        return [decoding, speech, bleed, filtering, fmt, cache, cleanup]
 
     # --- refresh and actions -------------------------------------------------
 

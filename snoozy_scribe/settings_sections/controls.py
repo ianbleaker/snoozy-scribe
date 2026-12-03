@@ -149,6 +149,25 @@ class ListField:
         self._on_commit(values)
 
 
+def advanced_area(groups: list, on_reset: Callable[[], None], targets: list):
+    """A section's Advanced disclosure (docs/visual-language.md): `groups`,
+    then a trailing "Reset to defaults" that confirms before `on_reset()`."""
+
+    def reset(_sender) -> None:
+        if cocoa_ui.ask_yes_no(
+            "Reset the Advanced settings?",
+            "Every option under Advanced in this section goes back to its default.",
+            yes_title="Reset",
+            no_title="Cancel",
+            destructive=True,
+        ):
+            on_reset()
+
+    reset_row = cocoa_ui.row("", cocoa_ui.button("Reset to defaults", reset, targets))
+    content = cocoa_ui.stack([*groups, reset_row], spacing=cocoa_ui.SECTION_SPACING, fill=True)
+    return cocoa_ui.disclosure("Advanced", content, targets)
+
+
 class VocabularyChecklist:
     """One checkbox per vocabulary file; rebuilt by `rebuild()`.
 

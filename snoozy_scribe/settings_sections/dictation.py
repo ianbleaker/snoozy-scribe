@@ -31,7 +31,14 @@ from snoozy_scribe.dictation.hotkeys import display_binding
 from snoozy_scribe.dictation.overlay import HEIGHT, Pill
 from snoozy_scribe.dictation.vocab_state import get_selected_vocabularies, set_vocabulary_selected
 from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
-from snoozy_scribe.settings_sections.controls import ListField, NumberField, VocabularyChecklist, set_on, switch
+from snoozy_scribe.settings_sections.controls import (
+    ListField,
+    NumberField,
+    VocabularyChecklist,
+    advanced_area,
+    set_on,
+    switch,
+)
 from snoozy_scribe.settings_sections.model_picker import ModelPickerRow, ModelStatus
 
 CAPTURE_TEXT = "Press a key or mouse button… Esc cancels"
@@ -272,10 +279,7 @@ class DictationSection:
             heading="Inline fillers",
             help="Removed wherever they appear in a dictation.",
         )
-        reset = cocoa_ui.row("", cocoa_ui.button("Reset to defaults", lambda _s: self._reset_advanced(), t))
-        return cocoa_ui.disclosure(
-            "Advanced", cocoa_ui.stack([fillers, reset], spacing=cocoa_ui.SECTION_SPACING, fill=True), t
-        )
+        return advanced_area([fillers], self._reset_advanced, t)
 
     @staticmethod
     def _reset_advanced() -> None:

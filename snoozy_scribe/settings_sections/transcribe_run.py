@@ -89,6 +89,7 @@ class TranscribeRunGroup:
         )
         self.view = self._build()
         self._set_idle()
+        cocoa_ui.set_row_hidden(self._detected_row, True)
 
     # --- build ---------------------------------------------------------------
 
@@ -142,11 +143,6 @@ class TranscribeRunGroup:
             help="Model, output folder, timestamps and markers come from the settings below. "
             "A blank time window transcribes the whole recording.",
         )
-        # The Detected row shows only once there's something to report; hide
-        # its separator with it.
-        holder = self._detected_row.superview()
-        siblings = list(holder.superview().arrangedSubviews())
-        self._detected_views = [holder, siblings[siblings.index(holder) - 1]]
 
         self.start_button = cocoa_ui.button("Start", lambda _s: self._start(), t)
         self.cancel_button = cocoa_ui.button("Cancel", lambda _s: self._cancel(), t)
@@ -233,8 +229,8 @@ class TranscribeRunGroup:
         self.detected_label.setStringValue_(f"Detected: {text}" if text else "")
         self.detected_label.setHidden_(not text)
         set_warning(self._input_warning, self._input_warning_text, error or None)
-        for view in self._detected_views:
-            view.setHidden_(not (text or error))
+        # The row shows only once there's something to report.
+        cocoa_ui.set_row_hidden(self._detected_row, not (text or error))
         self._apply_input_rules()
 
     def _separate(self) -> bool:

@@ -23,7 +23,7 @@ from snoozy_scribe import cocoa_ui
 from snoozy_scribe.server import models
 from snoozy_scribe.server.controller import ServerController
 from snoozy_scribe.sysutil import format_gb
-from snoozy_scribe.settings_sections.controls import ListField, NumberField
+from snoozy_scribe.settings_sections.controls import ListField, NumberField, advanced_area
 from snoozy_scribe.settings_sections.model_picker import (
     ModelPickerRow,
     ModelStatus,
@@ -149,10 +149,6 @@ class ModelServerSection:
             "HTTPS and find it over Bonjour; they trust it by pinning the certificate, or by installing the "
             "exported one.",
         )
-        # Hide the rows' separators with them.
-        self._lan_holders = [self._address_row.superview(), self._key_row.superview(), self._pin_row.superview()]
-        siblings = list(self._lan_holders[0].superview().arrangedSubviews())
-        self._lan_lines = [siblings[siblings.index(h) - 1] for h in self._lan_holders]
 
         for role in models.ROLES:
             self._rows[role] = self._role_row(role)
@@ -211,10 +207,7 @@ class ModelServerSection:
             help="Takes effect the next time the server starts (turn Access off and on). Browser origins are "
             "exact, one per line, such as http://localhost:3000; any other page gets 403.",
         )
-        reset = cocoa_ui.row("", cocoa_ui.button("Reset to defaults", lambda _s: self._reset_advanced(), t))
-        return cocoa_ui.disclosure(
-            "Advanced", cocoa_ui.stack([network, reset], spacing=cocoa_ui.SECTION_SPACING, fill=True), t
-        )
+        return advanced_area([network], self._reset_advanced, t)
 
     def _set_advanced(self, key: str, value) -> None:
         models.update_server_state(lambda saved: saved.__setitem__(key, value))
@@ -309,8 +302,8 @@ class ModelServerSection:
         access = self._access_value()
         self._access.selectItemAtIndex_(self._access.indexOfItemWithRepresentedObject_(access))
         lan = access == ACCESS_LAN
-        for view in (*self._lan_holders, *self._lan_lines):
-            view.setHidden_(not lan)
+        for row in (self._address_row, self._key_row, self._pin_row):
+            cocoa_ui.set_row_hidden(row, not lan)
         urls = self._server.lan_urls()
         self._address.setStringValue_(urls[0] if urls else "Shown while the server runs")
         self._address_more.setStringValue_("\n".join(urls[1:]))
