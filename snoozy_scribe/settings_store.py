@@ -7,8 +7,8 @@ app, transcribe.py, clean_transcript.py, the transcribe window) goes
 through it, so a choice made in Settings applies everywhere. config.yaml
 itself is never written: it stays the user's hand-edited defaults.
 
-Merge rules: the `dictation` and `transcript_cleanup` sections merge one
-level deep; every other key is replaced whole, so removing a speaker or a
+Merge rules: the `dictation`, `transcript_cleanup` and `notifications`
+sections merge one level deep; every other key is replaced whole, so removing a speaker or a
 vocabulary works. A `language` of "auto" means the key is absent (auto-
 detect), since storing None would delete the override instead. A config
 file other than the default one is returned as-is.
@@ -34,7 +34,7 @@ log = logging.getLogger(__name__)
 _last_warning: str | None = None
 
 KEY = "settings"
-MERGED_SECTIONS = ("dictation", "transcript_cleanup")
+MERGED_SECTIONS = ("dictation", "transcript_cleanup", "notifications")
 AUTO_LANGUAGE = "auto"
 
 _listeners = Listeners()
