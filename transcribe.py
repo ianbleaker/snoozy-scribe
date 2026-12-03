@@ -73,7 +73,13 @@ from snoozy_scribe.transcription.partials import (
     write_partial_meta,
     write_track_partial,
 )
-from snoozy_scribe.transcription.settings import RunSettings, _config_number, _parse_hms, parse_shared_mic
+from snoozy_scribe.transcription.settings import (
+    DecodeParams,
+    RunSettings,
+    _config_number,
+    _parse_hms,
+    parse_shared_mic,
+)
 from snoozy_scribe.transcription.vad import detect_speech_regions, speech_seconds
 from snoozy_scribe.transcription.whisper_track import speech_frames, transcribe_track
 from snoozy_scribe.transcription.writer import write_transcript
@@ -408,11 +414,11 @@ def transcribe_audio(
             settings.model_repo,
             settings.vad_min_silence_ms,
             settings.vad_min_speech_ms,
-            settings.initial_prompt,
-            settings.language,
-            settings.compression_ratio_threshold,
-            settings.logprob_threshold,
-            settings.best_of,
+            settings.decode.initial_prompt,
+            settings.decode.language,
+            settings.decode.compression_ratio_threshold,
+            settings.decode.logprob_threshold,
+            settings.decode.best_of,
         )
         if mismatches:
             details = "\n".join(f"  - {line}" for line in mismatches)
@@ -572,11 +578,11 @@ def transcribe_audio(
             settings.model_repo,
             settings.vad_min_silence_ms,
             settings.vad_min_speech_ms,
-            settings.initial_prompt,
-            settings.language,
-            settings.compression_ratio_threshold,
-            settings.logprob_threshold,
-            settings.best_of,
+            settings.decode.initial_prompt,
+            settings.decode.language,
+            settings.decode.compression_ratio_threshold,
+            settings.decode.logprob_threshold,
+            settings.decode.best_of,
         )
 
     transcribe_start = time.monotonic()
@@ -643,11 +649,7 @@ def transcribe_audio(
                     model_path,
                     regions,
                     progress,
-                    settings.initial_prompt,
-                    settings.language,
-                    settings.compression_ratio_threshold,
-                    settings.logprob_threshold,
-                    settings.best_of,
+                    settings.decode,
                     cancel_watcher.cancelled,
                     resume=partial,
                     checkpoint=None if settings.windowed else save_progress,
@@ -702,8 +704,8 @@ def transcribe_audio(
         transcripts,
         settings.merge_gap_ms / 1000,
         settings.filler_words,
-        settings.compression_ratio_threshold,
-        settings.logprob_threshold,
+        settings.decode.compression_ratio_threshold,
+        settings.decode.logprob_threshold,
         settings.show_inaudible_placeholders,
         settings.hallucination_patterns,
         shared_spans,
@@ -1262,10 +1264,13 @@ def main() -> None:
 
     settings = RunSettings(
         model_repo=model_repo,
-        language=language,
-        compression_ratio_threshold=compression_ratio_threshold,
-        logprob_threshold=logprob_threshold,
-        best_of=best_of,
+        decode=DecodeParams(
+            language=language,
+            initial_prompt=initial_prompt,
+            compression_ratio_threshold=compression_ratio_threshold,
+            logprob_threshold=logprob_threshold,
+            best_of=best_of,
+        ),
         input_dir=input_dir,
         transcript_dir=args.output_dir.expanduser().resolve() if args.output_dir else output_dir,
         partial_max_age_days=partial_max_age_days,
@@ -1285,7 +1290,6 @@ def main() -> None:
         bleed_thresholds=bleed_thresholds,
         timestamp_mode=timestamp_mode,
         vocabulary=vocabulary,
-        initial_prompt=initial_prompt,
         windowed=windowed,
         window_start_arg=window_start_arg,
         window_end_arg=window_end_arg,

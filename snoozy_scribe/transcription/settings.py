@@ -8,6 +8,21 @@ from pathlib import Path
 from snoozy_scribe.transcription.common import TranscriptionError
 
 
+@dataclass(frozen=True)
+class DecodeParams:
+    """The Whisper decode options a run passes to every region's decode.
+
+    They also key the partial cache, since saved segments only hold for the
+    options that produced them.
+    """
+
+    language: str | None
+    initial_prompt: str
+    compression_ratio_threshold: float
+    logprob_threshold: float
+    best_of: int | None
+
+
 def _parse_hms(value: str) -> float:
     """Parse an `HH:MM:SS` string into seconds."""
     parts = value.split(":")
@@ -58,10 +73,7 @@ class RunSettings:
     """Everything main() resolves from args and config before the input."""
 
     model_repo: str
-    language: str | None
-    compression_ratio_threshold: float
-    logprob_threshold: float
-    best_of: int | None
+    decode: DecodeParams
     input_dir: Path
     # Where transcript files go: --output-dir if given, else config output_dir.
     transcript_dir: Path
@@ -82,7 +94,6 @@ class RunSettings:
     bleed_thresholds: dict[str, float]
     timestamp_mode: str
     vocabulary: dict
-    initial_prompt: str
     windowed: bool
     window_start_arg: float | None
     window_end_arg: float | None

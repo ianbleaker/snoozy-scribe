@@ -16,14 +16,10 @@ import tqdm
 from mlx_whisper.audio import HOP_LENGTH
 
 from snoozy_scribe.audio_decode import SAMPLE_RATE, decode_mono16k
-from snoozy_scribe.transcription.common import (
-    COMPRESSION_RATIO_THRESHOLD,
-    LOGPROB_THRESHOLD,
-    Segment,
-    TranscriptionCancelled,
-)
+from snoozy_scribe.transcription.common import Segment, TranscriptionCancelled
 from snoozy_scribe.transcription.partials import TrackPartial
 from snoozy_scribe.transcription.repetition import collapse_duplicate_segments
+from snoozy_scribe.transcription.settings import DecodeParams
 
 
 def speech_frames(regions: list[float]) -> int:
@@ -89,11 +85,7 @@ def transcribe_track(
     model_path: Path,
     speech_regions: list[float],
     progress: tqdm.tqdm,
-    initial_prompt: str | None = None,
-    language: str | None = None,
-    compression_ratio_threshold: float = COMPRESSION_RATIO_THRESHOLD,
-    logprob_threshold: float = LOGPROB_THRESHOLD,
-    best_of: int | None = None,
+    decode: DecodeParams,
     cancelled: threading.Event | None = None,
     resume: TrackPartial | None = None,
     checkpoint: Callable[[TrackPartial], None] | None = None,
@@ -107,7 +99,7 @@ def transcribe_track(
     single batched call decodes straight through the silence between
     regions. A single-clip-per-call shape sidesteps that entirely.
 
-    `language`, if given, is forced for every region's call instead of being
+    `decode.language`, if set, is forced for every region's call instead of being
     auto-detected from the first region. Auto-detection runs Whisper's own
     language guess on whatever audio happens to be in that first region; a
     short, noisy, or ambiguous one (a grunt, a game sound effect) can guess
@@ -116,7 +108,7 @@ def transcribe_track(
     language (e.g. "en" for an English-speaking group) skips that guess
     entirely.
 
-    `compression_ratio_threshold` controls how eagerly mlx_whisper retries a
+    `decode.compression_ratio_threshold` controls how eagerly mlx_whisper retries a
     region's decode at a higher temperature: a segment whose gzip
     compression ratio exceeds it is treated as a repetition failure and
     retried. Lowering it triggers more retries (slower, but catches more
@@ -124,7 +116,7 @@ def transcribe_track(
     uses to flag a segment for human review, since a segment still above it
     after retrying means every retry failed.
 
-    `logprob_threshold` is the same idea for a different failure mode: a
+    `decode.logprob_threshold` is the same idea for a different failure mode: a
     segment whose average per-token log-probability falls below it is a
     low-confidence decode and mlx_whisper retries it the same way. This
     catches garbled/wrong-language hallucinations that a high compression
@@ -135,7 +127,7 @@ def transcribe_track(
     still decode as other-script gibberish). `merge_tracks` flags on this
     the same way, for the same reason.
 
-    `best_of` only affects those same retries: mlx_whisper's first decode
+    `decode.best_of` only affects those same retries: mlx_whisper's first decode
     attempt is always greedy (temperature 0), and `best_of` is silently
     disabled at temperature 0, so it has no effect unless a segment already
     failed and is being retried at a higher temperature. When it does apply,
@@ -162,6 +154,8 @@ def transcribe_track(
     if not speech_regions:
         return [], None
 
+    initial_prompt = decode.initial_prompt
+    language = decode.language
     segments: list[Segment] = []
     prompt = initial_prompt
     regions_done = 0
@@ -186,9 +180,9 @@ def transcribe_track(
                 verbose=None,
                 initial_prompt=prompt,
                 language=language,
-                compression_ratio_threshold=compression_ratio_threshold,
-                logprob_threshold=logprob_threshold,
-                best_of=best_of,
+                compression_ratio_threshold=decode.compression_ratio_threshold,
+                logprob_threshold=decode.logprob_threshold,
+                best_of=decode.best_of,
             )
             if language is None:
                 language = result.get("language")
