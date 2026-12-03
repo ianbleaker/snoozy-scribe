@@ -14,3 +14,5 @@ The snoozy-scribe additions to the shared snoozy macOS design language (snoozy-d
   - A loading notice ("Loading chat model…", "Loading dictation models…") stays until its load ends, with no "ready" toast after. A message or prompt covers it, and it returns when that expires.
 - **Pill colours** (Appearance section): Recording, default Accent; Transcribing, default sky (dark #8ec5ff, light #2f7fe0); Glow on messages, off by default, colour default Accent when on. Swatches: Accent, pink, red, orange, mint, sky, graphite.
 
+- **Advanced disclosure:** a section's rarely used options sit in a disclosure titled "Advanced" at the bottom of that section (Transcription, Dictation, Model Server), collapsed each time it opens. Inside: raised groups as usual, then a trailing "Reset to Defaults" button that clears only that area's options.
+- **List options:** edited one entry per line in a small bordered text area (no smart quotes or dashes), saved when editing ends; an empty area turns that list off.
