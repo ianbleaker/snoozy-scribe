@@ -415,7 +415,13 @@ class Gateway:
         try:
             from snoozy_scribe.server import certificate
 
-            hosts = discovery.lan_hosts()
+            names, ips = discovery.lan_hosts()
+            # The CA can't vouch for a public address, so the certificate
+            # leaves it out; don't offer a URL for it either.
+            for ip in ips:
+                if not certificate.permitted_ip(ip):
+                    log.warning("model server: not offering %s to other devices: not a private address", ip)
+            hosts = (names, [ip for ip in ips if certificate.permitted_ip(ip)])
             cert, key = certificate.ensure(*hosts)
             self.lan_pin = certificate.pin()
         except Exception as e:

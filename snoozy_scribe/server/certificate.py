@@ -91,7 +91,8 @@ def _key(path: Path) -> ec.EllipticCurvePrivateKey:
     return key
 
 
-def _permitted_ip(ip: str) -> bool:
+def permitted_ip(ip: str) -> bool:
+    """Whether the CA may vouch for `ip` (inside PERMITTED_NETWORKS)."""
     address = ipaddress.ip_address(ip)
     return any(address in net for net in PERMITTED_NETWORKS)
 
@@ -159,7 +160,7 @@ def _covers(cert: x509.Certificate, names: list[str], ips: list[str]) -> bool:
     have_names = set(san.get_values_for_type(x509.DNSName))
     have_ips = {str(ip) for ip in san.get_values_for_type(x509.IPAddress)}
     # A leaf from before the CA's constraints may list an address they forbid.
-    permitted = all(_permitted_ip(ip) for ip in have_ips)
+    permitted = all(permitted_ip(ip) for ip in have_ips)
     return permitted and set(names) <= have_names and set(ips) <= have_ips
 
 
@@ -171,9 +172,9 @@ def ensure(names: list[str], ips: list[str]) -> tuple[Path, Path]:
     still covers this Mac, and pinning clients don't check names at all."""
     names = list(dict.fromkeys([*names, "localhost"]))  # the first is the subject name
     for ip in ips:
-        if not _permitted_ip(ip):
+        if not permitted_ip(ip):
             log.warning("model server: leaving %s out of the LAN certificate: not a private address", ip)
-    ips = list(dict.fromkeys([*(ip for ip in ips if _permitted_ip(ip)), "127.0.0.1"]))
+    ips = list(dict.fromkeys([*(ip for ip in ips if permitted_ip(ip)), "127.0.0.1"]))
     ca_key, ca_cert, ca_reissued = _ca()
     key = _key(LEAF_KEY)
     if LEAF_CERT.exists():
