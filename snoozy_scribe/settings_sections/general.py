@@ -144,16 +144,12 @@ class GeneralSection:
         t.append(theme_target)
         self._theme.setTarget_(theme_target)
         self._theme.setAction_("perform:")
-        self._toast_position = AppKit.NSPopUpButton.alloc().initWithFrame_pullsDown_(
-            AppKit.NSMakeRect(0, 0, 160, 26), False
+        self._toast_position = cocoa_ui.popup(
+            [(TOAST_POSITION_LABELS[p], p) for p in TOAST_POSITIONS],
+            lambda _s: self._appearance.set(toast_position=TOAST_POSITIONS[self._toast_position.indexOfSelectedItem()]),
+            t,
+            160,
         )
-        self._toast_position.addItemsWithTitles_([TOAST_POSITION_LABELS[p] for p in TOAST_POSITIONS])
-        position_target = cocoa_ui.ActionTarget(
-            lambda _s: self._appearance.set(toast_position=TOAST_POSITIONS[self._toast_position.indexOfSelectedItem()])
-        )
-        t.append(position_target)
-        self._toast_position.setTarget_(position_target)
-        self._toast_position.setAction_("perform:")
         look = cocoa_ui.group(
             [cocoa_ui.row("Theme", self._theme), cocoa_ui.row("Toast position", self._toast_position)],
             heading="Appearance",

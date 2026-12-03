@@ -220,13 +220,9 @@ class ModelPickerRow:
         self._switch = switch
         status.watch(lambda: [*self._choices(), self._current() or ""])
 
-        self.popup = AppKit.NSPopUpButton.alloc().initWithFrame_pullsDown_(AppKit.NSMakeRect(0, 0, POPUP_WIDTH, 26), False)
+        self.popup = cocoa_ui.popup([], lambda _s: self._picked(), targets, POPUP_WIDTH)
         self.popup.setTranslatesAutoresizingMaskIntoConstraints_(False)
         self.popup.widthAnchor().constraintEqualToConstant_(POPUP_WIDTH).setActive_(True)
-        target = cocoa_ui.ActionTarget(lambda _s: self._picked())
-        targets.append(target)
-        self.popup.setTarget_(target)
-        self.popup.setAction_("perform:")
 
         self.state = cocoa_ui.label("", size=12, secondary=True)
         self.state.setFont_(AppKit.NSFont.monospacedDigitSystemFontOfSize_weight_(12, AppKit.NSFontWeightRegular))

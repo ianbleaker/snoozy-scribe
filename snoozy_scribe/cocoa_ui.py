@@ -96,6 +96,24 @@ def text_field(placeholder: str = "", delegate: Delegate | None = None):
     return field
 
 
+def popup(items, fn: Callable | None, owner_targets: list, width: float, pulls_down: bool = False):
+    """An NSPopUpButton `width` wide. `items` is a list of (title,
+    represented_object), None for a separator; `fn(popup)` runs on a pick.
+    `fn` None leaves the action unset (a pull-down whose items have their own)."""
+    view = AppKit.NSPopUpButton.alloc().initWithFrame_pullsDown_(AppKit.NSMakeRect(0, 0, width, POPUP_HEIGHT), pulls_down)
+    for item in items:
+        if item is None:
+            view.menu().addItem_(AppKit.NSMenuItem.separatorItem())
+            continue
+        title, represented = item
+        view.addItemWithTitle_(title)
+        view.lastItem().setRepresentedObject_(represented)
+    if fn is not None:
+        view.setTarget_(_target(fn, owner_targets))
+        view.setAction_("perform:")
+    return view
+
+
 def checkbox(title: str, fn: Callable, owner_targets: list):
     return AppKit.NSButton.checkboxWithTitle_target_action_(title, _target(fn, owner_targets), "perform:")
 

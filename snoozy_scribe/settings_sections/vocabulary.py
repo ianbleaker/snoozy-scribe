@@ -178,8 +178,7 @@ class VocabularySection:
         add.setToolTip_("New vocabulary")
         remove = cocoa_ui.button("−", lambda _s: self._trash(), t)
         remove.setToolTip_("Move to Trash")
-        self._more = AppKit.NSPopUpButton.alloc().initWithFrame_pullsDown_(AppKit.NSMakeRect(0, 0, 50, 26), True)
-        self._more.addItemWithTitle_("⋯")
+        self._more = cocoa_ui.popup([("⋯", None)], None, t, 50, pulls_down=True)
         for title, fn in (("Rename…", self._rename), ("Duplicate…", self._duplicate), ("Show File", self._show_file)):
             self._more.addItemWithTitle_(title)
             item = self._more.lastItem()
@@ -406,18 +405,17 @@ class VocabularySection:
         self._commit_field(name, self._rename_term)
         self._add_detail(cocoa_ui.row("Term", name))
 
-        popup = AppKit.NSPopUpButton.alloc().initWithFrame_pullsDown_(AppKit.NSMakeRect(0, 0, 220, 26), False)
-        for other in self._doc.categories:
-            popup.addItemWithTitle_(other.name or "No category")
-            popup.lastItem().setRepresentedObject_(other.name if other.name is not None else NO_CATEGORY)
-        popup.menu().addItem_(AppKit.NSMenuItem.separatorItem())
-        popup.addItemWithTitle_("New Category…")
-        popup.lastItem().setRepresentedObject_(NEW_CATEGORY)
+        popup = cocoa_ui.popup(
+            [
+                *((c.name or "No category", NO_CATEGORY if c.name is None else c.name) for c in self._doc.categories),
+                None,
+                ("New Category…", NEW_CATEGORY),
+            ],
+            lambda s: self._move_term(s.selectedItem().representedObject()),
+            t,
+            220,
+        )
         popup.selectItemAtIndex_(self._doc.categories.index(category))
-        target = cocoa_ui.ActionTarget(lambda s: self._move_term(s.selectedItem().representedObject()))
-        t.append(target)
-        popup.setTarget_(target)
-        popup.setAction_("perform:")
         self._add_detail(cocoa_ui.row("Category", popup))
 
         tokens = AppKit.NSTokenField.alloc().init()

@@ -86,16 +86,10 @@ class ModelServerSection:
 
     def build(self):
         t = self._targets
-        self._access = AppKit.NSPopUpButton.alloc().initWithFrame_pullsDown_(AppKit.NSMakeRect(0, 0, 240, 26), False)
+        self._access = cocoa_ui.popup(
+            [(title, value) for value, title in ACCESS_ITEMS], lambda _s: self._access_picked(), t, 240
+        )
         self._access.setAutoenablesItems_(False)
-        for value, title in ACCESS_ITEMS:
-            self._access.addItemWithTitle_(title)
-            item = self._access.lastItem()
-            item.setRepresentedObject_(value)
-        access_target = cocoa_ui.ActionTarget(lambda _s: self._access_picked())
-        t.append(access_target)
-        self._access.setTarget_(access_target)
-        self._access.setAction_("perform:")
         self._status_label = cocoa_ui.label("", secondary=True)
         self._unload = cocoa_ui.button("Unload Models", lambda _s: self._server.unload(), t)
         self._address = cocoa_ui.label("", secondary=True)

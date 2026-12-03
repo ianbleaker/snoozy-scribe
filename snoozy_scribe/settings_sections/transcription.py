@@ -109,11 +109,7 @@ class TranscriptionSection:
             on_reset=lambda: settings_store.set_override("whisper_model", None),
         )
         self._pickers.append(whisper)
-        self._language = AppKit.NSPopUpButton.alloc().initWithFrame_pullsDown_(AppKit.NSMakeRect(0, 0, 200, 26), False)
-        target = cocoa_ui.ActionTarget(lambda _s: self._language_picked())
-        t.append(target)
-        self._language.setTarget_(target)
-        self._language.setAction_("perform:")
+        self._language = cocoa_ui.popup([], lambda _s: self._language_picked(), t, 200)
         return cocoa_ui.group(
             [whisper.view, cocoa_ui.row("Language", self._language)],
             heading="Speech",
