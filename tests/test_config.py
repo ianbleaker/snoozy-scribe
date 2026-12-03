@@ -106,3 +106,27 @@ def test_transcription_settings_bad_timestamp_mode():
 
     with pytest.raises(ConfigError, match="timestamp_mode"):
         transcription_settings({"timestamp_mode": "wall"})
+
+
+def test_effective_config_or_empty_warns_once(caplog):
+    from snoozy_scribe import paths, settings_store
+
+    config_path = paths.DEFAULT_CONFIG_PATH
+    saved = config_path.read_text() if config_path.exists() else None
+    try:
+        config_path.write_text("key: [unclosed\n")
+        with caplog.at_level("WARNING", logger="snoozy_scribe.settings_store"):
+            assert settings_store.effective_config_or_empty() == {}
+            assert settings_store.effective_config_or_empty() == {}
+        assert len(caplog.records) == 1
+        config_path.write_text("{}\n")
+        assert settings_store.effective_config_or_empty() == {}
+        config_path.write_text("key: [unclosed\n")
+        with caplog.at_level("WARNING", logger="snoozy_scribe.settings_store"):
+            settings_store.effective_config_or_empty()
+        assert len(caplog.records) == 2
+    finally:
+        if saved is None:
+            config_path.unlink(missing_ok=True)
+        else:
+            config_path.write_text(saved)

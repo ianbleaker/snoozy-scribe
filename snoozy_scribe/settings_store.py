@@ -30,6 +30,9 @@ from snoozy_scribe.listeners import Listeners
 
 log = logging.getLogger(__name__)
 
+# The last config problem effective_config_or_empty() logged.
+_last_warning: str | None = None
+
 KEY = "settings"
 MERGED_SECTIONS = ("dictation", "transcript_cleanup")
 AUTO_LANGUAGE = "auto"
@@ -82,11 +85,18 @@ def base_config() -> dict:
 def effective_config_or_empty() -> dict:
     """effective_config(), or {} (logged) when config.yaml is missing or bad:
     for Settings and worker threads, which must not fail on a bad file."""
+    global _last_warning
     try:
-        return effective_config()
+        config = effective_config()
     except ConfigError as e:
-        log.warning("ignoring config: %s", e)
+        # Hot paths (model lookups, Settings refreshes) call this often: log
+        # each distinct problem once rather than on every call.
+        if str(e) != _last_warning:
+            _last_warning = str(e)
+            log.warning("ignoring config: %s", e)
         return {}
+    _last_warning = None
+    return config
 
 
 def get(key: str, section: str | None = None, default=None):
