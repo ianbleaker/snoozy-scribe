@@ -428,6 +428,7 @@ class Gateway:
             self._app,
             log_level="warning",
             timeout_graceful_shutdown=3,
+            proxy_headers=False,
             # The loopback server owns the app's lifespan (its httpx client).
             lifespan="off",
             ssl_certfile=str(cert),
@@ -453,7 +454,14 @@ class Gateway:
         sock = self._bind(models.port(), "127.0.0.1")
         self.port = sock.getsockname()[1]
         listeners = [
-            (sock, uvicorn.Config(self._app, log_level="warning", timeout_graceful_shutdown=3)),
+            # proxy_headers off: nothing fronts this server, and uvicorn would
+            # otherwise trust X-Forwarded-Proto/-For from 127.0.0.1, letting a
+            # DNS-rebinding page fake `https` past the Host check (and spoof
+            # the peer address is_remote reads).
+            (
+                sock,
+                uvicorn.Config(self._app, log_level="warning", timeout_graceful_shutdown=3, proxy_headers=False),
+            ),
         ]
         if self.lan:
             try:
