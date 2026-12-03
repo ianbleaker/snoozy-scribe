@@ -1,4 +1,4 @@
-# Audio transcription
+# Audio file transcription
 
 A local CLI tool that transcribes audio into a Markdown transcript with per-line timestamps. It takes a Craig-recorded Discord session (one audio file per speaker plus an `info.txt` manifest), a single audio file, or a folder of audio files. Several tracks are merged chronologically across speakers.
 
@@ -77,7 +77,7 @@ Config keys:
 - `timestamp_format` — `strftime()` format for each line's timestamp. Defaults to `"%H:%M:%S"`.
 - `timestamp_mode` — `"elapsed"` stamps each line with time since the start of the recording, so the first segment reads `00:00:00`; `"clock"` stamps it with the real wall-clock time it was recorded. Defaults to `"elapsed"`. Overridden by `--elapsed-timestamps` / `--clock-timestamps`.
 - `line_format` — `str.format()` template for each transcript line, with `{timestamp}`, `{speaker}`, and `{text}` placeholders. Use Markdown here to style the output, e.g. `"[{timestamp}] **{speaker}**: {text}"` to bold speaker names. Defaults to `"[{timestamp}] {speaker}: {text}"`.
-- `vocabularies` — list of vocabulary names (`settings/vocabulary/<name>.md`) audio transcription applies, merged alphabetically. A single name is also accepted. Omit it to run without a vocabulary.
+- `vocabularies` — list of vocabulary names (`settings/vocabulary/<name>.md`) audio file transcription applies, merged alphabetically. A single name is also accepted. Omit it to run without a vocabulary.
 
 
 ## LLM cleanup

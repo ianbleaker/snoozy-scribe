@@ -271,7 +271,7 @@ dictation:
 # Local LLM cleanup pass over a finished transcript (clean_transcript.py).
 # Every key is optional; the values below are the defaults. The system prompt
 # is built in; to change it, copy it to settings/prompts/transcript-cleanup.md
-# under Application Support. See docs/audio-transcription.md ("LLM cleanup").
+# under Application Support. See docs/audio-file-transcription.md ("LLM cleanup").
 transcript_cleanup:
   # mlx-lm instruct model, downloaded into the model cache. The same model as
   # dictation's cleanup_model by default, so only one download is needed.
@@ -292,7 +292,7 @@ transcript_cleanup:
 # chat, speech-to-text and text-to-speech (see docs/model-server.md). Off until
 # you turn it on, here or with Access in Settings › Model Server
 # (that choice is saved in data/dictation-state.json and overrides this). Listens on
-# this Mac only unless lan_access is on. Dictation and audio transcription
+# this Mac only unless lan_access is on. Dictation and audio file transcription
 # don't use it.
 server:
   enabled: false

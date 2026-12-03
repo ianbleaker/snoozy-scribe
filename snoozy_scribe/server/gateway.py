@@ -9,7 +9,7 @@ gateway swaps for the assigned model, or anything else, which passes through.
 The first proxied request starts the engine; responses stream back chunk by
 chunk, so SSE chat and streamed audio pass through as they arrive.
 
-Scribe's own pipelines (dictation, session transcription) sit under
+Scribe's own pipelines (dictation, audio file transcription) sit under
 `/scribe/v1` (scribe_api.py), outside the proxied tree, so they never start
 the engine.
 

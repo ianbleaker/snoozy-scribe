@@ -247,7 +247,7 @@ def required_models() -> list[str]:
     """The dictation models config.yaml needs.
 
     Dictation's Whisper and cleanup models (models.dictation_models).
-    Session-transcription models still download on first use. Needs the
+    Audio file transcription models still download on first use. Needs the
     runtime on sys.path (yaml).
     """
     from snoozy_scribe.config import ConfigError

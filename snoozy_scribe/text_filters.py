@@ -1,4 +1,4 @@
-"""Text filters shared by session transcription and dictation."""
+"""Text filters shared by audio file transcription and dictation."""
 
 from __future__ import annotations
 

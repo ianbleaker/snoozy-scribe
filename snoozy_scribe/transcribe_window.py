@@ -3,7 +3,7 @@
 Runs transcribe.py as a subprocess (snoozy_scribe.transcribe_runner),
 streaming its stdout into a log pane and its `@@PROGRESS@@` JSON events into
 a progress bar. Exposes only a subset of the CLI's flags; see
-docs/audio-transcription.md.
+docs/audio-file-transcription.md.
 
 Hosted in-process by the menu-bar app (dictate.py), or standalone by gui.py.
 Main thread only, except the reader threads, which hand everything to the

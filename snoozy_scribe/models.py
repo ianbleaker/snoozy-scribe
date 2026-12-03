@@ -1,6 +1,6 @@
 """Where models live, download progress and the disk-space check.
 
-Every model (dictation, session transcription, transcript cleanup and the
+Every model (dictation, audio file transcription, transcript cleanup and the
 model server) is downloaded into the shared Hugging Face hub cache named by
 `cache_dir()`. Copies an older version downloaded into `model_dir`
 (data/models) are still read in place until deleted in Settings › General.
@@ -37,7 +37,7 @@ assert DEFAULT_WHISPER_MODEL in (repo for _label, repo in WHISPER_CHOICES)
 
 
 def transcription_model(config: dict) -> str:
-    """Session transcription's Whisper repo for the window and Settings:
+    """Audio file transcription's Whisper repo for the window and Settings:
     `whisper_model`, else DEFAULT_WHISPER_MODEL. (transcribe.py errors
     without one instead.)"""
     return config.get("whisper_model") or DEFAULT_WHISPER_MODEL
