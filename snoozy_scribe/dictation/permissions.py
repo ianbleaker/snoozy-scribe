@@ -1,6 +1,6 @@
 """Microphone and Accessibility: status and prompts.
 
-Settings › Permissions (settings_sections/permissions.py) shows them.
+Settings › General › Permissions (settings_sections/permissions.py) shows them.
 
 No Input Monitoring: the hotkey tap is an active tap, which macOS gates on
 Accessibility. Input Monitoring only covers listen-only taps.

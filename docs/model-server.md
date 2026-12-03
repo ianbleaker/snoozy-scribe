@@ -6,7 +6,7 @@ snoozy-scribe can host local models for other apps on the same Mac: chat, speech
 
 It is off by default. Set **Access** to **This Mac only** in **Settings… › Model Server**, or set `server.enabled: true` in `settings/config.yaml` under `~/Library/Application Support/snoozy-scribe/`. The Settings choice is saved and overrides the config. That section shows the server's state (off, idle, loading…, or running with the models' approximate size) and, while models are loaded, **Unload Models**; the menu-bar status line adds "· Server on" while it runs.
 
-Turning it on only starts a small gateway. Models load on the first request (about 5-10 s) and unload after `server.idle_minutes` (default 10) with no requests, or from **Unload models**. The gateway keeps listening either way, so a client never has to start anything.
+Turning it on only starts a small gateway. Models load on the first request (about 5-10 s) and unload after `server.idle_minutes` (default 10) with no requests, or from **Unload models**. The gateway keeps listening either way, so a client never has to start anything. While a request waits on a model load, the Mac shows a "Loading … model" notice (switchable per model kind in **Settings… › General › Loading notices**), so clients needn't show their own.
 
 ### Turning endpoints off
 

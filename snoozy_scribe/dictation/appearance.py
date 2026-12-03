@@ -1,4 +1,9 @@
-"""Theme (Settings › General) and pill colours (Settings › Dictation).
+"""Theme and toast position (Settings › General) and pill colours
+(Settings › Dictation).
+
+The toast position is one of four screen corners, top right by default;
+there are no centre positions, so a toast never covers the bottom-centre
+dictation pill.
 
 Glass isn't a setting: surfaces are the system's own Liquid Glass, whose
 look follows System Settings.
@@ -19,9 +24,11 @@ from snoozy_scribe.dictation.state import load_state, update_state
 from snoozy_scribe.listeners import Listeners
 
 THEMES = ("system", "light", "dark")
+TOAST_POSITIONS = ("top_right", "top_left", "bottom_right", "bottom_left")
 COLOR_IDS = ("accent", "pink", "red", "orange", "mint", "sky", "graphite")
 DEFAULTS = {
     "theme": "system",
+    "toast_position": "top_right",
     "recording_color": "accent",
     "transcribing_color": "sky",
     "message_glow": False,
@@ -48,6 +55,8 @@ def color(color_id: str):
 def _valid(key: str, value) -> bool:
     if key == "theme":
         return value in THEMES
+    if key == "toast_position":
+        return value in TOAST_POSITIONS
     if key == "message_glow":
         return isinstance(value, bool)
     return value in COLOR_IDS

@@ -288,6 +288,23 @@ transcript_cleanup:
   # never dropped either.
   max_drop_words: 6
 
+# A toast while a model loads after being unloaded (the first request can
+# wait several seconds). One switch per model kind; the switches in
+# Settings › General › Loading notices override these.
+notifications:
+  # A chat model loading for a model-server request.
+  loading_chat: true
+  # A speech-to-text model loading for a model-server request.
+  loading_stt: true
+  # A text-to-speech model loading for a model-server request.
+  loading_tts: true
+  # The dictation models loading for a hotkey dictation, a dictation from
+  # another app, or "Fix last dictation…".
+  loading_dictation: true
+  # The dictation models preloading on wake or screen unlock, with no one
+  # waiting on them.
+  loading_preload: false
+
 # Model server: a local OpenAI-compatible API other apps on this Mac call for
 # chat, speech-to-text and text-to-speech (see docs/model-server.md). Off until
 # you turn it on, here or with Access in Settings › Model Server

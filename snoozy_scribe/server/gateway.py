@@ -9,6 +9,12 @@ gateway swaps for the assigned model, or anything else, which passes through.
 The first proxied request starts the engine; responses stream back chunk by
 chunk, so SSE chat and streamed audio pass through as they arrive.
 
+A request that will load its model (Engine.begin_model_load) holds a load
+window from before the engine starts until the upstream response headers
+arrive or the request fails. mlx_vlm loads the model before it answers a
+streaming request, so the headers mark the load's end; for a non-streaming
+one the window also covers generation. The app shows a toast for it.
+
 Scribe's own pipelines (dictation, audio file transcription) sit under
 `/scribe/v1` (scribe_api.py), outside the proxied tree, so they never start
 the engine.
@@ -119,6 +125,25 @@ def resolve_model(value: object, remote: bool) -> tuple[object, JSONResponse | N
             "the server never downloads models itself.",
         )
     return repo, None
+
+
+def load_role(endpoint: str | None, requested: object, resolved: object) -> str | None:
+    """The role whose model a proxied request loads, or None when unknown.
+
+    The endpoint's role first, else a role-name `model`, else the role the
+    resolved repo is assigned to. A repo assigned to no role and sent to a
+    generic path could land in any of mlx_vlm's model caches, so it gets
+    none.
+    """
+    if endpoint is not None:
+        return endpoint
+    if isinstance(requested, str) and requested in models.ROLES:
+        return requested
+    if isinstance(resolved, str):
+        for role in models.ROLES:
+            if models.assigned(role) == resolved:
+                return role
+    return None
 
 
 def create_app(
@@ -233,6 +258,8 @@ def create_app(
         headers = {k: v for k, v in request.headers.items() if k.lower() not in DROP_REQUEST_HEADERS}
         content_type = request.headers.get("content-type", "")
         send_kwargs: dict = {}
+        # The request's model before and after a role is swapped for its repo.
+        requested = resolved = None
 
         if content_type.startswith("multipart/form-data"):
             form = await request.form()
@@ -244,12 +271,12 @@ def create_app(
                 else:
                     files.append((key, (value.filename, await value.read(), value.content_type)))
             if "model" in data:
-                model, failure = await asyncio.to_thread(
-                    resolve_model, data["model"][0], scribe_api.is_remote(request)
-                )
+                requested = data["model"][0]
+                model, failure = await asyncio.to_thread(resolve_model, requested, scribe_api.is_remote(request))
                 if failure:
                     return failure
                 data["model"] = [model]
+                resolved = model
             # httpx writes the content type with a fresh boundary.
             headers.pop("content-type", None)
             send_kwargs = {"data": data, "files": files or None}
@@ -261,15 +288,22 @@ def create_app(
                 except ValueError:
                     payload = None
                 if isinstance(payload, dict) and "model" in payload:
-                    model, failure = await asyncio.to_thread(
-                        resolve_model, payload["model"], scribe_api.is_remote(request)
-                    )
+                    requested = payload["model"]
+                    model, failure = await asyncio.to_thread(resolve_model, requested, scribe_api.is_remote(request))
                     if failure:
                         return failure
+                    resolved = model
                     if model != payload["model"]:
                         payload["model"] = model
                         body = json.dumps(payload).encode()
             send_kwargs = {"content": body}
+
+        load: tuple[str, str] | None = None
+        if isinstance(resolved, str):
+            role = await asyncio.to_thread(load_role, endpoint, requested, resolved)
+            if role is not None and engine.begin_model_load(role, resolved):
+                load = (role, resolved)
+        load_ok = False
 
         engine.begin_request()
         finished = False
@@ -293,6 +327,7 @@ def create_app(
                 upstream = await client.send(upstream_request, stream=True)
             except httpx.HTTPError as e:
                 return error(502, "engine_unavailable", f"The model engine didn't respond: {e}")
+            load_ok = upstream.status_code < 500
 
             async def relay():
                 try:
@@ -308,6 +343,9 @@ def create_app(
             finished = True  # relay() ends the request when the stream does
             return StreamingResponse(relay(), status_code=upstream.status_code, headers=response_headers)
         finally:
+            # Every exit, cancellation included: the headers ended the load.
+            if load is not None:
+                engine.end_model_load(*load, ok=load_ok)
             if not finished:
                 engine.end_request()
 
@@ -324,14 +362,21 @@ class Gateway:
     to both.
 
     on_change(engine_state) fires from any thread when the engine starts or
-    stops; the caller marshals it to its UI thread. `dictate` is the app's
-    dictation hook for /scribe/v1/dictations (None: not hosted by the app).
+    stops; the caller marshals it to its UI thread. on_model_loading(role,
+    started) fires from any thread when a request starts or finishes loading
+    a model (Engine.begin_model_load). `dictate` is the app's dictation hook
+    for /scribe/v1/dictations (None: not hosted by the app).
     """
 
-    def __init__(self, on_change: Callable[[str], None] | None = None, dictate: Callable | None = None) -> None:
+    def __init__(
+        self,
+        on_change: Callable[[str], None] | None = None,
+        dictate: Callable | None = None,
+        on_model_loading: Callable[[str, bool], None] | None = None,
+    ) -> None:
         self.on_change = on_change
         self.dictate = dictate
-        self.engine = Engine(on_change=self._engine_changed)
+        self.engine = Engine(on_change=self._engine_changed, on_model_loading=on_model_loading)
         self.port: int | None = None
         self.lan_port: int | None = None
         self.lan = False

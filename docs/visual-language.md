@@ -6,6 +6,11 @@ The snoozy-scribe additions to the shared snoozy macOS design language (snoozy-d
 - **Dictation pill:** a glass capsule, 40 pt high, non-activating (never takes focus).
   - Recording: no text; a level bar (96 × 6, fill in the recording colour with a glow) with a level glow behind it following the voice level.
   - Transcribing: no text; a centre glow in the transcribing colour.
-  - Toasts and capture prompts: centred text (14 medium, secondary 12 for a hint such as "Esc cancels"), no glow by default.
+  - Sits bottom centre.
+- **Toasts:** messages, capture prompts and loading notices, in the same glass capsule on their own panel, so they show alongside the pill (a loading notice stays visible while you record).
+  - Centred text (14 medium, secondary 12 for a hint such as "Esc cancels"), no glow by default ("Glow on messages" applies).
+  - Position (General › Appearance › Toast position): one of four screen corners, top right by default, inset 12 pt from the visible frame. No centre positions, so a toast never covers the pill.
+  - A message lasts 2.5 s; a prompt until the next message.
+  - A loading notice ("Loading chat model…", "Loading dictation models…") stays until its load ends, with no "ready" toast after. A message or prompt covers it, and it returns when that expires.
 - **Pill colours** (Appearance section): Recording, default Accent; Transcribing, default sky (dark #8ec5ff, light #2f7fe0); Glow on messages, off by default, colour default Accent when on. Swatches: Accent, pink, red, orange, mint, sky, graphite.
 

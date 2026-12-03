@@ -7,6 +7,12 @@ dictation down. It always binds 127.0.0.1 (mlx_vlm.server defaults to
 0.0.0.0) on a free port only the gateway knows.
 
 Its output appends to "<APP_NAME> engine.log" beside the app log.
+
+mlx_vlm loads a model lazily, inside the first request that names it, and
+keeps one model per kind (text, speech to text, text to speech). The engine
+remembers each role's last-loaded repo for the current child, so the
+gateway can tell when a request will load a model and report it through
+`on_model_loading(role, started)` (the app shows a toast).
 """
 
 from __future__ import annotations
@@ -93,10 +99,16 @@ def kill_stale(pid: int) -> bool:
 
 
 class Engine:
-    """One mlx_vlm.server child. Thread-safe; on_change(state) fires from any thread."""
+    """One mlx_vlm.server child. Thread-safe; on_change(state) and
+    on_model_loading(role, started) fire from any thread."""
 
-    def __init__(self, on_change: Callable[[str], None] | None = None) -> None:
+    def __init__(
+        self,
+        on_change: Callable[[str], None] | None = None,
+        on_model_loading: Callable[[str, bool], None] | None = None,
+    ) -> None:
         self.on_change = on_change
+        self.on_model_loading = on_model_loading
         self._start_lock = threading.Lock()
         self._lock = threading.Lock()
         self._proc: subprocess.Popen | None = None
@@ -106,6 +118,10 @@ class Engine:
         self._active = 0
         self._idle_stop = threading.Event()
         self._idle_thread: threading.Thread | None = None
+        # role -> repo last loaded by the current child; (role, repo) ->
+        # requests waiting on that load. Both guarded by _lock.
+        self._loaded: dict[str, str] = {}
+        self._loading: dict[tuple[str, str], int] = {}
 
     # -- state -----------------------------------------------------------
 
@@ -149,6 +165,58 @@ class Engine:
             self._active = max(0, self._active - 1)
         self.touch()
 
+    # -- model loads -----------------------------------------------------
+
+    def begin_model_load(self, role: str, repo: str) -> bool:
+        """A request for `repo` in `role` is starting. Returns True when it
+        will load the model (so the caller must call end_model_load).
+        on_model_loading fires per role: its start when the role's first
+        load begins, its end when the role's last load ends, whatever the
+        repos."""
+        with self._lock:
+            if self._loaded.get(role) == repo:
+                return False
+            first = self._role_loads(role) == 0
+            key = (role, repo)
+            self._loading[key] = self._loading.get(key, 0) + 1
+        if first:
+            self._notify_loading(role, True)
+        return True
+
+    def end_model_load(self, role: str, repo: str, ok: bool) -> None:
+        """The request begin_model_load counted got its response (`ok`) or failed."""
+        key = (role, repo)
+        with self._lock:
+            if key not in self._loading:
+                return
+            count = self._loading[key] - 1
+            if count > 0:
+                self._loading[key] = count
+            else:
+                del self._loading[key]
+            if ok:
+                self._loaded[role] = repo
+            last = self._role_loads(role) == 0
+        if last:
+            self._notify_loading(role, False)
+
+    def _role_loads(self, role: str) -> int:
+        """Requests loading any repo for `role`. Caller holds _lock."""
+        return sum(count for (r, _repo), count in self._loading.items() if r == role)
+
+    def _forget_loaded(self) -> None:
+        # In-flight loads (_loading) still end themselves.
+        with self._lock:
+            self._loaded.clear()
+
+    def _notify_loading(self, role: str, started: bool) -> None:
+        if self.on_model_loading is None:
+            return
+        try:
+            self.on_model_loading(role, started)
+        except Exception:
+            log.exception("model server: on_model_loading failed")
+
     # -- start -----------------------------------------------------------
 
     def ensure_running(self, timeout: float = 120) -> str:
@@ -164,6 +232,7 @@ class Engine:
                 return self._base_url
             if proc is not None:
                 stop_process(proc, STOP_GRACE_SECONDS)
+                self._forget_loaded()
             self._check_memory()
             self._set_state("starting")
             try:
@@ -244,6 +313,7 @@ class Engine:
         log.warning("model server: engine pid %d exited unexpectedly (code %s)", proc.pid, code)
         self._proc = None
         self._base_url = None
+        self._forget_loaded()
         self._set_state("stopped")
 
     # -- idle unload -----------------------------------------------------
@@ -273,6 +343,7 @@ class Engine:
         proc = self._proc
         self._proc = None
         self._base_url = None
+        self._forget_loaded()
         if proc is not None:
             stop_process(proc, STOP_GRACE_SECONDS)
             log.info("model server: engine stopped")

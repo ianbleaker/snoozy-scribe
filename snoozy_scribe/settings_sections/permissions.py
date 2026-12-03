@@ -1,7 +1,9 @@
-"""Settings › Permissions: Microphone and Accessibility, with live status.
+"""Settings › General › Permissions: Microphone and Accessibility, with live
+status. GeneralSection hosts it as its last group and forwards did_show and
+did_hide.
 
 The status and prompt logic is dictation/permissions.py's; this section only
-shows it. Status is polled once a second while the section is on screen.
+shows it. Status is polled once a second while General is on screen.
 Main thread only.
 """
 
@@ -31,9 +33,6 @@ class PermissionsSection:
     (only when `can_relaunch`) once Accessibility is granted but the tap
     still hasn't come up, which is the "needs a restart" case.
     """
-
-    title = "Permissions"
-    symbol = "hand.raised"
 
     def __init__(self, tap_active, can_relaunch: bool) -> None:
         self._tap_active = tap_active
@@ -132,5 +131,5 @@ class PermissionsSection:
             window.makeKeyAndOrderFront_(None)
 
     def _relaunch_app(self) -> None:
-        log.info("relaunching from Settings › Permissions")
+        log.info("relaunching from Settings › General › Permissions")
         cocoa_ui.relaunch()

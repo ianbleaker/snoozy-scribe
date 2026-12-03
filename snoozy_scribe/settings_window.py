@@ -4,7 +4,9 @@ Sections follow the `Section` protocol. Each section's view is built once, on
 first show, and kept across switches, so a section can keep state (a running
 child process, a half-typed field) while another one is shown. `did_show()`
 and `did_hide()` bracket the time a section is on screen, including the
-window closing and reopening.
+window closing and reopening. A section's view is top-aligned at its own
+height, unless the section sets `fills_height = True`: then it is at least
+as tall as the panel, and its stretchable views take the extra height.
 
 On macOS 26+ the whole window is regular Liquid Glass, like Quick Look: the
 sidebar (the app's icon and name under the traffic lights, then the sections)
@@ -50,6 +52,10 @@ class Section(Protocol):
     def did_show(self) -> None: ...
 
     def did_hide(self) -> None: ...
+
+    # Optional: `fills_height = True` stretches the view to the panel's height.
+    # Optional: `reveal(anchor)` scrolls the part named `anchor` into view;
+    # SettingsWindow.show(title, anchor) calls it when the section has it.
 
 
 class _FlippedView(AppKit.NSView):
@@ -148,8 +154,9 @@ class SettingsWindow:
 
     # --- public --------------------------------------------------------------
 
-    def show(self, title: str | None = None) -> None:
-        """Open on the section named `title`, else the last shown, else the first."""
+    def show(self, title: str | None = None, anchor: str | None = None) -> None:
+        """Open on the section named `title`, else the last shown, else the
+        first, scrolled to its part named `anchor` (see Section)."""
         AppKit.NSApplication.sharedApplication()
         if self._window is None:
             self._build()
@@ -160,6 +167,9 @@ class SettingsWindow:
         cocoa_ui.window_opened(self)
         self._select(index)
         self._table.selectRowIndexes_byExtendingSelection_(AppKit.NSIndexSet.indexSetWithIndex_(index), False)
+        reveal = getattr(self._sections[index], "reveal", None)
+        if anchor is not None and reveal is not None:
+            reveal(anchor)
         if self._window.isMiniaturized():
             self._window.deminiaturize_(None)
         AppKit.NSApp.activateIgnoringOtherApps_(True)
@@ -324,6 +334,9 @@ class SettingsWindow:
         doc.leadingAnchor().constraintEqualToAnchor_(clip.leadingAnchor()).setActive_(True)
         doc.trailingAnchor().constraintEqualToAnchor_(clip.trailingAnchor()).setActive_(True)
         doc.topAnchor().constraintEqualToAnchor_(clip.topAnchor()).setActive_(True)
+        if getattr(self._sections[index], "fills_height", False):
+            # The margins are inside doc, so the view gets the extra height.
+            doc.heightAnchor().constraintGreaterThanOrEqualToAnchor_(clip.heightAnchor()).setActive_(True)
         scroll.setHidden_(True)
         self._content.addSubview_(scroll)
         self._views[index] = scroll

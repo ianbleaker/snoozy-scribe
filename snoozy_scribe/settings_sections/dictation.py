@@ -238,7 +238,8 @@ class DictationSection:
         group = cocoa_ui.group(
             rows,
             heading="Dictation pill",
-            help="Showing or hiding the pill takes effect after relaunch; without it, messages go to Notification Center.",
+            help="Messages appear at the toast position set in General. Showing or hiding the pill "
+            "takes effect after relaunch; without it, messages go to Notification Center.",
         )
         # The glow colour row's separator hides with it.
         self._glow_holder = self._glow_row.superview()

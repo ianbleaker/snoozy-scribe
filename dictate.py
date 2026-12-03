@@ -56,10 +56,19 @@ from snoozy_scribe.vocabulary import (
 log = logging.getLogger("dictate")
 
 # Worker queue item kinds that need the models loaded first. "load" only
-# loads them (a hotkey press, wake or unlock). "api" items (dictations from
-# other apps through the model server) load them too, but report a failure
-# to their caller.
+# loads them (a hotkey press, or wake or unlock with the payload
+# "preload"). "api" items (dictations from other apps through the model
+# server) load them too, but report a failure to their caller.
 MODEL_ITEM_KINDS = {"clip", "fix", "load"}
+# Toast text while a model loads, by kind: the model server's roles, the
+# dictation models for a dictation, and their wake/unlock preload.
+LOADING_TEXT = {
+    "chat": "Loading chat model…",
+    "stt": "Loading speech-to-text model…",
+    "tts": "Loading text-to-speech model…",
+    "dictation": "Loading dictation models…",
+    "preload": "Loading dictation models…",
+}
 # Settings changed a model: drop the loaded ones so the next item loads the new ones.
 UNLOAD_ITEM = "unload"
 # Longest dictation the model server accepts: a long clip would hold up
@@ -210,7 +219,11 @@ class DictateApp(rumps.App):
         self._status_item = rumps.MenuItem(STATUS_LABELS["idle"])
         self._history_menu = rumps.MenuItem("Recent Dictations")
         # Model server for other apps (snoozy_scribe/server/).
-        self._server = ServerController(notify=notify, dictate=self.dictate_api)
+        self._server = ServerController(
+            notify=notify, dictate=self.dictate_api, on_model_loading=self._model_loading
+        )
+        # Loading kinds whose start was shown, so each end matches its start.
+        self._loading_shown: set[str] = set()
         # Settings model downloads; one child process at a time.
         self._downloader = Downloader()
         self._dictate_item = rumps.MenuItem("Start Dictation", callback=lambda _s: self._control.put(("toggle", True)))
@@ -234,12 +247,14 @@ class DictateApp(rumps.App):
         ]
         self._rebuild_history()
         self._overlay = None
+        self._toasts = None
         if dictation.get("overlay", True):
-            from snoozy_scribe.dictation.overlay import Overlay
+            from snoozy_scribe.dictation.overlay import Overlay, Toasts
 
             self._overlay = Overlay(level=lambda: self._recorder.level, settings=self._appearance)
+            self._toasts = Toasts(settings=self._appearance)
             global _toast
-            _toast = self._overlay.show_message
+            _toast = self._toasts.show_message
         else:
             init_notifications()
         # Hotkey events -> control thread (mic); clips -> worker thread (MLX).
@@ -272,7 +287,7 @@ class DictateApp(rumps.App):
         # Terminal runs skip this: their grants belong to Python, not the app.
         if running_as_bundle() and not all_granted():
             # NSApp isn't running until app.run(), so show on the first tick.
-            self._after_menu(lambda: self._open_settings_window("Permissions"))
+            self._after_menu(lambda: self._open_settings_window("General", anchor="Permissions"))
         if running_as_bundle():
             # Services route to the bundle named by Info.plist's NSPortName.
             self._services = ServiceProvider(should_be=lambda text: self._after_menu(lambda: self._should_be(text)))
@@ -316,7 +331,7 @@ class DictateApp(rumps.App):
             elif status == "transcribing":
                 self._overlay.show_transcribing()
             else:
-                self._overlay.hide_status()
+                self._overlay.hide()
 
     def _refresh_status_item(self) -> None:
         label = STATUS_LABELS[getattr(self, "_status", "idle")]
@@ -353,16 +368,33 @@ class DictateApp(rumps.App):
 
     def _hotkey_refusal(self) -> str | None:
         if not self._tap.active:
-            return "Hotkeys need Accessibility first; see Settings… › Permissions."
+            return "Hotkeys need Accessibility first; see Settings… › General › Permissions."
         if self._mode is not None or self.title not in (TITLES["ready"], TITLES["loading"]):
             return "Wait until dictation is idle before changing a hotkey."
         return None
 
     def _show_prompt(self, text: str) -> None:
-        if self._overlay is not None:
-            self._overlay.show_prompt(text)
+        if self._toasts is not None:
+            self._toasts.show_prompt(text)
         else:
             notify(text)
+
+    def _model_loading(self, kind: str, started: bool) -> None:
+        """A model of `kind` (a LOADING_TEXT key) started or finished loading.
+        Main thread. Shows a toast for the load, or one notification when
+        the overlay is off, if its Loading notices switch is on."""
+        if started:
+            if not setting(self._config, f"loading_{kind}", "notifications"):
+                return
+            self._loading_shown.add(kind)
+            if self._toasts is not None:
+                self._toasts.show_loading(kind, LOADING_TEXT[kind])
+            else:
+                notify(LOADING_TEXT[kind])
+        elif kind in self._loading_shown:
+            self._loading_shown.discard(kind)
+            if self._toasts is not None:
+                self._toasts.end_loading(kind)
 
     # --- vocabulary capture (main thread) -------------------------------------
 
@@ -507,7 +539,7 @@ class DictateApp(rumps.App):
             self._transcribe_window = TranscribeWindow(standalone=False)
         self._transcribe_window.show()
 
-    def _open_settings_window(self, section: str | None = None) -> None:
+    def _open_settings_window(self, section: str | None = None, anchor: str | None = None) -> None:
         # Built on first open; kept, so sections keep their state.
         if self._settings_window is None:
             from snoozy_scribe.settings_sections.dictation import DictationSection
@@ -528,6 +560,9 @@ class DictateApp(rumps.App):
                         status,
                         on_check_updates=self._check_for_updates if self._updater is not None else None,
                         on_repair=(lambda: self._after_menu(self._repair)) if identity.IS_RELEASE else None,
+                        permissions=PermissionsSection(
+                            tap_active=lambda: self._tap.active, can_relaunch=running_as_bundle()
+                        ),
                     ),
                     DictationSection(
                         self._bindings, self._appearance, status, show_section=lambda name: self._settings_window.show(name)
@@ -535,10 +570,9 @@ class DictateApp(rumps.App):
                     TranscriptionSection(status),
                     VocabularySection(),
                     ModelServerSection(self._server, status),
-                    PermissionsSection(tap_active=lambda: self._tap.active, can_relaunch=running_as_bundle()),
                 ]
             )
-        self._settings_window.show(section)
+        self._settings_window.show(section, anchor)
 
     def _hotkey_dictation_on(self) -> bool:
         return hotkey_dictation_enabled(self._config)
@@ -553,7 +587,7 @@ class DictateApp(rumps.App):
     def _preload(self) -> None:
         if self._hotkey_dictation_on() and self._models == "unloaded":
             log.info("preloading models (wake or unlock)")
-            self._clips.put(("load", None, None))
+            self._clips.put(("load", "preload", None))
 
     # --- model server (main thread) ---------------------------------------
 
@@ -630,7 +664,10 @@ class DictateApp(rumps.App):
                     if self._models == "ready" and not self._recorder.recording:
                         self._unload_models()
                     continue
-                if kind in MODEL_ITEM_KINDS and not self._ensure_loaded(show_status=kind in ("load", "fix")):
+                notice = "preload" if kind == "load" and payload == "preload" else "dictation"
+                if kind in MODEL_ITEM_KINDS and not self._ensure_loaded(
+                    show_status=kind in ("load", "fix"), notice=notice
+                ):
                     continue
                 if kind == "fix":
                     self._refix(payload)
@@ -675,11 +712,13 @@ class DictateApp(rumps.App):
     def _resting_status(self) -> str:
         return "ready" if self._models == "ready" else "idle"
 
-    def _ensure_loaded(self, show_status: bool = False) -> bool:
+    def _ensure_loaded(self, show_status: bool = False, notice: str | None = None) -> bool:
         """Load the Whisper settings and the cleaner if they aren't loaded.
         Worker thread only. `show_status` shows "Loading models…" unless a
-        recording is in progress. On failure, notifies, rolls back anything
-        that did load and returns False; the next item retries."""
+        recording is in progress. `notice` ("dictation", "preload" or None)
+        is the loading toast's kind, shown while the load runs. On failure,
+        notifies, rolls back anything that did load and returns False; the
+        next item retries."""
         from snoozy_scribe.dictation import pipeline
 
         if self._models == "ready":
@@ -687,6 +726,8 @@ class DictateApp(rumps.App):
         self._models = "loading"
         if show_status and not self._recorder.recording:
             callAfter(self._set_status, "loading")
+        if notice is not None:
+            callAfter(self._model_loading, notice, True)
         try:
             self._settings = pipeline.load_settings(self._config)
             pipeline.warm_up(self._settings)
@@ -698,6 +739,9 @@ class DictateApp(rumps.App):
             self._unload_models()
             callAfter(notify, f"Couldn't load the models; see {LOG_PATH_DISPLAY}.")
             return False
+        finally:
+            if notice is not None:
+                callAfter(self._model_loading, notice, False)
         self._models = "ready"
         log.info("models ready")
         return True
@@ -735,7 +779,7 @@ class DictateApp(rumps.App):
         if not future.set_running_or_notify_cancel():
             return  # the client went away while it was queued
         try:
-            if not self._ensure_loaded():
+            if not self._ensure_loaded(notice="dictation"):
                 future.set_exception(
                     DictationUnavailable(f"The dictation models couldn't be loaded; see {LOG_PATH_DISPLAY}.")
                 )

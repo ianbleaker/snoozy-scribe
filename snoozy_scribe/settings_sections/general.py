@@ -1,5 +1,6 @@
-"""Settings › General: launch at login, theme, where models live, the
-settings folder, updates and repair.
+"""Settings › General: launch at login, theme and toast position, loading
+notices, where models live, the settings folder, updates and repair, then
+Permissions (settings_sections/permissions.py) as the last group.
 
 The downloaded-models list covers the whole shared Hugging Face cache, with
 each repo's users (dictation, transcription, the server's roles). The old
@@ -21,11 +22,14 @@ from PyObjCTools.AppHelper import callAfter
 
 from snoozy_scribe import cocoa_ui, paths, settings_store
 from snoozy_scribe import models as local_models
-from snoozy_scribe.dictation.appearance import THEMES, AppearanceSettings
+from snoozy_scribe.config import setting
+from snoozy_scribe.dictation.appearance import THEMES, TOAST_POSITIONS, AppearanceSettings
 from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
 from snoozy_scribe.login_item import login_item_enabled, set_login_item
 from snoozy_scribe.server import models
 from snoozy_scribe.server.controller import ServerController
+from snoozy_scribe.settings_sections.controls import set_on, switch
+from snoozy_scribe.settings_sections.permissions import PermissionsSection
 from snoozy_scribe.sysutil import folder_bytes
 from snoozy_scribe.settings_sections.model_picker import (
     ModelStatus,
@@ -39,6 +43,20 @@ from snoozy_scribe.settings_sections.model_picker import (
 log = logging.getLogger(__name__)
 
 THEME_LABELS = {"system": "System", "light": "Light", "dark": "Dark"}
+TOAST_POSITION_LABELS = {
+    "top_right": "Top right",
+    "top_left": "Top left",
+    "bottom_right": "Bottom right",
+    "bottom_left": "Bottom left",
+}
+# Loading-notice switches: notifications.loading_<kind> in config.yaml.
+NOTICE_LABELS = {
+    "chat": "Chat",
+    "stt": "Speech to text",
+    "tts": "Text to speech",
+    "dictation": "Dictation",
+    "preload": "Dictation preload on wake or unlock",
+}
 ROLE_LABELS = {"chat": "Server chat", "stt": "Server speech to text", "tts": "Server text to speech"}
 
 
@@ -88,8 +106,11 @@ class GeneralSection:
         *,
         on_check_updates: Callable[[], None] | None = None,
         on_repair: Callable[[], None] | None = None,
+        permissions: PermissionsSection | None = None,
     ) -> None:
         self._appearance = appearance
+        self._permissions = permissions
+        self._permissions_view = None
         self._server = server
         self._status = status
         self._downloader = status.downloader
@@ -123,10 +144,30 @@ class GeneralSection:
         t.append(theme_target)
         self._theme.setTarget_(theme_target)
         self._theme.setAction_("perform:")
+        self._toast_position = AppKit.NSPopUpButton.alloc().initWithFrame_pullsDown_(
+            AppKit.NSMakeRect(0, 0, 160, 26), False
+        )
+        self._toast_position.addItemsWithTitles_([TOAST_POSITION_LABELS[p] for p in TOAST_POSITIONS])
+        position_target = cocoa_ui.ActionTarget(
+            lambda _s: self._appearance.set(toast_position=TOAST_POSITIONS[self._toast_position.indexOfSelectedItem()])
+        )
+        t.append(position_target)
+        self._toast_position.setTarget_(position_target)
+        self._toast_position.setAction_("perform:")
         look = cocoa_ui.group(
-            [cocoa_ui.row("Theme", self._theme)],
+            [cocoa_ui.row("Theme", self._theme), cocoa_ui.row("Toast position", self._toast_position)],
             heading="Appearance",
             help="Glass follows your Mac's own settings (System Settings › Appearance and Accessibility).",
+        )
+
+        self._notices = {
+            kind: switch(lambda on, k=kind: settings_store.set_override(f"loading_{k}", on, "notifications"), t)
+            for kind in NOTICE_LABELS
+        }
+        notices = cocoa_ui.group(
+            [cocoa_ui.row(NOTICE_LABELS[kind], control) for kind, control in self._notices.items()],
+            heading="Loading notices",
+            help="Shown while a model loads after being unloaded.",
         )
 
         self._folder = cocoa_ui.label("", secondary=True)
@@ -154,7 +195,7 @@ class GeneralSection:
             help="config.yaml, vocabularies and prompt overrides.",
         )
 
-        groups = [startup, look, folder_group]
+        groups = [startup, look, notices, folder_group]
         self._cache_group = self._cache_view()
         groups.append(self._cache_group)
         self._legacy_group = self._legacy_view()
@@ -175,6 +216,9 @@ class GeneralSection:
                     help="Settings, vocabularies and models are kept.",
                 )
             )
+        if self._permissions is not None:
+            self._permissions_view = self._permissions.build()
+            groups.append(self._permissions_view)
         self._column = cocoa_ui.stack(groups, spacing=20, fill=True)
         self._refresh()
         return self._column
@@ -250,9 +294,26 @@ class GeneralSection:
         self._refresh()
         self._status.rescan()
         self._measure_legacy()
+        if self._permissions is not None:
+            self._permissions.did_show()
 
     def did_hide(self) -> None:
         self._status.remove_listener(self._status_changed)
+        if self._permissions is not None:
+            self._permissions.did_hide()
+
+    def reveal(self, anchor: str) -> None:
+        """Scroll the group named `anchor` ("Permissions") into view."""
+        if anchor == "Permissions" and self._permissions_view is not None:
+            # After the window's first layout, so the scroll view has its size.
+            callAfter(self._scroll_to, self._permissions_view)
+
+    @staticmethod
+    def _scroll_to(view) -> None:
+        window = view.window()
+        if window is not None:
+            window.layoutIfNeeded()
+        view.scrollRectToVisible_(view.bounds())
 
     def _status_changed(self) -> None:
         active = self._downloader.active_repo
@@ -283,6 +344,10 @@ class GeneralSection:
         on = login_item_enabled()
         self._login.setState_(AppKit.NSControlStateValueOn if on else AppKit.NSControlStateValueOff)
         self._theme.setSelectedSegment_(THEMES.index(self._appearance.theme))
+        self._toast_position.selectItemAtIndex_(TOAST_POSITIONS.index(self._appearance.toast_position))
+        config = settings_store.effective_config_or_empty()
+        for kind, control in self._notices.items():
+            set_on(control, bool(setting(config, f"loading_{kind}", "notifications")))
         self._refresh_folder()
 
     def _refresh_folder(self) -> None:

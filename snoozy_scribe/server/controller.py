@@ -22,11 +22,19 @@ log = logging.getLogger(__name__)
 
 class ServerController:
     """`notify(text)` reports a start failure to the user. `dictate` is the
-    app's dictation hook for /scribe/v1/dictations, passed to the Gateway."""
+    app's dictation hook for /scribe/v1/dictations, passed to the Gateway.
+    `on_model_loading(role, started)` is called on the main thread when a
+    proxied request starts or finishes loading a model."""
 
-    def __init__(self, notify: Callable[[str], None], dictate: Callable | None = None) -> None:
+    def __init__(
+        self,
+        notify: Callable[[str], None],
+        dictate: Callable | None = None,
+        on_model_loading: Callable[[str, bool], None] | None = None,
+    ) -> None:
         self._notify = notify
         self._dictate = dictate
+        self._on_model_loading = on_model_loading
         self._gateway = None
         self._listeners = Listeners()
         # Assigned models' size while the engine runs; measured off the main thread.
@@ -94,8 +102,13 @@ class ServerController:
         if self._gateway is None:
             from snoozy_scribe.server.gateway import Gateway
 
+            on_loading = self._on_model_loading
             self._gateway = Gateway(
-                on_change=lambda _state: callAfter(self._engine_changed), dictate=self._dictate
+                on_change=lambda _state: callAfter(self._engine_changed),
+                dictate=self._dictate,
+                on_model_loading=(
+                    (lambda role, started: callAfter(on_loading, role, started)) if on_loading else None
+                ),
             )
         try:
             self._gateway.start()

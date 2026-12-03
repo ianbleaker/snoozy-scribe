@@ -22,7 +22,7 @@ A menu-bar app for local push-to-talk dictation on the Mac: hold a key, speak, r
 
    You only do this once: updates open without asking.
 4. A setup window installs the app's components and downloads the speech models, with progress. Leave **Keep snoozy-scribe up to date automatically** on to get updates as they're released. When it finishes, the app restarts and ✎ appears in the menu bar.
-5. Grant the two permissions when Settings opens on its Permissions section (see [Permissions](#permissions)).
+5. Grant the two permissions when Settings opens on General's Permissions group (see [Permissions](#permissions)).
 
 Or install from Terminal, which skips the Open Anyway step: it downloads the latest release into `/Applications` and opens it, then continue from step 4. Rerun it to reinstall; settings and models are kept.
 
@@ -60,7 +60,7 @@ With the model server open to the local network, macOS may also ask once to allo
 
 The first transcription also asks once for access to your **Documents** folder, because the default `output_dir` is `~/Documents/snoozy-scribe/transcripts`. Allow it, or point `output_dir` somewhere else.
 
-Settings opens on its Permissions section at launch whenever one is missing (it's also under **Settings…** → Permissions in the ✎ menu). Each row has a button that shows the macOS prompt, or opens the right Settings pane once you've been asked, and its status turns to a green ✓ "granted" once you have. If a grant only takes effect after a restart, a Relaunch button appears.
+Settings opens on General, scrolled to its Permissions group, at launch whenever one is missing (it's also under **Settings…** → General → Permissions in the ✎ menu). Each row has a button that shows the macOS prompt, or opens the right Settings pane once you've been asked, and its status turns to a green ✓ "granted" once you have. If a grant only takes effect after a restart, a Relaunch button appears.
 
 The grants are tied to the app's signature, so they survive updates and moving the app.
 
@@ -76,7 +76,7 @@ The models (roughly 3–4 GB) load on first use and unload after `dictation.idle
 
 Rebind any of them in **Settings… › Dictation › Hotkeys**: click **Change…**, then press the key or mouse button you want (Esc cancels, ⌫ clears Add selected text). The hold key can be any modifier, an F-key or mouse button 3 and up; the others take optional modifiers plus a key or button. Foot pedals and macro pads that send F13–F19 or extra mouse buttons work too; controllers that only show up as gamepads don't. Keys that type need a modifier, and left/right click can't be bound.
 
-A glass pill near the bottom of the screen shows a glowing level meter while recording, then a soft pulsing glow while transcribing. It never takes focus, so the paste lands where you were typing. Confirmations ("Added X to my-vocabulary.md") and prompts show in the same pill at the top right, under the menu bar. If the focused field is a password field, the text is left on the clipboard instead.
+A glass pill near the bottom of the screen shows a glowing level meter while recording, then a soft pulsing glow while transcribing. It never takes focus, so the paste lands where you were typing. Confirmations ("Added X to my-vocabulary.md"), prompts and "Loading … model" notices show in a second pill, at the top right under the menu bar unless you pick another corner in Settings › General. If the focused field is a password field, the text is left on the clipboard instead.
 
 ### Menu
 
@@ -89,12 +89,11 @@ The ✎ menu holds the things you do while dictating; everything you set up live
 - **Recent Dictations ▸**: the last few results (memory only; dictated text is never written to disk). Each has "Copy cleaned" and "Copy raw", and "(fallback used)" when the cleanup model's output was rejected and the raw text was pasted instead.
 - **Transcribe Audio…** (⌘T while the menu is open) opens the transcription window.
 - **Settings…** (⌘,) opens the Settings window. Its sections:
-  - **General**: Launch at login (adds the app to System Settings → General → Login Items → Open at Login; if macOS asks for approval there, turn it on), Theme, the model folder and every downloaded model with a Delete button, the old `data/models` folder while it exists, the settings folder, and (release build) Check for Updates and Repair Installation.
+  - **General**: Launch at login (adds the app to System Settings → General → Login Items → Open at Login; if macOS asks for approval there, turn it on), Theme and where toasts appear, which models show a "Loading … model" notice while they load, the model folder and every downloaded model with a Delete button, the old `data/models` folder while it exists, the settings folder, (release build) Check for Updates and Repair Installation, and last the Permissions (see Install).
   - **Dictation**: the **Hotkey dictation** switch and bindings (see Hotkeys above; **Reset to config defaults** drops the choices made here), which vocabularies apply, dictation's own Whisper model, cleanup on or off with its model, the app-and-window context and **Edit Prompt…** (your copy of the cleanup instructions, `settings/prompts/dictation-cleanup.md`, created from the built-in prompt the first time), the pill's colours with a live preview, and when models unload.
   - **Transcription**: the Whisper model and language, vocabularies, output and drop folders, timestamps and markers, the Discord-name-to-speaker table, and the transcript cleanup model. These apply to the transcription window and to `transcribe.py`.
   - **Vocabulary**: create, rename and delete vocabularies and edit their terms (see Vocabulary below).
   - **Model Server**: Access (Off, This Mac only, or This Mac and local network, which adds the HTTPS address, API key and certificate pin with **Export…**), the server's state and **Unload Models**, the model behind each role (with Download, progress and Cancel, and **Other repo id…** for any Hugging Face model), and the memory check with **Allow loading anyway**. See [docs/model-server.md](docs/model-server.md).
-  - **Permissions**: see Install.
 
 Outside the menu, right-click selected text in any app and choose **Services › Should Be…**: the selection is what Whisper heard, you type what it should be and pick a vocabulary, and it is saved as a `Misheard as` variant of that term. If it isn't listed, turn it on in System Settings › Keyboard › Keyboard Shortcuts › Services › Text.
 

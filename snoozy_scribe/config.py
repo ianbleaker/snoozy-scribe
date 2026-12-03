@@ -21,6 +21,13 @@ DEFAULTS = {
     "save_gui_log": True,
     "dictation": {"idle_minutes": 15, "history_size": 20, "cleanup": True, "app_context": True},
     "transcript_cleanup": {"chunk_lines": 30, "min_similarity": 0.8},
+    "notifications": {
+        "loading_chat": True,
+        "loading_stt": True,
+        "loading_tts": True,
+        "loading_dictation": True,
+        "loading_preload": False,
+    },
 }
 
 
