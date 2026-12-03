@@ -328,6 +328,52 @@ def group(rows, heading: str | None = None, help: str | None = None):
     return outer
 
 
+class _Disclosure(AppKit.NSStackView):
+    """A disclosure() view; holds its toggle, content and callback."""
+
+
+def disclosure(title: str, content_view, owner_targets: list, on_toggle: Callable[[bool], None] | None = None):
+    """A disclosure triangle titled `title` above `content_view`, which stays
+    hidden (and out of the layout) until expanded. `on_toggle(expanded)` runs
+    on each click. Open or close it from code with set_expanded()."""
+    view = _Disclosure.stackViewWithViews_([])
+    view.setOrientation_(AppKit.NSUserInterfaceLayoutOrientationVertical)
+    view.setAlignment_(AppKit.NSLayoutAttributeLeading)
+    view.setSpacing_(8)
+
+    def clicked(sender):
+        # The triangle flips its own state; the title toggles the content.
+        if sender is view._title:
+            expanded = view._content.isHidden()
+        else:
+            expanded = view._toggle.state() == AppKit.NSControlStateValueOn
+        set_expanded(view, expanded)
+        if view._on_toggle is not None:
+            view._on_toggle(expanded)
+
+    toggle = AppKit.NSButton.alloc().init()
+    toggle.setBezelStyle_(AppKit.NSBezelStyleDisclosure)
+    toggle.setButtonType_(AppKit.NSButtonTypeOnOff)
+    toggle.setTitle_("")
+    toggle.setTarget_(_target(clicked, owner_targets))
+    toggle.setAction_("perform:")
+    heading = button(title, clicked, owner_targets)
+    heading.setBordered_(False)
+    heading.setFont_(AppKit.NSFont.systemFontOfSize_weight_(13, AppKit.NSFontWeightSemibold))
+    view._toggle, view._title, view._content, view._on_toggle = toggle, heading, content_view, on_toggle
+    view.addArrangedSubview_(stack([toggle, heading], vertical=False, spacing=4))
+    view.addArrangedSubview_(content_view)
+    _pin(content_view, view)
+    content_view.setHidden_(True)
+    return view
+
+
+def set_expanded(view, expanded: bool) -> None:
+    """Open or close a disclosure() view without calling its on_toggle."""
+    view._toggle.setState_(AppKit.NSControlStateValueOn if expanded else AppKit.NSControlStateValueOff)
+    view._content.setHidden_(not expanded)
+
+
 # --- modal panels ----------------------------------------------------------------
 
 
