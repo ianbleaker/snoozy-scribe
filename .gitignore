@@ -5,3 +5,4 @@ __pycache__/
 snoozy-scribe.app/
 snoozy-scribe Dev.app/
 dist/
+.pytest_cache/

@@ -73,6 +73,9 @@ fi
 # tampered or changed wheel is refused.
 echo "Installing dependencies from requirements.lock"
 .venv/bin/pip install --quiet --disable-pip-version-check --require-hashes --no-deps -r requirements.lock
+# pytest for the deterministic-logic tests in tests/ (docs/development.md);
+# not part of the app's runtime lock.
+.venv/bin/pip install --quiet --disable-pip-version-check --require-hashes --no-deps -r requirements-dev.txt
 
 # 7. ffmpeg is only needed to transcribe .ogg recordings; macOS decodes
 # every other format.
