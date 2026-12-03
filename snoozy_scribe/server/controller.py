@@ -14,7 +14,6 @@ from collections.abc import Callable
 
 from PyObjCTools.AppHelper import callAfter
 
-from snoozy_scribe.dictation.state import update_state
 from snoozy_scribe.server import models
 
 log = logging.getLogger(__name__)
@@ -114,9 +113,7 @@ class ServerController:
 
     def set_enabled(self, enabled: bool) -> None:
         """Persist the choice and start or stop (stopping runs on a thread)."""
-        saved = models.server_state()
-        saved["enabled"] = enabled
-        update_state(server=saved)
+        models.update_server_state(lambda saved: saved.update(enabled=enabled))
         if enabled:
             self.start()
         else:
@@ -125,9 +122,7 @@ class ServerController:
     def set_lan_access(self, on: bool) -> None:
         """Persist the choice; a running server restarts to rebind, which
         unloads its models and drops transcription jobs."""
-        saved = models.server_state()
-        saved["lan_access"] = on
-        update_state(server=saved)
+        models.update_server_state(lambda saved: saved.update(lan_access=on))
         if not self.running:
             self._changed()
             return

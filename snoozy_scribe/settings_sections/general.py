@@ -23,7 +23,6 @@ from snoozy_scribe import cocoa_ui, paths, settings_store
 from snoozy_scribe import models as local_models
 from snoozy_scribe.dictation.appearance import THEMES, AppearanceSettings
 from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
-from snoozy_scribe.dictation.state import update_state
 from snoozy_scribe.login_item import login_item_enabled, set_login_item
 from snoozy_scribe.server import models
 from snoozy_scribe.server.controller import ServerController
@@ -341,18 +340,19 @@ class GeneralSection:
             AppKit.NSApp.activateIgnoringOtherApps_(True)
             cocoa_ui.alert(f"Couldn't delete {short(repo)}", error)
 
-        saved = models.server_state()
-        added = saved.get("added")
-        if isinstance(added, dict):
-            for role, repos in list(added.items()):
-                if isinstance(repos, list):
-                    added[role] = [r for r in repos if r != repo]
-        assigned = saved.get("models")
-        if isinstance(assigned, dict):
-            for role in assigned_roles:
-                if repo != models.default_model(role):
-                    assigned.pop(role, None)
-        update_state(server=saved)
+        def change(saved: dict) -> None:
+            added = saved.get("added")
+            if isinstance(added, dict):
+                for role, repos in list(added.items()):
+                    if isinstance(repos, list):
+                        added[role] = [r for r in repos if r != repo]
+            assigned = saved.get("models")
+            if isinstance(assigned, dict):
+                for role in assigned_roles:
+                    if repo != models.default_model(role):
+                        assigned.pop(role, None)
+
+        models.update_server_state(change)
         self._status.forget(repo)
         self._status.rescan()
 

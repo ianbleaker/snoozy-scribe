@@ -19,7 +19,6 @@ import logging
 import AppKit
 
 from snoozy_scribe import cocoa_ui
-from snoozy_scribe.dictation.state import update_state
 from snoozy_scribe.server import models
 from snoozy_scribe.server.controller import ServerController
 from snoozy_scribe.settings_sections.model_picker import (
@@ -66,7 +65,7 @@ class ModelServerSection:
                 assigned[role] = repo
                 saved["models"] = assigned
 
-            self._save(change)
+            models.update_server_state(change)
             self._reassigned()
 
         return ModelPickerRow(
@@ -314,12 +313,6 @@ class ModelServerSection:
 
     # --- actions -------------------------------------------------------------
 
-    def _save(self, change) -> None:
-        """Apply `change(server_dict)` to the saved `server` dict, merged whole."""
-        saved = models.server_state()
-        change(saved)
-        update_state(server=saved)
-
     def _reassigned(self) -> None:
         # mlx_vlm keeps every loaded model resident: drop the old set.
         if self._server.engine_state != "stopped":
@@ -332,7 +325,7 @@ class ModelServerSection:
             assigned[role] = repo
             saved["models"] = assigned
 
-        self._save(change)
+        models.update_server_state(change)
         self._reassigned()
 
     def _reset(self, role: str) -> None:
@@ -343,7 +336,7 @@ class ModelServerSection:
                 if not assigned:
                     saved.pop("models")
 
-        self._save(change)
+        models.update_server_state(change)
         self._reassigned()
 
     def _allow_changed(self) -> None:
@@ -352,5 +345,5 @@ class ModelServerSection:
         def change(saved):
             saved["allow_over_memory"] = allowed
 
-        self._save(change)
+        models.update_server_state(change)
         self._refresh_memory()
