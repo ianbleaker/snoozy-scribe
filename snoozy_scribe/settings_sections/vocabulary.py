@@ -26,6 +26,7 @@ from snoozy_scribe.settings_sections.model_picker import set_warning, warning_li
 log = logging.getLogger(__name__)
 
 LIST_WIDTH = 170
+# The lists' minimum height; they grow to fill the panel (fills_height).
 LIST_HEIGHT = 280
 NEW_CATEGORY = "__new_category__"
 NO_CATEGORY = "__no_category__"
@@ -34,13 +35,25 @@ TERM_COLUMN = "term"
 SUMMARY_COLUMN = "summary"
 
 
+VERTICAL = AppKit.NSLayoutConstraintOrientationVertical
+
+
+def _stretch(stack) -> None:
+    """Let a stack view grow vertically, its lowest-hugging view taking the room."""
+    stack.setDistribution_(AppKit.NSStackViewDistributionFill)
+    stack.setHuggingPriority_forOrientation_(1, VERTICAL)
+    stack.setContentHuggingPriority_forOrientation_(1, VERTICAL)
+
+
 def _scroll(view, width: float | None, height: float):
+    """A bordered scroll view at least `height` tall, stretching vertically."""
     scroll = AppKit.NSScrollView.alloc().init()
     scroll.setDocumentView_(view)
     scroll.setHasVerticalScroller_(True)
     scroll.setBorderType_(AppKit.NSBezelBorder)
     scroll.setTranslatesAutoresizingMaskIntoConstraints_(False)
-    scroll.heightAnchor().constraintEqualToConstant_(height).setActive_(True)
+    scroll.heightAnchor().constraintGreaterThanOrEqualToConstant_(height).setActive_(True)
+    scroll.setContentHuggingPriority_forOrientation_(1, VERTICAL)
     if width is not None:
         scroll.widthAnchor().constraintEqualToConstant_(width).setActive_(True)
     return scroll
@@ -136,6 +149,8 @@ class _OutlineSource(AppKit.NSObject):
 class VocabularySection:
     title = "Vocabulary"
     symbol = "book"
+    # The lists grow to the panel's height (settings_window).
+    fills_height = True
 
     def __init__(self) -> None:
         self._targets: list = []
@@ -207,6 +222,11 @@ class VocabularySection:
         split = cocoa_ui.stack([left, right], vertical=False, spacing=12)
         split.setAlignment_(AppKit.NSLayoutAttributeTop)
         right.setContentHuggingPriority_forOrientation_(1, AppKit.NSLayoutConstraintOrientationHorizontal)
+        # Both sides take split's full height; their lists take the stretch.
+        for side in (left, right):
+            _stretch(side)
+            side.heightAnchor().constraintEqualToAnchor_(split.heightAnchor()).setActive_(True)
+        _stretch(split)
 
         self._warning, self._warning_text = warning_line()
         self._error = cocoa_ui.label("", secondary=True)
@@ -221,6 +241,7 @@ class VocabularySection:
         self._detail_group = cocoa_ui.group([self._detail], heading="Term")
         column_views = [split, self._warning, self._error_box, self._detail_group]
         self._column = cocoa_ui.stack(column_views, spacing=12, fill=True)
+        self._column.setDistribution_(AppKit.NSStackViewDistributionFill)
         self._reload_list()
         return self._column
 
