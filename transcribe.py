@@ -25,7 +25,7 @@ import wave
 import zipfile
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
 
@@ -41,7 +41,14 @@ from mlx_whisper.audio import HOP_LENGTH
 from mlx_whisper.tokenizer import LANGUAGES
 
 from snoozy_scribe import identity, paths, silero
-from snoozy_scribe.audio_decode import SAMPLE_RATE, av_decode_mono16k, av_open, decode_mono16k, uses_ffmpeg
+from snoozy_scribe.audio_decode import (
+    SAMPLE_RATE,
+    av_decode_mono16k,
+    decode_mono16k,
+    probe_duration,
+    recording_start,
+    uses_ffmpeg,
+)
 from snoozy_scribe.audio_input import AUDIO_EXTENSIONS, InputError, InputKind, detect_input
 from snoozy_scribe.config import DEFAULTS, ConfigError, transcription_settings
 from snoozy_scribe.settings_store import effective_config
@@ -509,77 +516,6 @@ def mark_zip_processed(zip_path: Path, input_dir: Path) -> Path:
     new_path = processed_dir / zip_path.name
     shutil.move(str(zip_path), str(new_path))
     return new_path
-
-
-def _probe_duration(audio_path: Path) -> float:
-    """Return an audio file's duration in seconds."""
-    if not uses_ffmpeg(audio_path):
-        audio_file = av_open(audio_path)
-        return audio_file.length() / audio_file.processingFormat().sampleRate()
-    cmd = [
-        "ffprobe", "-v", "error",
-        "-show_entries", "format=duration",
-        "-of", "csv=p=0",
-        str(audio_path),
-    ]
-    try:
-        out = subprocess.run(cmd, capture_output=True, check=True).stdout
-    except subprocess.CalledProcessError as e:
-        raise RuntimeError(f"failed to probe duration of {audio_path}: {e.stderr.decode()}") from e
-    return float(out.decode().strip())
-
-
-def _av_creation_time(audio_path: Path) -> datetime | None:
-    """The container's creation date from AVURLAsset's common metadata."""
-    import AVFoundation
-    import Foundation
-
-    asset = AVFoundation.AVURLAsset.URLAssetWithURL_options_(Foundation.NSURL.fileURLWithPath_(str(audio_path)), None)
-    item = asset.creationDate()
-    if item is None:
-        return None
-    date = item.dateValue()
-    if date is not None:
-        return datetime.fromtimestamp(date.timeIntervalSince1970(), tz=timezone.utc)
-    try:
-        stamp = datetime.fromisoformat(str(item.stringValue() or "").replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return stamp if stamp.tzinfo is not None else stamp.replace(tzinfo=timezone.utc)
-
-
-def _probe_creation_time(audio_path: Path) -> datetime | None:
-    """Return the container's `creation_time` tag, if it has one."""
-    if not uses_ffmpeg(audio_path):
-        return _av_creation_time(audio_path)
-    cmd = [
-        "ffprobe", "-v", "error",
-        "-show_entries", "format_tags=creation_time",
-        "-of", "csv=p=0",
-        str(audio_path),
-    ]
-    try:
-        out = subprocess.run(cmd, capture_output=True, check=True).stdout.decode().strip()
-        stamp = datetime.fromisoformat(out.replace("Z", "+00:00")) if out else None
-    except (subprocess.CalledProcessError, ValueError):
-        return None
-    if stamp is not None and stamp.tzinfo is None:
-        stamp = stamp.replace(tzinfo=timezone.utc)
-    return stamp
-
-
-def recording_start(audio_path: Path) -> datetime:
-    """Approximate when a non-Craig recording started, in local time.
-
-    Uses the container's `creation_time` tag when present; otherwise the
-    file's mtime minus its duration, since a recorder writes the file when
-    the recording ends.
-    """
-    stamp = _probe_creation_time(audio_path)
-    if stamp is None:
-        mtime = datetime.fromtimestamp(audio_path.stat().st_mtime, tz=timezone.utc)
-        stamp = mtime - timedelta(seconds=_probe_duration(audio_path))
-    return stamp.astimezone()
 
 
 def _parse_hms(value: str) -> float:
@@ -1956,7 +1892,7 @@ def transcribe_audio(
         # can differ by hours. The window may run to the end of the
         # longest one; shorter tracks are cropped to whatever part of the
         # window they cover, and dropped if they end before it starts.
-        durations = {username: _probe_duration(path) for username, path in matched.items()}
+        durations = {username: probe_duration(path) for username, path in matched.items()}
         session_duration = max(durations.values())
         if settings.test_seconds is not None:
             if settings.window_start_arg is not None:
@@ -2006,7 +1942,7 @@ def transcribe_audio(
     total_raw_s = 0.0
     total_speech_s = 0.0
     vad_total = len(matched)
-    track_durations = {username: _probe_duration(path) for username, path in matched.items()}
+    track_durations = {username: probe_duration(path) for username, path in matched.items()}
     vad_start = time.monotonic()
     with tqdm.tqdm(
         total=round(sum(track_durations.values())), unit="s", leave=False, desc="Analyzing speech"
