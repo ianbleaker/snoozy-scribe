@@ -1,5 +1,6 @@
 """Settings › General: launch at login, theme and toast position, loading
-notices, where models live, the settings folder, updates and repair.
+notices, where models live, the settings folder, updates and repair, then
+Permissions (settings_sections/permissions.py) as the last group.
 
 The downloaded-models list covers the whole shared Hugging Face cache, with
 each repo's users (dictation, transcription, the server's roles). The old
@@ -28,6 +29,7 @@ from snoozy_scribe.login_item import login_item_enabled, set_login_item
 from snoozy_scribe.server import models
 from snoozy_scribe.server.controller import ServerController
 from snoozy_scribe.settings_sections.controls import set_on, switch
+from snoozy_scribe.settings_sections.permissions import PermissionsSection
 from snoozy_scribe.sysutil import folder_bytes
 from snoozy_scribe.settings_sections.model_picker import (
     ModelStatus,
@@ -104,8 +106,11 @@ class GeneralSection:
         *,
         on_check_updates: Callable[[], None] | None = None,
         on_repair: Callable[[], None] | None = None,
+        permissions: PermissionsSection | None = None,
     ) -> None:
         self._appearance = appearance
+        self._permissions = permissions
+        self._permissions_view = None
         self._server = server
         self._status = status
         self._downloader = status.downloader
@@ -211,6 +216,9 @@ class GeneralSection:
                     help="Settings, vocabularies and models are kept.",
                 )
             )
+        if self._permissions is not None:
+            self._permissions_view = self._permissions.build()
+            groups.append(self._permissions_view)
         self._column = cocoa_ui.stack(groups, spacing=20, fill=True)
         self._refresh()
         return self._column
@@ -286,9 +294,26 @@ class GeneralSection:
         self._refresh()
         self._status.rescan()
         self._measure_legacy()
+        if self._permissions is not None:
+            self._permissions.did_show()
 
     def did_hide(self) -> None:
         self._status.remove_listener(self._status_changed)
+        if self._permissions is not None:
+            self._permissions.did_hide()
+
+    def reveal(self, anchor: str) -> None:
+        """Scroll the group named `anchor` ("Permissions") into view."""
+        if anchor == "Permissions" and self._permissions_view is not None:
+            # After the window's first layout, so the scroll view has its size.
+            callAfter(self._scroll_to, self._permissions_view)
+
+    @staticmethod
+    def _scroll_to(view) -> None:
+        window = view.window()
+        if window is not None:
+            window.layoutIfNeeded()
+        view.scrollRectToVisible_(view.bounds())
 
     def _status_changed(self) -> None:
         active = self._downloader.active_repo

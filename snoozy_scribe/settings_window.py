@@ -51,6 +51,9 @@ class Section(Protocol):
 
     def did_hide(self) -> None: ...
 
+    # Optional: `reveal(anchor)` scrolls the part named `anchor` into view;
+    # SettingsWindow.show(title, anchor) calls it when the section has it.
+
 
 class _FlippedView(AppKit.NSView):
     """A document view that lays out from the top."""
@@ -148,8 +151,9 @@ class SettingsWindow:
 
     # --- public --------------------------------------------------------------
 
-    def show(self, title: str | None = None) -> None:
-        """Open on the section named `title`, else the last shown, else the first."""
+    def show(self, title: str | None = None, anchor: str | None = None) -> None:
+        """Open on the section named `title`, else the last shown, else the
+        first, scrolled to its part named `anchor` (see Section)."""
         AppKit.NSApplication.sharedApplication()
         if self._window is None:
             self._build()
@@ -160,6 +164,9 @@ class SettingsWindow:
         cocoa_ui.window_opened(self)
         self._select(index)
         self._table.selectRowIndexes_byExtendingSelection_(AppKit.NSIndexSet.indexSetWithIndex_(index), False)
+        reveal = getattr(self._sections[index], "reveal", None)
+        if anchor is not None and reveal is not None:
+            reveal(anchor)
         if self._window.isMiniaturized():
             self._window.deminiaturize_(None)
         AppKit.NSApp.activateIgnoringOtherApps_(True)

@@ -287,7 +287,7 @@ class DictateApp(rumps.App):
         # Terminal runs skip this: their grants belong to Python, not the app.
         if running_as_bundle() and not all_granted():
             # NSApp isn't running until app.run(), so show on the first tick.
-            self._after_menu(lambda: self._open_settings_window("Permissions"))
+            self._after_menu(lambda: self._open_settings_window("General", anchor="Permissions"))
         if running_as_bundle():
             # Services route to the bundle named by Info.plist's NSPortName.
             self._services = ServiceProvider(should_be=lambda text: self._after_menu(lambda: self._should_be(text)))
@@ -368,7 +368,7 @@ class DictateApp(rumps.App):
 
     def _hotkey_refusal(self) -> str | None:
         if not self._tap.active:
-            return "Hotkeys need Accessibility first; see Settings… › Permissions."
+            return "Hotkeys need Accessibility first; see Settings… › General › Permissions."
         if self._mode is not None or self.title not in (TITLES["ready"], TITLES["loading"]):
             return "Wait until dictation is idle before changing a hotkey."
         return None
@@ -539,7 +539,7 @@ class DictateApp(rumps.App):
             self._transcribe_window = TranscribeWindow(standalone=False)
         self._transcribe_window.show()
 
-    def _open_settings_window(self, section: str | None = None) -> None:
+    def _open_settings_window(self, section: str | None = None, anchor: str | None = None) -> None:
         # Built on first open; kept, so sections keep their state.
         if self._settings_window is None:
             from snoozy_scribe.settings_sections.dictation import DictationSection
@@ -560,6 +560,9 @@ class DictateApp(rumps.App):
                         status,
                         on_check_updates=self._check_for_updates if self._updater is not None else None,
                         on_repair=(lambda: self._after_menu(self._repair)) if identity.IS_RELEASE else None,
+                        permissions=PermissionsSection(
+                            tap_active=lambda: self._tap.active, can_relaunch=running_as_bundle()
+                        ),
                     ),
                     DictationSection(
                         self._bindings, self._appearance, status, show_section=lambda name: self._settings_window.show(name)
@@ -567,10 +570,9 @@ class DictateApp(rumps.App):
                     TranscriptionSection(status),
                     VocabularySection(),
                     ModelServerSection(self._server, status),
-                    PermissionsSection(tap_active=lambda: self._tap.active, can_relaunch=running_as_bundle()),
                 ]
             )
-        self._settings_window.show(section)
+        self._settings_window.show(section, anchor)
 
     def _hotkey_dictation_on(self) -> bool:
         return hotkey_dictation_enabled(self._config)
