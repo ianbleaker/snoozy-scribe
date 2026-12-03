@@ -23,7 +23,7 @@ To test a fresh install without touching your own settings, point `SNOOZY_SCRIBE
 
 1. Check for Apple Silicon, Homebrew and the Xcode command-line tools.
 2. Create `.venv` with Homebrew's `python3.14` (`brew install python@3.14`; the lock's wheels are built for 3.14, and Apple's `/usr/bin/python3` lacks the `python3-config --embed` that `make-app.sh` needs), or recreate it if it no longer starts, isn't on 3.14, or was created at another path (its scripts, `pip` included, hold the venv's absolute path): `"$(brew --prefix)/bin/python3.14" -m venv .venv`
-3. `.venv/bin/pip install --require-hashes --no-deps -r requirements.lock`
+3. `.venv/bin/pip install --require-hashes --no-deps -r requirements.lock`, then the same for `requirements-dev.txt` (pytest, for [Tests](#tests); never shipped).
 4. Note if `ffmpeg` is missing (`brew install ffmpeg`; only `.ogg` transcription and `dictate.py --once` need it, since AVFoundation decodes every other format).
 5. Create the `snoozy-scribe Code Signing` certificate in the login keychain if `security find-identity -v -p codesigning` doesn't list it (see [Code signing](#code-signing)). If that fails, warn and carry on; the app is then signed ad-hoc.
 6. If `~/Applications/snoozy-scribe Dev.app` is missing, `make-app.sh` is newer than its `Info.plist` (a pull changed the bundle), the venv was recreated, `--rebuild-app` was passed, or the installed copy is ad-hoc signed while the certificate exists: refuse while the app is running, run `./make-app.sh`, and copy the bundle with `ditto "snoozy-scribe Dev.app" ~/Applications/"snoozy-scribe Dev.app"`. An old `~/Applications/snoozy-scribe.app` with the dev bundle ID (the name before the dev/release split) is removed after the copy; its designated requirement counts as the old one, so the grants carry over. If Launch at login was on, toggle it off and on once: the login item records the bundle's path. If the designated requirement changed (`codesign -d -r-`), or the build is ad-hoc, clear the old grants with `tccutil reset <service> local.snoozy-scribe.gui` for Microphone, ListenEvent, Accessibility and PostEvent.
@@ -83,6 +83,10 @@ The model server's dependencies (`mlx-vlm`, `mlx-audio[tts]`, with fastapi, uvic
 Jinja2 and MarkupSafe stay in the lock: transformers (pulled in by mlx-lm) needs jinja2 to render the dictation cleanup model's chat template.
 
 Then rebuild `.venv` from the lock: `rm -rf .venv && python3.14 -m venv .venv && .venv/bin/pip install --require-hashes --no-deps -r requirements.lock`. `pip check` will report that mlx-whisper requires torch and numba, which are not installed — that's expected.
+
+## Tests
+
+A narrow pytest suite in `tests/` covers deterministic logic only: the model server's browser, Host and model-path rules, and the local CA. Run it with `.venv/bin/python -m pytest -q`. The verify gate (pre-commit hook) runs it too when `.venv` exists; CI runs only the syntax check, since its Linux runner can't install the macOS lock. Tests import the app with `SNOOZY_SCRIBE_HOME` pointed at a temporary folder (`tests/conftest.py`), so they never touch your settings. UI, MLX and audio are still checked by hand: transcribe a real Craig export and dictate in the app.
 
 ## Running the model server without the app
 

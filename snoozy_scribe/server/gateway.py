@@ -32,10 +32,11 @@ from pathlib import Path
 import httpx
 import uvicorn
 from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from snoozy_scribe.server import bonjour, discovery, models, scribe_api
-from snoozy_scribe.server.errors import ScribeError
+from snoozy_scribe.server.errors import BROWSER_MESSAGE, ScribeError
 from snoozy_scribe.server.engine import Engine, EngineStartError, MemoryGuardError
 from snoozy_scribe.server.transcription_jobs import TranscriptionJobs
 
@@ -53,6 +54,10 @@ KEY_MESSAGE = (
     "This server needs an API key: send `Authorization: Bearer <key>`. The key is in "
     "Settings › Model Server, or `api_key` in server.json on the Mac running Scribe."
 )
+# Hostnames the plain-HTTP loopback listener answers to; any other Host is a
+# DNS-rebinding page (an attacker's name resolving to 127.0.0.1).
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+HOST_MESSAGE = "This server only answers requests addressed to 127.0.0.1 or localhost."
 
 
 def error(status: int, code: str, message: str) -> JSONResponse:
@@ -74,12 +79,15 @@ def disabled(endpoint: str) -> JSONResponse:
     return error(403, "endpoint_disabled", models.endpoint_disabled_message(endpoint))
 
 
-def resolve_model(value: object) -> tuple[object, JSONResponse | None]:
+def resolve_model(value: object, remote: bool) -> tuple[object, JSONResponse | None]:
     """Swap a role for its assigned model and check that model is downloaded.
 
     Returns (model to send, error response or None). A non-role value passes
     through unchanged, but if it names a Hub repo it must be cached too: the
-    gateway never lets a request trigger a download.
+    gateway never lets a request trigger a download. A local path is
+    accepted only when `remote` is false, matching scribe_api.read_input's
+    `path` rule: another device must not make the engine load this Mac's
+    folders.
     """
     if not isinstance(value, str):
         return value, None
@@ -91,7 +99,11 @@ def resolve_model(value: object) -> tuple[object, JSONResponse | None]:
             return value, error(503, "role_unassigned", f"No model is assigned to the {value!r} role.")
     else:
         repo = value
-        if "/" not in repo or Path(repo).expanduser().exists():
+        if Path(repo).expanduser().exists():
+            if remote:
+                return value, error(403, "path_not_allowed", "`model` may name a local path only from this Mac.")
+            return value, None
+        if "/" not in repo:
             return value, None
     if models.is_downloading(repo):
         return repo, error(
@@ -109,10 +121,18 @@ def resolve_model(value: object) -> tuple[object, JSONResponse | None]:
     return repo, None
 
 
-def create_app(engine: Engine, dictate: Callable | None = None, api_key: str | None = None) -> FastAPI:
+def create_app(
+    engine: Engine,
+    dictate: Callable | None = None,
+    api_key: str | None = None,
+    allowed_origins: list[str] = (),
+) -> FastAPI:
     """`dictate` is the app's dictation hook (see scribe_api.router), or None
     for the standalone dev server. `api_key` (LAN access only) is required on
-    every request while set; Gateway.set_api_key replaces it live."""
+    every request while set; Gateway.set_api_key replaces it live.
+    `allowed_origins` are the browser origins accepted outside `/scribe/`
+    (models.allowed_origins); every other request with an `Origin` is refused."""
+    origins = frozenset(origin.removesuffix("/") for origin in allowed_origins)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -138,6 +158,30 @@ def create_app(engine: Engine, dictate: Callable | None = None, api_key: str | N
             if not secrets.compare_digest(sent.encode(), f"Bearer {key}".encode()):
                 return error(401, "invalid_api_key", KEY_MESSAGE)
         return await call_next(request)
+
+    # Declared after require_key, so it wraps it and runs first.
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        # A web page can send a CORS-simple POST here without a preflight,
+        # and starting the engine is harm enough even if it can't read the
+        # reply. /scribe/ reads local files and drives dictation, so no
+        # browser may call it, allowlisted or not.
+        origin = request.headers.get("origin")
+        if origin is not None and (
+            request.url.path.startswith("/scribe/") or origin.removesuffix("/") not in origins
+        ):
+            return error(403, "browser_request", BROWSER_MESSAGE)
+        # Only the loopback listener: HTTPS (LAN) needs the key on every
+        # request, and clients reach it by names the certificate may not list.
+        if request.url.scheme == "http" and request.url.hostname not in LOOPBACK_HOSTS:
+            return error(403, "invalid_host", HOST_MESSAGE)
+        return await call_next(request)
+
+    if origins:
+        # Outermost, so preflight OPTIONS requests are answered here.
+        app.add_middleware(
+            CORSMiddleware, allow_origins=sorted(origins), allow_methods=["*"], allow_headers=["*"]
+        )
 
     @app.exception_handler(ScribeError)
     async def scribe_error(_request: Request, e: ScribeError):
@@ -200,7 +244,9 @@ def create_app(engine: Engine, dictate: Callable | None = None, api_key: str | N
                 else:
                     files.append((key, (value.filename, await value.read(), value.content_type)))
             if "model" in data:
-                model, failure = await asyncio.to_thread(resolve_model, data["model"][0])
+                model, failure = await asyncio.to_thread(
+                    resolve_model, data["model"][0], scribe_api.is_remote(request)
+                )
                 if failure:
                     return failure
                 data["model"] = [model]
@@ -215,7 +261,9 @@ def create_app(engine: Engine, dictate: Callable | None = None, api_key: str | N
                 except ValueError:
                     payload = None
                 if isinstance(payload, dict) and "model" in payload:
-                    model, failure = await asyncio.to_thread(resolve_model, payload["model"])
+                    model, failure = await asyncio.to_thread(
+                        resolve_model, payload["model"], scribe_api.is_remote(request)
+                    )
                     if failure:
                         return failure
                     if model != payload["model"]:
@@ -367,7 +415,13 @@ class Gateway:
         try:
             from snoozy_scribe.server import certificate
 
-            hosts = discovery.lan_hosts()
+            names, ips = discovery.lan_hosts()
+            # The CA can't vouch for a public address, so the certificate
+            # leaves it out; don't offer a URL for it either.
+            for ip in ips:
+                if not certificate.permitted_ip(ip):
+                    log.warning("model server: not offering %s to other devices: not a private address", ip)
+            hosts = (names, [ip for ip in ips if certificate.permitted_ip(ip)])
             cert, key = certificate.ensure(*hosts)
             self.lan_pin = certificate.pin()
         except Exception as e:
@@ -380,6 +434,7 @@ class Gateway:
             self._app,
             log_level="warning",
             timeout_graceful_shutdown=3,
+            proxy_headers=False,
             # The loopback server owns the app's lifespan (its httpx client).
             lifespan="off",
             ssl_certfile=str(cert),
@@ -396,11 +451,23 @@ class Gateway:
             return self.url
         discovery.clear_stale()
         self.lan = models.lan_access()
-        self._app = create_app(self.engine, self.dictate, models.ensure_api_key() if self.lan else None)
+        self._app = create_app(
+            self.engine,
+            self.dictate,
+            models.ensure_api_key() if self.lan else None,
+            models.allowed_origins(),
+        )
         sock = self._bind(models.port(), "127.0.0.1")
         self.port = sock.getsockname()[1]
         listeners = [
-            (sock, uvicorn.Config(self._app, log_level="warning", timeout_graceful_shutdown=3)),
+            # proxy_headers off: nothing fronts this server, and uvicorn would
+            # otherwise trust X-Forwarded-Proto/-For from 127.0.0.1, letting a
+            # DNS-rebinding page fake `https` past the Host check (and spoof
+            # the peer address is_remote reads).
+            (
+                sock,
+                uvicorn.Config(self._app, log_level="warning", timeout_graceful_shutdown=3, proxy_headers=False),
+            ),
         ]
         if self.lan:
             try:

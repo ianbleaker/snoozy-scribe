@@ -761,7 +761,8 @@ class DictateApp(rumps.App):
             log.exception("api dictation failed")
             future.set_exception(e)
             return
-        log.info("api dictation %.1fs, context=%s, fallback=%s", seconds, context, used_fallback)
+        # The app only: the window title can be an email subject or a document name.
+        log.info("api dictation %.1fs, app=%s, fallback=%s", seconds, (context or {}).get("app"), used_fallback)
         future.set_result({"raw": raw, "clean": clean, "used_fallback": used_fallback})
 
     def _refix(self, raw: str) -> None:
@@ -784,7 +785,13 @@ class DictateApp(rumps.App):
             clean, used_fallback = self._cleaner.clean(
                 raw, list(merge_vocabularies(vocabs)), context_line(context)
             )
-        log.info("dictated %.1fs into %s, fallback=%s", len(audio) / SAMPLE_RATE, context, used_fallback)
+        # The app only: the window title can be an email subject or a document name.
+        log.info(
+            "dictated %.1fs into %s, fallback=%s",
+            len(audio) / SAMPLE_RATE,
+            (context or {}).get("app"),
+            used_fallback,
+        )
         if not clean:
             return
         callAfter(self._add_history, raw, clean, used_fallback)

@@ -89,6 +89,19 @@ def port() -> int:
         return DEFAULT_PORT
 
 
+def allowed_origins() -> list[str]:
+    """config `allowed_origins`: exact browser origins (`http://localhost:3000`)
+    the gateway accepts outside `/scribe/v1`. Anything but a list of strings
+    is ignored with a warning. One trailing `/` is dropped from each entry."""
+    value = server_config().get("allowed_origins")
+    if value is None:
+        return []
+    if not isinstance(value, list) or not all(isinstance(origin, str) for origin in value):
+        log.warning("model server: ignoring allowed_origins in config.yaml: it must be a list of origins")
+        return []
+    return [origin.removesuffix("/") for origin in value]
+
+
 def lan_port() -> int:
     """The HTTPS port other devices use with LAN access on (#133): config
     `lan_port`, else the port after `port`."""

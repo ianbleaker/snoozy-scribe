@@ -24,14 +24,15 @@ from fastapi.responses import JSONResponse
 from starlette.datastructures import FormData, UploadFile
 
 from snoozy_scribe.server import models
-from snoozy_scribe.server.errors import AudioTooLong, BadAudio, DictationUnavailable, ScribeError
+from snoozy_scribe.server.errors import BROWSER_MESSAGE, AudioTooLong, BadAudio, DictationUnavailable, ScribeError
 
 
 def reject_browser(request: Request) -> None:
     # A web page can POST a CORS-simple multipart form to 127.0.0.1; native
-    # clients send no Origin.
+    # clients send no Origin. The gateway's middleware already refuses these
+    # app-wide; this stays as defence in depth.
     if request.headers.get("origin"):
-        raise ScribeError(403, "browser_request", "Browser requests aren't accepted; call the server from an app.")
+        raise ScribeError(403, "browser_request", BROWSER_MESSAGE)
 
 
 def is_remote(request: Request) -> bool:

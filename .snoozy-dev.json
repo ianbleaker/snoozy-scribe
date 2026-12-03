@@ -14,9 +14,9 @@
       }
     ],
     "stop": {
-      "command": "git ls-files -z '*.py' | xargs -0 python3 -m py_compile && git ls-files -z '*.sh' | xargs -0 -n1 sh -n",
+      "command": "git ls-files -z '*.py' | xargs -0 python3 -m py_compile && git ls-files -z '*.sh' | xargs -0 -n1 sh -n && { [ ! -x .venv/bin/python ] || .venv/bin/python -m pytest -q; }",
       "timeout": 120
     },
-    "gate": "git ls-files -z '*.py' | xargs -0 python3 -m py_compile && git ls-files -z '*.sh' | xargs -0 -n1 sh -n"
+    "gate": "git ls-files -z '*.py' | xargs -0 python3 -m py_compile && git ls-files -z '*.sh' | xargs -0 -n1 sh -n && { [ ! -x .venv/bin/python ] || .venv/bin/python -m pytest -q; }"
   }
 }
