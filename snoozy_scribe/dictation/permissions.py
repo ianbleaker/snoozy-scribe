@@ -12,6 +12,7 @@ do nothing, so the section falls back to opening System Settings.
 
 from __future__ import annotations
 
+import functools
 import logging
 
 import AppKit
@@ -23,16 +24,26 @@ from snoozy_scribe import identity
 
 log = logging.getLogger(__name__)
 
-# AVCaptureDevice straight from the system framework: the
-# pyobjc-framework-AVFoundation wrapper (plus CoreMedia and CoreAudio) would
-# only add the block signature below, which is registered by hand instead.
-objc.loadBundle("AVFoundation", {}, bundle_path="/System/Library/Frameworks/AVFoundation.framework")
-AVCaptureDevice = objc.lookUpClass("AVCaptureDevice")
-objc.registerMetaDataForSelector(
-    b"AVCaptureDevice",
-    b"requestAccessForMediaType:completionHandler:",
-    {"arguments": {3: {"callable": {"retval": {"type": b"v"}, "arguments": {0: {"type": b"^v"}, 1: {"type": b"Z"}}}}}},
-)
+
+@functools.cache
+def _capture_device():
+    """AVCaptureDevice, loaded on first use: the bundle load is most of
+    this module's import time otherwise.
+
+    It comes straight from the system framework: the
+    pyobjc-framework-AVFoundation wrapper (plus CoreMedia and CoreAudio) would
+    only add the block signature below, which is registered by hand instead.
+    """
+    objc.loadBundle("AVFoundation", {}, bundle_path="/System/Library/Frameworks/AVFoundation.framework")
+    device = objc.lookUpClass("AVCaptureDevice")
+    objc.registerMetaDataForSelector(
+        b"AVCaptureDevice",
+        b"requestAccessForMediaType:completionHandler:",
+        {"arguments": {3: {"callable": {"retval": {"type": b"v"}, "arguments": {0: {"type": b"^v"}, 1: {"type": b"Z"}}}}}},
+    )
+    return device
+
+
 MIC_MEDIA_TYPE = "soun"  # AVMediaTypeAudio
 
 PERMISSIONS = ("microphone", "accessibility")
@@ -50,7 +61,7 @@ def status(name: str) -> str:
     reports "granted" or "undetermined".
     """
     if name == "microphone":
-        value = AVCaptureDevice.authorizationStatusForMediaType_(MIC_MEDIA_TYPE)
+        value = _capture_device().authorizationStatusForMediaType_(MIC_MEDIA_TYPE)
         return {3: "granted", 0: "undetermined"}.get(value, "denied")
     if name == "accessibility":
         return "granted" if ApplicationServices.AXIsProcessTrusted() else "undetermined"
@@ -69,7 +80,7 @@ def request(name: str, on_done) -> None:
             log.info("microphone authorization: granted=%s", bool(granted))
             callAfter(on_done)
 
-        AVCaptureDevice.requestAccessForMediaType_completionHandler_(MIC_MEDIA_TYPE, handler)
+        _capture_device().requestAccessForMediaType_completionHandler_(MIC_MEDIA_TYPE, handler)
         return
     if name == "accessibility":
         ApplicationServices.AXIsProcessTrustedWithOptions({ApplicationServices.kAXTrustedCheckOptionPrompt: True})
