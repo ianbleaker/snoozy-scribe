@@ -36,6 +36,13 @@ DEFAULT_WHISPER_MODEL = "mlx-community/whisper-large-v3-turbo"
 assert DEFAULT_WHISPER_MODEL in (repo for _label, repo in WHISPER_CHOICES)
 
 
+def transcription_model(config: dict) -> str:
+    """Session transcription's Whisper repo for the window and Settings:
+    `whisper_model`, else DEFAULT_WHISPER_MODEL. (transcribe.py errors
+    without one instead.)"""
+    return config.get("whisper_model") or DEFAULT_WHISPER_MODEL
+
+
 def dictation_models(config: dict) -> tuple[str, str | None]:
     """Dictation's (Whisper repo, cleanup repo or None when cleanup is off).
 
@@ -44,7 +51,7 @@ def dictation_models(config: dict) -> tuple[str, str | None]:
     local_llm's default.
     """
     dictation = config.get("dictation") if isinstance(config.get("dictation"), dict) else {}
-    whisper = dictation.get("whisper_model") or config.get("whisper_model") or DEFAULT_WHISPER_MODEL
+    whisper = dictation.get("whisper_model") or transcription_model(config)
     if not setting(config, "cleanup", "dictation"):
         return whisper, None
     return whisper, dictation.get("cleanup_model") or DEFAULT_CLEANUP_MODEL

@@ -24,7 +24,7 @@ from PyObjCTools.AppHelper import callAfter
 from snoozy_scribe import cocoa_ui, identity, paths
 from snoozy_scribe.audio_input import AUDIO_EXTENSIONS, InputError, InputKind, detect_input
 from snoozy_scribe.config import ConfigError, transcription_settings
-from snoozy_scribe.models import DEFAULT_WHISPER_MODEL, WHISPER_CHOICES
+from snoozy_scribe.models import DEFAULT_WHISPER_MODEL, WHISPER_CHOICES, transcription_model
 from snoozy_scribe.settings_store import effective_config_or_empty
 from snoozy_scribe.transcribe_runner import TranscribeRun, build_argv, traceback_from
 
@@ -119,14 +119,15 @@ class TranscribeWindow:
 
     def _build(self) -> None:
         paths.ensure_user_dirs()
+        config = effective_config_or_empty()
         try:
-            shared = transcription_settings(effective_config_or_empty())
+            shared = transcription_settings(config)
         except ConfigError:
             shared = transcription_settings({})
         self._input_dir = shared.input_dir
         default_output_dir = shared.output_dir
         model_repos = [repo for _, repo in MODELS]
-        default_model = shared.whisper_model
+        default_model = transcription_model(config)
 
         # AppKit holds targets and delegates weakly; this keeps them alive.
         self._targets: list = []

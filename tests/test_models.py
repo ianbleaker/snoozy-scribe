@@ -27,3 +27,10 @@ def test_cleanup_off_gives_none():
 
 def test_custom_cleanup_model():
     assert dictation_models({"dictation": {"cleanup_model": "custom/llm"}})[1] == "custom/llm"
+
+
+def test_transcription_model():
+    from snoozy_scribe.models import transcription_model
+
+    assert transcription_model({"whisper_model": "a/b"}) == "a/b"
+    assert transcription_model({}) == DEFAULT_WHISPER_MODEL

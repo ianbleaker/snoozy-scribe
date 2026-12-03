@@ -102,7 +102,7 @@ class TranscriptionSection:
             self._status,
             t,
             choices=lambda: [repo for _label, repo in local_models.WHISPER_CHOICES],
-            current=lambda: settings_store.get("whisper_model") or self._whisper_default(),
+            current=lambda: local_models.transcription_model(settings_store.effective_config_or_empty()),
             default=self._whisper_default,
             has_override=lambda: _has_override("whisper_model"),
             on_pick=lambda repo: settings_store.set_override("whisper_model", repo),
@@ -123,7 +123,7 @@ class TranscriptionSection:
 
     @staticmethod
     def _whisper_default() -> str:
-        return settings_store.base_config().get("whisper_model") or local_models.DEFAULT_WHISPER_MODEL
+        return local_models.transcription_model(settings_store.base_config())
 
     def _vocab_group(self):
         def selected():
