@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from transcribe import parse_manifest, match_tracks
+from snoozy_scribe.transcription.craig import match_tracks, parse_manifest
 
 MANIFEST = """Recording abc123
 
