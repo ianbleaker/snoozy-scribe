@@ -14,14 +14,14 @@
 # certificate is never trusted anywhere, so it's looked up without -v.
 set -eu
 
-# The app's floor. clang otherwise targets the build machine's macOS, and
-# a binary's minos is the oldest macOS that will load it.
-MIN_MACOS=15.0
-export MACOSX_DEPLOYMENT_TARGET="$MIN_MACOS"
-
 PACKAGING_DIR=$(cd "$(dirname "$0")" && pwd)
 REPO_DIR=$(dirname "$PACKAGING_DIR")
+# fetch.sh sources versions.env: MIN_MACOS, PYTHON_MINOR, REPO and the inputs.
 . "$PACKAGING_DIR/fetch.sh"
+
+# The app's floor. clang otherwise targets the build machine's macOS, and
+# a binary's minos is the oldest macOS that will load it.
+export MACOSX_DEPLOYMENT_TARGET="$MIN_MACOS"
 . "$PACKAGING_DIR/codesign-cert.sh"
 
 VERSION="${1:?usage: packaging/build-release-app.sh <version> [signing identity]}"
@@ -50,7 +50,7 @@ CERT_HASH=$(signing_identity_hash "$IDENTITY")
 BUILD_NUMBER=$(git -C "$REPO_DIR" rev-list --count HEAD)
 # FEED_URL overrides the feed for a local update test, e.g.
 # FEED_URL=http://localhost:8000/appcast.xml (ATS exempts localhost).
-FEED_URL="${FEED_URL:-https://github.com/ianbleaker/snoozy-scribe/releases/latest/download/appcast.xml}"
+FEED_URL="${FEED_URL:-https://github.com/$REPO/releases/latest/download/appcast.xml}"
 
 rm -rf "$APP" "$WORK"
 mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Frameworks" "$RES/app" "$RES/bootstrap" "$WORK"
@@ -62,30 +62,30 @@ echo "Unpacking Python $PYTHON_VERSION"
 tar -xzf "$(fetch_input PYTHON)" -C "$RES"
 rm -rf "$PY_HOME"/lib/tcl* "$PY_HOME"/lib/tk* "$PY_HOME"/lib/itcl* "$PY_HOME"/lib/thread* \
     "$PY_HOME"/lib/libtcl* "$PY_HOME"/lib/libtk* \
-    "$PY_HOME"/lib/python3.14/tkinter "$PY_HOME"/lib/python3.14/idlelib \
-    "$PY_HOME"/lib/python3.14/turtledemo "$PY_HOME"/lib/python3.14/test \
-    "$PY_HOME"/lib/python3.14/lib-dynload/_tkinter.*
+    "$PY_HOME"/lib/python$PYTHON_MINOR/tkinter "$PY_HOME"/lib/python$PYTHON_MINOR/idlelib \
+    "$PY_HOME"/lib/python$PYTHON_MINOR/turtledemo "$PY_HOME"/lib/python$PYTHON_MINOR/test \
+    "$PY_HOME"/lib/python$PYTHON_MINOR/lib-dynload/_tkinter.*
 if find "$PY_HOME" -type f \( -name '*.so' -o -name '*.dylib' \) -exec otool -L {} + | grep -q 'libtcl\|libtk'; then
     echo "error: a bundled library still links Tcl/Tk" >&2
     exit 1
 fi
 # pip and ensurepip (uv installs everything), and the bin scripts that point
 # at the build machine or at removed modules.
-rm -rf "$PY_HOME"/lib/python3.14/site-packages/pip "$PY_HOME"/lib/python3.14/site-packages/pip-* \
-    "$PY_HOME"/lib/python3.14/ensurepip \
+rm -rf "$PY_HOME"/lib/python$PYTHON_MINOR/site-packages/pip "$PY_HOME"/lib/python$PYTHON_MINOR/site-packages/pip-* \
+    "$PY_HOME"/lib/python$PYTHON_MINOR/ensurepip \
     "$PY_HOME"/bin/pip* "$PY_HOME"/bin/idle* "$PY_HOME"/bin/pydoc* "$PY_HOME"/bin/*-config
 
-# The shipped bin/python3.14 is a full static interpreter (about 18 MB) that
-# duplicates libpython3.14.dylib. Replace it with CPython's own main() linked
-# to that dylib; getpath still finds lib/python3.14 from bin/../lib. uv and
+# The shipped bin/python$PYTHON_MINOR is a full static interpreter (about 18 MB) that
+# duplicates libpython$PYTHON_MINOR.dylib. Replace it with CPython's own main() linked
+# to that dylib; getpath still finds lib/python$PYTHON_MINOR from bin/../lib. uv and
 # the transcribe.py child process run it.
 cat > "$WORK/python.c" <<'EOF'
 #include <Python.h>
 int main(int argc, char **argv) { return Py_BytesMain(argc, argv); }
 EOF
-rm -f "$PY_HOME/bin/python3.14"
-clang -arch arm64 -O2 -o "$PY_HOME/bin/python3.14" "$WORK/python.c" \
-    -I "$PY_HOME/include/python3.14" -L "$PY_HOME/lib" -lpython3.14 \
+rm -f "$PY_HOME/bin/python$PYTHON_MINOR"
+clang -arch arm64 -O2 -o "$PY_HOME/bin/python$PYTHON_MINOR" "$WORK/python.c" \
+    -I "$PY_HOME/include/python$PYTHON_MINOR" -L "$PY_HOME/lib" -lpython$PYTHON_MINOR \
     -Wl,-rpath,@executable_path/../lib
 "$PYTHON" -c 'import ssl, ctypes, sqlite3' \
     || { echo "error: the python3 stub can't import the stdlib" >&2; exit 1; }
@@ -127,7 +127,7 @@ git -C "$REPO_DIR" archive HEAD dictate.py transcribe.py clean_transcript.py sno
 # files are used as they are, never rewritten.
 echo "Compiling bytecode"
 "$PYTHON" -m compileall -q -j 0 --invalidation-mode unchecked-hash \
-    "$PY_HOME/lib/python3.14" "$RES/app" "$RES/bootstrap" >/dev/null
+    "$PY_HOME/lib/python$PYTHON_MINOR" "$RES/app" "$RES/bootstrap" >/dev/null
 
 # 6. The asset catalog: the lilac accent (used when the system accent is
 # Multicolor) and the pill colours, as make-app.sh compiles them. actool
@@ -209,7 +209,7 @@ plutil -lint "$CONTENTS/Info.plist" >/dev/null
 echo "Compiling the launcher"
 clang -arch arm64 -O2 -o "$CONTENTS/MacOS/$APP_NAME" "$REPO_DIR/snoozy_scribe/launcher/snoozy-scribe.c" \
     -DRELEASE_BUILD -DLOG_PATH_SUFFIX="\"$LOG_PATH_SUFFIX\"" \
-    -I "$PY_HOME/include/python3.14" -L "$PY_HOME/lib" -lpython3.14 \
+    -I "$PY_HOME/include/python$PYTHON_MINOR" -L "$PY_HOME/lib" -lpython$PYTHON_MINOR \
     -Wl,-rpath,@executable_path/../Resources/python/lib
 
 rm -rf "$WORK"
