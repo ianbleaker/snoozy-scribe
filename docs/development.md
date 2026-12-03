@@ -86,7 +86,7 @@ Then rebuild `.venv` from the lock: `rm -rf .venv && python3.14 -m venv .venv &&
 
 ## Tests
 
-A narrow pytest suite in `tests/` covers deterministic logic only: the model server's browser, Host and model-path rules, and the local CA. Run it with `.venv/bin/python -m pytest -q`. The verify gate (pre-commit hook) runs it too when `.venv` exists; CI runs only the syntax check, since its Linux runner can't install the macOS lock. Tests import the app with `SNOOZY_SCRIBE_HOME` pointed at a temporary folder (`tests/conftest.py`), so they never touch your settings. UI, MLX and audio are still checked by hand: transcribe a real Craig export and dictate in the app.
+A narrow pytest suite in `tests/` covers deterministic logic only: the model server's browser, Host and model-path rules, the local CA, config defaults (checked against `config.example.yaml`) and loading, the dictation model rule, server settings precedence, and the small process/disk and listener helpers. Run it with `.venv/bin/python -m pytest -q`. The verify gate (pre-commit hook) runs it too when `.venv` exists; CI runs only the syntax check, since its Linux runner can't install the macOS lock. Tests import the app with `SNOOZY_SCRIBE_HOME` pointed at a temporary folder (`tests/conftest.py`), so they never touch your settings. UI, MLX and audio are still checked by hand: transcribe a real Craig export and dictate in the app.
 
 ## Running the model server without the app
 
