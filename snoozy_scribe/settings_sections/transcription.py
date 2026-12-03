@@ -3,14 +3,12 @@
 Every choice is a Settings override (settings_store) over config.yaml, which
 transcribe.py, the transcribe window and clean_transcript.py all read, so it
 applies to the CLI too. Tuning keys (VAD, mic bleed, confidence thresholds,
-filler and hallucination lists) stay in config.yaml on purpose: they are
-benchmarking knobs, and listing them here would bury the rest. Main thread
-only.
+filler and hallucination lists, format strings) sit in the collapsed Advanced
+area at the bottom (settings_sections/transcription_advanced.py), so they
+don't bury the rest. Main thread only.
 """
 
 from __future__ import annotations
-
-import subprocess
 
 import AppKit
 import Foundation
@@ -20,8 +18,9 @@ from snoozy_scribe import cocoa_ui, paths, settings_store
 from snoozy_scribe import models as local_models
 from snoozy_scribe.config import ConfigError, setting, transcription_settings
 from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
-from snoozy_scribe.settings_sections.controls import ON, NumberField, VocabularyChecklist, set_on, switch
+from snoozy_scribe.settings_sections.controls import ON, VocabularyChecklist, set_on, switch
 from snoozy_scribe.settings_sections.model_picker import ModelPickerRow, ModelStatus, set_warning, warning_line
+from snoozy_scribe.settings_sections.transcription_advanced import TranscriptionAdvanced
 
 LANGUAGES = [
     (settings_store.AUTO_LANGUAGE, "Detect automatically"),
@@ -86,10 +85,11 @@ class TranscriptionSection:
     # --- build ---------------------------------------------------------------
 
     def build(self):
+        self._advanced = TranscriptionAdvanced(self._targets)
         column = cocoa_ui.stack(
             [self._speech_group(), self._vocab_group(), self._output_group(), self._speakers_group(),
-             self._cleanup_group(), self._footer()],
-            spacing=20,
+             self._cleanup_group(), self._advanced.view],
+            spacing=cocoa_ui.SECTION_SPACING,
             fill=True,
         )
         self._refresh()
@@ -228,36 +228,16 @@ class TranscriptionSection:
             on_reset=lambda: settings_store.set_override("model", None, CLEANUP),
         )
         self._pickers.append(model)
-        self._chunk = NumberField(
-            lambda v: settings_store.set_override("chunk_lines", v, CLEANUP), t, minimum=1, maximum=200
-        )
-        self._similarity = NumberField(
-            lambda v: settings_store.set_override("min_similarity", v, CLEANUP), t, minimum=0, maximum=1, integer=False
-        )
         return cocoa_ui.group(
-            [
-                model.view,
-                cocoa_ui.row("Lines per call", self._chunk.field),
-                cocoa_ui.row("Minimum similarity", self._similarity.field),
-            ],
+            [model.view],
             heading="Transcript cleanup",
-            help="clean_transcript.py's local model pass. A rewrite less similar to the original line "
-            "than the minimum (0–1) is discarded.",
+            help="clean_transcript.py's local model pass. Its limits are under Advanced.",
         )
 
     @staticmethod
     def _cleanup_default() -> str:
         section = settings_store.base_config().get(CLEANUP)
         return (section.get("model") if isinstance(section, dict) else None) or DEFAULT_CLEANUP_MODEL
-
-    def _footer(self):
-        note = cocoa_ui.label("VAD, mic-bleed and confidence tuning live in config.yaml.", size=11, secondary=True)
-        button = cocoa_ui.button(
-            "Open config.yaml",
-            lambda _s: subprocess.run(["open", str(paths.DEFAULT_CONFIG_PATH)], check=False),
-            self._targets,
-        )
-        return cocoa_ui.row(note, button)
 
     # --- shown / hidden ------------------------------------------------------
 
@@ -303,8 +283,7 @@ class TranscriptionSection:
         blanks = [pair for pair in self._speakers if not pair[0]]
         self._speakers = [[str(k), str(v)] for k, v in speaker_map.items()] + blanks
         self._table.reloadData()
-        self._chunk.set_value(setting(config, "chunk_lines", CLEANUP))
-        self._similarity.set_value(setting(config, "min_similarity", CLEANUP))
+        self._advanced.refresh(config)
         self._refresh_models()
 
     def _refresh_models(self) -> None:
