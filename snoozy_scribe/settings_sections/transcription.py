@@ -20,7 +20,7 @@ from snoozy_scribe import cocoa_ui, paths, settings_store
 from snoozy_scribe import models as local_models
 from snoozy_scribe.config import ConfigError, setting, transcription_settings
 from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
-from snoozy_scribe.settings_sections.controls import ON, NumberField, VocabularyChecklist, set_on
+from snoozy_scribe.settings_sections.controls import ON, NumberField, VocabularyChecklist, set_on, switch
 from snoozy_scribe.settings_sections.model_picker import ModelPickerRow, ModelStatus, set_warning, warning_line
 
 LANGUAGES = [
@@ -170,11 +170,13 @@ class TranscriptionSection:
             self._checks[key] = cocoa_ui.checkbox(
                 title, lambda s, k=key: settings_store.set_override(k, s.state() == ON), t
             )
+        self._laughter = switch(lambda on: settings_store.set_override("collapse_laughter", on), t)
         rows = [
             output_row,
             input_row,
             cocoa_ui.row("Timestamps", cocoa_ui.stack([self._elapsed, self._clock], vertical=False, spacing=16)),
             *(cocoa_ui.row(box) for box in self._checks.values()),
+            cocoa_ui.row("Collapse group laughter", self._laughter),
         ]
         return cocoa_ui.group(
             rows,
@@ -295,6 +297,7 @@ class TranscriptionSection:
         set_on(self._elapsed, not clock)
         for key, box in self._checks.items():
             set_on(box, getattr(shared, key))
+        set_on(self._laughter, bool(setting(config, "collapse_laughter")))
         speaker_map = config.get("speaker_map") if isinstance(config.get("speaker_map"), dict) else {}
         # Keep rows being edited (blank ones aren't saved).
         blanks = [pair for pair in self._speakers if not pair[0]]
