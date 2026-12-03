@@ -137,3 +137,16 @@ def transcribe_clip(audio: np.ndarray, vocabs: list[dict], settings: PipelineSet
     text, _ = strip_hallucination_phrases(text, settings.hallucination_patterns)
     text = strip_inline_fillers(text, settings.inline_fillers)
     return apply_vocabulary(text, merge_vocabularies(vocabs))
+
+
+def transcribe_and_clean(
+    audio: np.ndarray, vocabs: list[dict], settings: PipelineSettings, cleaner, app_context: str | None = None
+) -> tuple[str, str, bool]:
+    """Transcribe a clip, then clean it with `cleaner` (a dictation Cleaner;
+    None skips cleanup). Returns (raw, clean, used_fallback); clean is raw
+    when cleanup is skipped or there is no text."""
+    raw = transcribe_clip(audio, vocabs, settings)
+    if cleaner is None or not raw:
+        return raw, raw, False
+    clean, used_fallback = cleaner.clean(raw, list(merge_vocabularies(vocabs)), app_context)
+    return raw, clean, used_fallback

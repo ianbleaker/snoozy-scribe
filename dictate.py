@@ -746,13 +746,13 @@ class DictateApp(rumps.App):
                     AudioTooLong(f"The clip is {seconds:.0f} s long; dictation takes up to {API_MAX_SECONDS} s.")
                 )
                 return
-            vocabs = self._vocab.current_vocabs()
-            raw = pipeline.transcribe_clip(audio, vocabs, self._settings)
-            clean, used_fallback = raw, False
-            if cleanup and self._cleaner is not None and raw:
-                clean, used_fallback = self._cleaner.clean(
-                    raw, list(merge_vocabularies(vocabs)), context_line(context)
-                )
+            raw, clean, used_fallback = pipeline.transcribe_and_clean(
+                audio,
+                self._vocab.current_vocabs(),
+                self._settings,
+                self._cleaner if cleanup else None,
+                context_line(context),
+            )
         except Exception as e:
             log.exception("api dictation failed")
             future.set_exception(e)
@@ -774,13 +774,9 @@ class DictateApp(rumps.App):
     def _process(self, audio, context: dict | None) -> None:
         from snoozy_scribe.dictation import pipeline
 
-        vocabs = self._vocab.current_vocabs()
-        raw = pipeline.transcribe_clip(audio, vocabs, self._settings)
-        clean, used_fallback = raw, False
-        if self._cleaner is not None and raw:
-            clean, used_fallback = self._cleaner.clean(
-                raw, list(merge_vocabularies(vocabs)), context_line(context)
-            )
+        raw, clean, used_fallback = pipeline.transcribe_and_clean(
+            audio, self._vocab.current_vocabs(), self._settings, self._cleaner, context_line(context)
+        )
         # The app only: the window title can be an email subject or a document name.
         log.info(
             "dictated %.1fs into %s, fallback=%s",
@@ -800,11 +796,7 @@ class DictateApp(rumps.App):
 
 def run_once(wav_path: str) -> None:
     """Run the dictation pipeline on a file with no UI, for testing."""
-    import numpy as np
-
-    from snoozy_scribe import whisper_stubs  # noqa: F401  (must precede mlx_whisper)
-    from mlx_whisper.audio import load_audio
-
+    # pipeline imports whisper_stubs before mlx_whisper.
     from snoozy_scribe.dictation import pipeline
 
     paths.ensure_user_dirs()
@@ -814,12 +806,11 @@ def run_once(wav_path: str) -> None:
         sys.exit(f"error: {e}")
     settings = pipeline.load_settings(config)
     vocabs = VocabState(notify=print).current_vocabs()
-    audio = np.array(load_audio(wav_path), dtype=np.float32)
-    raw = pipeline.transcribe_clip(audio, vocabs, settings)
-    print(f"RAW: {raw}")
+    audio = pipeline.decode_audio_file(Path(wav_path))
     cleaner = load_cleaner(config)
+    raw, clean, used_fallback = pipeline.transcribe_and_clean(audio, vocabs, settings, cleaner)
+    print(f"RAW: {raw}")
     if cleaner is not None:
-        clean, used_fallback = cleaner.clean(raw, list(merge_vocabularies(vocabs)))
         print(f"CLEAN: {clean}" + ("  (fallback used)" if used_fallback else ""))
 
 
