@@ -123,44 +123,58 @@ def enabled() -> bool:
 
 
 def port() -> int:
+    """The gateway's port: Settings choice > config.yaml > DEFAULT_PORT."""
     try:
-        return int(server_config().get("port", DEFAULT_PORT))
+        return int(server_choice("port", int, DEFAULT_PORT))
     except (TypeError, ValueError):
         return DEFAULT_PORT
 
 
-def allowed_origins() -> list[str]:
-    """config `allowed_origins`: exact browser origins (`http://localhost:3000`)
-    the gateway accepts outside `/scribe/v1`. Anything but a list of strings
-    is ignored with a warning. One trailing `/` is dropped from each entry."""
-    value = server_config().get("allowed_origins")
+def _origins(value, source: str) -> list[str]:
     if value is None:
         return []
     if not isinstance(value, list) or not all(isinstance(origin, str) for origin in value):
-        log.warning("model server: ignoring allowed_origins in config.yaml: it must be a list of origins")
+        log.warning("model server: ignoring allowed_origins in %s: it must be a list of origins", source)
         return []
     return [origin.removesuffix("/") for origin in value]
 
 
+def allowed_origins() -> list[str]:
+    """`allowed_origins` (Settings choice > config.yaml > none): exact browser
+    origins (`http://localhost:3000`) the gateway accepts outside `/scribe/v1`.
+    Anything but a list of strings is ignored with a warning. One trailing `/`
+    is dropped from each entry."""
+    return server_choice(
+        "allowed_origins",
+        lambda value: _origins(value, "Settings"),
+        [],
+        config_coerce=lambda value: _origins(value, "config.yaml"),
+    )
+
+
 def lan_port() -> int:
-    """The HTTPS port other devices use with LAN access on (#133): config
-    `lan_port`, else the port after `port`."""
+    """The HTTPS port other devices use with LAN access on (#133): `lan_port`
+    (Settings choice > config.yaml), else the port after `port`."""
     try:
-        return int(server_config().get("lan_port", port() + 1))
+        return int(server_choice("lan_port", int, port() + 1))
     except (TypeError, ValueError):
         return port() + 1
 
 
 def idle_minutes() -> float:
-    """Idle time before the engine stops. SNOOZY_SERVER_IDLE_MINUTES overrides config (testing)."""
-    for value in (os.environ.get("SNOOZY_SERVER_IDLE_MINUTES"), server_config().get("idle_minutes")):
-        if value is None:
-            continue
+    """Idle time before the engine stops: Settings choice > config.yaml >
+    DEFAULT_IDLE_MINUTES. SNOOZY_SERVER_IDLE_MINUTES overrides both (testing)."""
+    value = os.environ.get("SNOOZY_SERVER_IDLE_MINUTES")
+    if value is not None:
         try:
             return float(value)
-        except (TypeError, ValueError):
+        except ValueError:
             log.warning("model server: ignoring idle_minutes %r", value)
-    return DEFAULT_IDLE_MINUTES
+    try:
+        return float(server_choice("idle_minutes", float, DEFAULT_IDLE_MINUTES))
+    except (TypeError, ValueError):
+        log.warning("model server: ignoring an invalid idle_minutes")
+        return DEFAULT_IDLE_MINUTES
 
 
 def allow_over_memory() -> bool:
