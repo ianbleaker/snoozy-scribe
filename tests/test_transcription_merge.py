@@ -5,7 +5,8 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from transcribe import LAUGHTER_MARKER, LAUGHTER_SPEAKER, is_laughter, looks_garbled, merge_tracks
+from snoozy_scribe.transcript_format import LAUGHTER_MARKER
+from snoozy_scribe.transcription.merge import LAUGHTER_SPEAKER, is_laughter, looks_garbled, merge_tracks
 
 BASE = datetime(2000, 1, 1)
 CLEAN = (1.0, -0.2)  # compression ratio, avg logprob well inside the thresholds
