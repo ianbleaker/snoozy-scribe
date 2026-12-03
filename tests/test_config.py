@@ -1,0 +1,70 @@
+"""config.DEFAULTS, setting() and load_config errors."""
+
+from pathlib import Path
+
+import pytest
+import yaml
+
+from snoozy_scribe import config
+from snoozy_scribe.config import DEFAULTS, ConfigError, load_config, setting
+
+EXAMPLE = Path(config.__file__).parent / "defaults" / "config.example.yaml"
+
+
+def _leaves(table, prefix=()):
+    for key, value in table.items():
+        if isinstance(value, dict):
+            yield from _leaves(value, prefix + (key,))
+        else:
+            yield prefix + (key,), value
+
+
+@pytest.mark.parametrize("path,value", list(_leaves(DEFAULTS)), ids=lambda p: ".".join(p) if isinstance(p, tuple) else None)
+def test_defaults_match_example(path, value):
+    node = yaml.safe_load(EXAMPLE.read_text())
+    for key in path:
+        node = node[key]
+    assert node == value
+
+
+def test_setting_present_value_wins():
+    assert setting({"timestamp_mode": "clock"}, "timestamp_mode") == "clock"
+    assert setting({"dictation": {"history_size": 5}}, "history_size", "dictation") == 5
+
+
+def test_setting_falls_back_to_default():
+    assert setting({}, "vad_min_silence_ms") == 800
+    assert setting({"dictation": {}}, "idle_minutes", "dictation") == 15
+    assert setting({"dictation": None}, "cleanup", "dictation") is True
+
+
+def test_setting_unknown_key_raises():
+    with pytest.raises(KeyError):
+        setting({}, "no_such_key")
+    with pytest.raises(KeyError):
+        setting({}, "no_such_key", "dictation")
+
+
+def test_load_config_missing(tmp_path):
+    with pytest.raises(ConfigError, match="not found"):
+        load_config(tmp_path / "absent.yaml")
+
+
+def test_load_config_invalid_yaml(tmp_path):
+    path = tmp_path / "bad.yaml"
+    path.write_text("key: [unclosed\n")
+    with pytest.raises(ConfigError, match="not valid YAML"):
+        load_config(path)
+
+
+def test_load_config_not_a_mapping(tmp_path):
+    path = tmp_path / "list.yaml"
+    path.write_text("- a\n- b\n")
+    with pytest.raises(ConfigError, match="mapping"):
+        load_config(path)
+
+
+def test_load_config_empty_is_empty_mapping(tmp_path):
+    path = tmp_path / "empty.yaml"
+    path.write_text("")
+    assert load_config(path) == {}
