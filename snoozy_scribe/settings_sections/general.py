@@ -26,6 +26,7 @@ from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
 from snoozy_scribe.login_item import login_item_enabled, set_login_item
 from snoozy_scribe.server import models
 from snoozy_scribe.server.controller import ServerController
+from snoozy_scribe.sysutil import folder_bytes
 from snoozy_scribe.settings_sections.model_picker import (
     ModelStatus,
     fill,
@@ -53,18 +54,6 @@ def _show_in_finder(directory) -> None:
         return
     url = Foundation.NSURL.fileURLWithPath_(str(directory))
     AppKit.NSWorkspace.sharedWorkspace().activateFileViewerSelectingURLs_([url])
-
-
-def _folder_bytes(folder) -> int:
-    """Bytes under `folder` (worker thread)."""
-    total = 0
-    for f in folder.rglob("*"):
-        try:
-            if f.is_file() and not f.is_symlink():
-                total += f.stat().st_size
-        except OSError:
-            pass
-    return total
 
 
 def model_users() -> dict[str, list[str]]:
@@ -279,7 +268,7 @@ class GeneralSection:
             return
 
         def work() -> None:
-            size = _folder_bytes(local_models.legacy_model_dir())
+            size = folder_bytes(local_models.legacy_model_dir())
             callAfter(self._legacy_measured, size)
 
         threading.Thread(target=work, name="legacy-size", daemon=True).start()

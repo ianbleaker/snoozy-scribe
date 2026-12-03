@@ -21,6 +21,7 @@ import AppKit
 from snoozy_scribe import cocoa_ui
 from snoozy_scribe.server import models
 from snoozy_scribe.server.controller import ServerController
+from snoozy_scribe.sysutil import format_gb
 from snoozy_scribe.settings_sections.model_picker import (
     ModelPickerRow,
     ModelStatus,
@@ -297,7 +298,7 @@ class ModelServerSection:
                 unknown = True
         ram = scan["ram"]
         limit = ram * models.MEMORY_LIMIT
-        text = f"Assigned models: {total / 1024**3:.1f} GB of {ram / 1024**3:.0f} GB RAM (limit {limit / 1024**3:.0f} GB)"
+        text = f"Assigned models: {format_gb(total)} of {ram / 1024**3:.0f} GB RAM (limit {limit / 1024**3:.0f} GB)"
         if missing:
             text += ", incl. not downloaded"
         if unknown:

@@ -15,7 +15,6 @@ from __future__ import annotations
 import logging
 import os
 import secrets
-import subprocess
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -24,6 +23,7 @@ from snoozy_scribe import paths
 from snoozy_scribe.config import ConfigError, load_config
 from snoozy_scribe.dictation.state import load_state, update_state
 from snoozy_scribe.models import cache_complete, cache_dir, repo_folder  # noqa: F401 (re-exported)
+from snoozy_scribe.sysutil import ram_bytes  # noqa: F401 (re-exported)
 
 log = logging.getLogger(__name__)
 
@@ -269,10 +269,6 @@ def role_choices(role: str, cached_repos) -> list[str]:
     choices += [repo for repo in cached_repos if guess_role(repo) == role]
     choices += added(role)
     return list(dict.fromkeys(choices))
-
-
-def ram_bytes() -> int:
-    return int(subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True, check=True).stdout)
 
 
 def default_model(role: str) -> str:

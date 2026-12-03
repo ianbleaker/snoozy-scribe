@@ -26,6 +26,7 @@ from snoozy_scribe import cocoa_ui
 from snoozy_scribe import models as local_models
 from snoozy_scribe.server import models
 from snoozy_scribe.server.download import Downloader
+from snoozy_scribe.sysutil import format_gb
 
 log = logging.getLogger(__name__)
 
@@ -39,7 +40,7 @@ def size_text(n: int | None) -> str:
         return "size unknown"
     if n < 1024**3:
         return f"{n / 1024**2:.0f} MB"
-    return f"{n / 1024**3:.1f} GB"
+    return format_gb(n)
 
 
 def short(repo: str) -> str:

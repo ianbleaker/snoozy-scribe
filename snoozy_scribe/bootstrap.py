@@ -40,6 +40,7 @@ from collections import deque
 from pathlib import Path
 
 from snoozy_scribe import paths
+from snoozy_scribe.sysutil import folder_bytes, format_gb, pid_alive
 
 APP_DIR = Path(__file__).resolve().parent.parent  # Contents/Resources/app
 RESOURCES_DIR = APP_DIR.parent
@@ -81,10 +82,6 @@ def runtime_dir() -> Path:
     return RUNTIME_ROOT / lock_hash()
 
 
-def gigabytes(n: int) -> str:
-    return f"{n / 1000**3:.1f} GB"
-
-
 def free_bytes(path: Path) -> int:
     while not path.exists() and path != path.parent:
         path = path.parent
@@ -93,8 +90,8 @@ def free_bytes(path: Path) -> int:
 
 def disk_full_message(needed: int, free: int) -> str:
     return (
-        f"Not enough disk space: setup needs about {gigabytes(needed)} and "
-        f"{gigabytes(free)} is free. Free up some space, then Retry."
+        f"Not enough disk space: setup needs about {format_gb(needed)} and "
+        f"{format_gb(free)} is free. Free up some space, then Retry."
     )
 
 
@@ -135,20 +132,10 @@ def uv_error_text(lines: list[str]) -> str:
     return "\n".join(line for line in lines[start:] if not line.startswith("hint:"))
 
 
-def _pid_alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
-
-
 def _partial_in_use(partial: Path) -> bool:
     """True for another live launch's unfinished install (`<hash>.<pid>.partial`)."""
     pid = partial.name.removesuffix(".partial").rpartition(".")[2]
-    return pid.isdigit() and int(pid) != os.getpid() and _pid_alive(int(pid))
+    return pid.isdigit() and int(pid) != os.getpid() and pid_alive(int(pid))
 
 
 def remove_stale_partials(lock: str) -> None:
@@ -283,16 +270,6 @@ def missing_models() -> tuple[list[str], Path]:
     return [r for r in required_models() if models.local_model_path(r) is None], models.cache_dir()[0]
 
 
-def _bytes_on_disk(folder: Path) -> int:
-    """Bytes already downloaded for a repo: its hub-cache blobs, including
-    partial ones a resumed download continues from (snapshots only hold
-    symlinks to these)."""
-    blobs = folder / "blobs"
-    if not blobs.is_dir():
-        return 0
-    return sum(f.stat().st_size for f in blobs.iterdir() if f.is_file())
-
-
 def download_models(progress) -> None:
     """Download the missing dictation models with byte progress; raise SetupFailed."""
     from snoozy_scribe import models
@@ -307,7 +284,9 @@ def download_models(progress) -> None:
     except Exception as e:
         log(f"model size lookup failed: {exception_text(e)}")
         raise SetupFailed(failure_message(exception_text(e), 0, cache)) from e
-    present = {repo: _bytes_on_disk(models.repo_folder(repo)) for repo in repos}
+    # Bytes already downloaded: the hub-cache blobs, including partial ones a
+    # resumed download continues from (snapshots only hold symlinks to these).
+    present = {repo: folder_bytes(models.repo_folder(repo) / "blobs") for repo in repos}
     total = sum(sizes.values())
     remaining = max(total - sum(present.values()), 0)
     try:
@@ -322,7 +301,7 @@ def download_models(progress) -> None:
         def report(done: int, _total: int, base: int = base) -> None:
             so_far = min(base + done, total)
             progress.update(
-                f"Downloading speech models ({gigabytes(so_far)} of {gigabytes(total)})",
+                f"Downloading speech models ({format_gb(so_far)} of {format_gb(total)})",
                 so_far / total if total else None,
             )
 

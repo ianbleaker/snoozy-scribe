@@ -18,6 +18,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from snoozy_scribe import paths
+from snoozy_scribe.sysutil import stop_process
 
 PROGRESS_EVENT_PREFIX = "@@PROGRESS@@ "
 # Tail of the child's stderr kept for a failure dump; tqdm redraws land
@@ -144,12 +145,7 @@ class TranscribeRun:
         left running to receive on_exit."""
         if not self.running:
             return
-        self._proc.terminate()
-        try:
-            self._proc.wait(timeout)
-        except subprocess.TimeoutExpired:
-            self._proc.kill()
-            self._proc.wait()
+        stop_process(self._proc, timeout)
 
     def _read_output(self, proc: subprocess.Popen) -> None:
         assert proc.stdout is not None and proc.stderr is not None
