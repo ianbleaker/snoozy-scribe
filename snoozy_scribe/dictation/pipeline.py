@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import gc
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from snoozy_scribe import whisper_stubs  # noqa: F401  (must precede mlx_whisper)
@@ -12,6 +12,7 @@ from snoozy_scribe import whisper_stubs  # noqa: F401  (must precede mlx_whisper
 import mlx.core as mx
 import mlx_whisper
 import numpy as np
+from mlx_whisper.tokenizer import LANGUAGES
 from mlx_whisper.transcribe import ModelHolder
 
 from snoozy_scribe import audio_decode, silero
@@ -67,6 +68,17 @@ def load_settings(config: dict) -> PipelineSettings:
         vad_min_silence_ms=int(setting(config, "vad_min_silence_ms")),
         vad_min_speech_ms=int(setting(config, "vad_min_speech_ms")),
     )
+
+
+def with_language(settings: PipelineSettings, language: str) -> PipelineSettings:
+    """`settings` with Whisper's language overridden: `auto` detects it per
+    clip, otherwise a Whisper language code. Raises ValueError for an unknown
+    code."""
+    if language == "auto":
+        return replace(settings, language=None)
+    if language not in LANGUAGES:
+        raise ValueError(f"`language` must be `auto` or a Whisper language code such as `en` or `de`, not {language!r}.")
+    return replace(settings, language=language)
 
 
 _vad_model = None

@@ -139,6 +139,7 @@ Fields, besides `file` or `path`:
 
 - `app`, `window` (optional): the app and window title the text is for, so cleanup matches that setting's conventions. `window` is used only with `app`.
 - `cleanup` (optional): `true` (default) or `false`. `false` returns Whisper's text as `clean` too. Cleanup is also skipped when the user has `dictation.cleanup: false`.
+- `language` (optional): `auto` to have Whisper detect the language of this clip, or a Whisper language code (ISO 639-1, such as `en` or `de`) to force it. Omitted, the user's configured `language` applies. An unknown code answers 400 `bad_request`.
 
 Response:
 
