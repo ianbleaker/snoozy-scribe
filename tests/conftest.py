@@ -15,8 +15,3 @@ from snoozy_scribe import paths  # noqa: E402
 
 paths.ensure_user_dirs()
 
-
-def pytest_sessionfinish(session, exitstatus):
-    # An empty suite is not a failure for the verify gate.
-    if exitstatus == 5:
-        session.exitstatus = 0
