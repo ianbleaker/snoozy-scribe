@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from transcribe import dedup_bleed
+from snoozy_scribe.transcription.bleed import dedup_bleed
 
 TEXT = "the quick brown fox jumps over"
 SEG = (1.0, 2.5, TEXT, 1.0, -0.2)
