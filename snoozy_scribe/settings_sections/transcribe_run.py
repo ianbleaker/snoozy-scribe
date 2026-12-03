@@ -30,10 +30,12 @@ from snoozy_scribe.audio_input import AUDIO_EXTENSIONS, InputError, InputKind, d
 from snoozy_scribe.config import ConfigError, transcription_settings
 from snoozy_scribe.models import transcription_model
 from snoozy_scribe.settings_sections.controls import ON, set_on, switch
+from snoozy_scribe.settings_sections.model_picker import set_warning, warning_line
 from snoozy_scribe.settings_store import effective_config_or_empty
 from snoozy_scribe.transcribe_runner import TranscribeRun, build_argv, traceback_from
 
-PHASE_LABELS = {"vad": "Analyzing speech", "transcribe": "Transcribing"}
+# Status words are lowercase (design language, Status lines).
+PHASE_LABELS = {"vad": "analyzing speech", "transcribe": "transcribing"}
 INPUT_FILETYPES = ["zip", *(ext.lstrip(".") for ext in sorted(AUDIO_EXTENSIONS))]
 FIELD_WIDTH = 260
 TIME_WIDTH = 140
@@ -45,6 +47,10 @@ def _sized_field(placeholder: str, width: float):
     field.setTranslatesAutoresizingMaskIntoConstraints_(False)
     field.widthAnchor().constraintEqualToConstant_(width).setActive_(True)
     return field
+
+
+def _lower_first(text: str) -> str:
+    return text[:1].lower() + text[1:]
 
 
 def _shared_settings():
@@ -104,12 +110,16 @@ class TranscribeRunGroup:
         )
 
         self.detected_label = cocoa_ui.label("", secondary=True)
+        # An unusable input is an inline warning, not a detection result.
+        self._input_warning, self._input_warning_text = warning_line()
         # Input errors can be long; wrap them rather than widen the window.
-        self.detected_label.setLineBreakMode_(AppKit.NSLineBreakByWordWrapping)
-        self.detected_label.setMaximumNumberOfLines_(0)
-        self.detected_label.setContentCompressionResistancePriority_forOrientation_(
-            AppKit.NSLayoutPriorityDefaultLow, AppKit.NSLayoutConstraintOrientationHorizontal
-        )
+        for text in (self.detected_label, self._input_warning_text):
+            text.setLineBreakMode_(AppKit.NSLineBreakByWordWrapping)
+            text.setMaximumNumberOfLines_(0)
+            text.setContentCompressionResistancePriority_forOrientation_(
+                AppKit.NSLayoutPriorityDefaultLow, AppKit.NSLayoutConstraintOrientationHorizontal
+            )
+        self._detected_row = cocoa_ui.stack([self.detected_label, self._input_warning], spacing=0)
 
         self.separate_switch = switch(lambda _on: self._apply_input_rules(), t)
         self.output_entry = _sized_field("Blank = slugified title", FIELD_WIDTH)
@@ -121,7 +131,7 @@ class TranscribeRunGroup:
         form = cocoa_ui.group(
             [
                 input_row,
-                self.detected_label,
+                self._detected_row,
                 cocoa_ui.row("Transcribe each file separately", self.separate_switch),
                 cocoa_ui.row("Output name", self.output_entry),
                 cocoa_ui.row("Time window", self.start_entry, cocoa_ui.label("to"), self.end_entry),
@@ -134,7 +144,7 @@ class TranscribeRunGroup:
         )
         # The Detected row shows only once there's something to report; hide
         # its separator with it.
-        holder = self.detected_label.superview()
+        holder = self._detected_row.superview()
         siblings = list(holder.superview().arrangedSubviews())
         self._detected_views = [holder, siblings[siblings.index(holder) - 1]]
 
@@ -142,9 +152,7 @@ class TranscribeRunGroup:
         self.cancel_button = cocoa_ui.button("Cancel", lambda _s: self._cancel(), t)
         self.open_transcript_button = cocoa_ui.button("Open transcript", lambda _s: self._open_transcript(), t)
         self.open_folder_button = cocoa_ui.button("Open folder", lambda _s: self._open_folder(), t)
-        buttons = cocoa_ui.row(
-            "", self.start_button, self.cancel_button, self.open_transcript_button, self.open_folder_button
-        )
+        buttons = cocoa_ui.row("", self.start_button, self.open_transcript_button, self.open_folder_button)
 
         self.progress_bar = AppKit.NSProgressIndicator.alloc().init()
         self.progress_bar.setStyle_(AppKit.NSProgressIndicatorStyleBar)
@@ -152,7 +160,11 @@ class TranscribeRunGroup:
         self.progress_bar.setMinValue_(0)
         self.progress_bar.setMaxValue_(100)
         self.progress_bar.setDoubleValue_(0)
-        self.status_label = cocoa_ui.label("Idle", secondary=True)
+        self.progress_bar.setContentHuggingPriority_forOrientation_(1, AppKit.NSLayoutConstraintOrientationHorizontal)
+        # Cancel sits beside the bar it stops (design language, Progress).
+        progress_row = cocoa_ui.stack([self.progress_bar, self.cancel_button], vertical=False, spacing=8)
+        self.status_label = cocoa_ui.label("idle", secondary=True)
+        self.status_label.setFont_(AppKit.NSFont.monospacedDigitSystemFontOfSize_weight_(13, AppKit.NSFontWeightRegular))
         self.elapsed_label = cocoa_ui.label("", secondary=True)
         self.elapsed_label.setFont_(AppKit.NSFont.monospacedDigitSystemFontOfSize_weight_(13, AppKit.NSFontWeightRegular))
         status_row = cocoa_ui.row(self.status_label, self.elapsed_label)
@@ -171,7 +183,7 @@ class TranscribeRunGroup:
         self.log.setFont_(self._log_font)
         self._log = cocoa_ui.disclosure("Log", cocoa_ui.scroll_view(self.log, min_height=LOG_MIN_HEIGHT), t)
 
-        return cocoa_ui.stack([form, buttons, self.progress_bar, status_row, self._log], spacing=8, fill=True)
+        return cocoa_ui.stack([form, buttons, progress_row, status_row, self._log], spacing=8, fill=True)
 
     # --- form state ----------------------------------------------------------
 
@@ -204,13 +216,12 @@ class TranscribeRunGroup:
     def _refresh_detected(self) -> None:
         path = self._input_path()
         self._input_kind = None
-        if path is None:
-            text = ""
-        else:
+        text = error = ""
+        if path is not None:
             try:
                 detected = detect_input(path)
             except InputError as e:
-                text = str(e)
+                error = str(e)
             else:
                 self._input_kind = detected.kind
                 text = {
@@ -220,8 +231,10 @@ class TranscribeRunGroup:
                     InputKind.LOOSE_FOLDER: f"Folder: {len(detected.audio_files)} audio files",
                 }[detected.kind]
         self.detected_label.setStringValue_(f"Detected: {text}" if text else "")
+        self.detected_label.setHidden_(not text)
+        set_warning(self._input_warning, self._input_warning_text, error or None)
         for view in self._detected_views:
-            view.setHidden_(not text)
+            view.setHidden_(not (text or error))
         self._apply_input_rules()
 
     def _separate(self) -> bool:
@@ -251,9 +264,9 @@ class TranscribeRunGroup:
         self.open_transcript_button.setEnabled_(False)
         self.open_folder_button.setEnabled_(False)
         self.progress_bar.setDoubleValue_(0)
-        self.status_label.setStringValue_("Starting…")
+        self.status_label.setStringValue_("starting…")
 
-    def _set_done(self, status: str = "Done") -> None:
+    def _set_done(self, status: str = "done") -> None:
         self._set_form_enabled(True)
         self.cancel_button.setEnabled_(False)
         # A batch has no single transcript to open.
@@ -341,7 +354,7 @@ class TranscribeRunGroup:
             track = f" ({event['track']})" if event.get("track") else ""
             self.status_label.setStringValue_(f"{PHASE_LABELS[phase]} — {pct:.0f}%{track}")
         elif phase == "step":
-            self.status_label.setStringValue_(f"{event['label']}…")
+            self.status_label.setStringValue_(f"{_lower_first(event['label'])}…")
         elif phase == "done":
             self._result = event
             self._output_path = Path(event["output_path"]) if event.get("output_path") else None
@@ -357,7 +370,7 @@ class TranscribeRunGroup:
         self._proc = None
         if self._cancelling:
             self._log_append("Cancelled")
-            self.status_label.setStringValue_("Cancelled")
+            self.status_label.setStringValue_("cancelled")
             self._set_idle()
         elif self._result is not None and self._result["phase"] == "done":
             failed = self._result.get("failed", [])
@@ -366,12 +379,12 @@ class TranscribeRunGroup:
             if self._save_log_on_done:
                 self._save_log()
             total = len(self._result.get("output_paths", [])) + len(failed)
-            self._set_done(f"Done — {len(failed)} of {total} failed" if failed else "Done")
+            self._set_done(f"done — {len(failed)} of {total} failed" if failed else "done")
         else:
             if self._result is None:
                 self._log_append(f"transcribe.py exited with code {returncode}", "error")
             self._log_traceback(stderr_tail)
-            self.status_label.setStringValue_("Failed")
+            self.status_label.setStringValue_("failed")
             self._set_idle()
 
     def _log_traceback(self, stderr_tail: list[str]) -> None:
@@ -397,7 +410,7 @@ class TranscribeRunGroup:
         if self._proc is not None:
             self._cancelling = True
             self.cancel_button.setEnabled_(False)
-            self.status_label.setStringValue_("Cancelling…")
+            self.status_label.setStringValue_("cancelling…")
             # The reader thread waits for the exit and reports it via
             # callAfter, so the UI never blocks on the child shutting down.
             self._proc.terminate()
