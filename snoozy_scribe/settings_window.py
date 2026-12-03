@@ -366,15 +366,22 @@ class SettingsWindow:
         self._showing = True
         self._sections[index].did_show()
 
+    def _end_editing(self) -> None:
+        """Commit a field being edited (a number or list field saves when
+        editing ends) before its section hides or the window closes."""
+        self._window.makeFirstResponder_(None)
+
     def _hide_current(self) -> None:
         if self._current is None:
             return
+        self._end_editing()
         self._views[self._current].setHidden_(True)
         if self._showing:
             self._showing = False
             self._sections[self._current].did_hide()
 
     def _will_close(self) -> None:
+        self._end_editing()
         if self._current is not None and self._showing:
             self._showing = False
             self._sections[self._current].did_hide()
