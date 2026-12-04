@@ -13,7 +13,8 @@ argument rather than a constant so it shows in the command line, where
 `pgrep -f mlx_vlm.server` and the stale-engine check look for it.
 
 Only the standard library is imported before mlx_vlm, so the watchdog is
-running before the slow model-server import.
+running before the slow model-server import. engine_patches then fixes
+mlx_vlm.server in place (see that module) before the server starts.
 """
 
 from __future__ import annotations
@@ -43,6 +44,9 @@ def main() -> None:
 
     use_system_trust_store()
     threading.Thread(target=_watch, args=(parent,), name="engine-watchdog", daemon=True).start()
+    from snoozy_scribe.server import engine_patches
+
+    engine_patches.apply()
     sys.argv = [module, *sys.argv[3:]]
     runpy.run_module(module, run_name="__main__", alter_sys=True)
 
