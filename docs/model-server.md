@@ -105,7 +105,7 @@ Served by Scribe itself, without loading any model:
 Everything else under `/v1/` goes to the engine (`mlx_vlm.server`), after the role is swapped for its model. The first such request loads the models, so allow for it in your timeout:
 
 - `POST /v1/chat/completions`, JSON, OpenAI shape. `"stream": true` returns server-sent events, passed through as the engine produces them.
-- `POST /v1/audio/transcriptions`, multipart: `file`, `model=stt`, plus the usual OpenAI fields. Returns `{"text": …}`.
+- `POST /v1/audio/transcriptions`, multipart: `file`, `model=stt`, plus the usual OpenAI fields. Returns `{"text": …}`. Whisper's output comes back as is: no vocabulary, filters or cleanup, unlike `/scribe/v1/dictations`. So this is the endpoint for keeping what the speaker actually said, grammar mistakes included (a language tutor, say); in testing it kept more of a learner's mistakes than the dictation path. `prompt` is passed to Whisper as text that came before the clip, which it continues rather than obeys: it steers style (punctuation, casing) and the spelling of names, not grammar, and an instruction in it does nothing.
 - `POST /v1/audio/speech`, JSON: `{"model": "tts", "input": …, "voice": "de_female", "response_format": "wav"}`. Returns audio bytes.
 
 ```sh
@@ -113,6 +113,8 @@ URL=$(python3 -c 'import json,os; print(json.load(open(os.path.expanduser("~/Lib
 curl -N "$URL/v1/chat/completions" -H 'content-type: application/json' \
   -d '{"model": "chat", "stream": true, "messages": [{"role": "user", "content": "Hallo!"}]}'
 curl "$URL/v1/audio/transcriptions" -F model=stt -F file=@clip.wav
+curl "$URL/v1/audio/transcriptions" -F model=stt -F language=de \
+  -F 'prompt=Gestern hat Frau Okonkwo mit Herrn Brandtner telefoniert.' -F file=@clip.wav
 # With LAN access on, add the key to every request:
 KEY=$(python3 -c 'import json,os; print(json.load(open(os.path.expanduser("~/Library/Application Support/snoozy-scribe/server.json")))["api_key"])')
 curl "$URL/v1/models" -H "Authorization: Bearer $KEY"
