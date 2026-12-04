@@ -79,6 +79,10 @@ class _Swatch(AppKit.NSView):
     def mouseDown_(self, _event):
         self._on_pick(self._color_id)
 
+    def mouseDownCanMoveWindow(self):
+        # The Settings window moves by its background; a click here picks.
+        return False
+
     def acceptsFirstMouse_(self, _event):
         return True
 

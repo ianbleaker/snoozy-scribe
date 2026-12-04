@@ -262,6 +262,10 @@ class SettingsWindow:
         window.setOpaque_(False)
         window.setBackgroundColor_(AppKit.NSColor.clearColor())
         window.setHasShadow_(True)
+        # Like Wordsmith's glass Settings window. Without it the window slips
+        # sideways from the cursor when dragged by the titlebar between a
+        # Retina and a non-Retina display (#150).
+        window.setMovableByWindowBackground_(True)
         # The header names the app; the title stays for the Window menu.
         window.setTitleVisibility_(AppKit.NSWindowTitleHidden)
         self._table.setBackgroundColor_(AppKit.NSColor.clearColor())
