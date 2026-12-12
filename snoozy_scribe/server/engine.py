@@ -39,6 +39,21 @@ HEALTH_INTERVAL = 0.5
 # How often the idle watcher checks; the unload lands within this of the timeout.
 IDLE_CHECK_SECONDS = 5.0
 STOP_GRACE_SECONDS = 5.0
+# mlx_vlm's automatic prefix cache (APC), in memory only, so an agent's next
+# turn reuses the prompt it already read. Hybrid and sliding-window models
+# (Qwen3.6, Qwen4, gemma 4) can only resume from a whole-prompt snapshot.
+# mlx_vlm takes one just before the prompt's last guard token(s), plus one
+# every 2048 tokens. With one guard token the end snapshot covers the
+# "assistant, answer now" tokens the next turn replaces with the reply, so it
+# never matched and only the 2048-aligned one did. Eight guard tokens put it
+# before them. Four snapshots instead of two leave room for a second client.
+# A variable already set in the environment wins.
+APC_ENV = {
+    "APC_ENABLED": "1",
+    "APC_DISK_ENABLED": "0",
+    "APC_CHECKPOINT_GUARD_TOKENS": "8",
+    "APC_CHECKPOINT_ENTRIES": "4",
+}
 
 
 class EngineStartError(Exception):
@@ -264,6 +279,8 @@ class Engine:
         # must never trigger a multi-GB download.
         env["HF_HUB_OFFLINE"] = "1"
         env["PYTHONUNBUFFERED"] = "1"
+        for name, value in APC_ENV.items():
+            env.setdefault(name, value)
         # Through engine_child, which exits if this process dies without
         # stopping it (crash, force quit).
         argv = [
