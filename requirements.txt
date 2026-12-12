@@ -39,8 +39,9 @@ truststore>=0.10,<0.11
 sounddevice>=0.5,<0.6
 # Model server (snoozy_scribe/server/)
 # The engine child: mlx_vlm.server serves chat, transcription and speech from
-# one process. Also brings fastapi, uvicorn and httpx, which the gateway uses.
-mlx-vlm>=0.8.1,<0.9
+# one process (0.8.4 for Qwen4). Also brings fastapi, uvicorn and httpx, which
+# the gateway uses.
+mlx-vlm>=0.8.4,<0.9
 # Speech models for mlx_vlm.server's /v1/audio/* routes (Voxtral TTS).
 mlx-audio[tts]>=0.6.8,<0.7
 # The gateway (snoozy_scribe/server/gateway.py) imports these directly; pinned
