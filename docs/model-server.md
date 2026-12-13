@@ -93,7 +93,7 @@ Send a role as `model` rather than naming a model:
 | `stt` | `/v1/audio/transcriptions` | `mlx-community/whisper-large-v3-turbo-asr-fp16` |
 | `tts` | `/v1/audio/speech` | `mlx-community/Voxtral-4B-TTS-2603-mlx-4bit` |
 
-The user picks the model behind each role (in Settings › Model Server, or `server.models` in config.yaml), so every client follows when it changes. A `model` that isn't a role must be a downloaded model repo or, from this Mac only, a local model folder; anything else answers 404 `model_not_found` before any engine starts (it used to be passed through to the engine). A request to a role's path (`/v1/chat/completions`, `/v1/audio/transcriptions`, …) without a `model` uses that role's model; any other path without one answers 400 `model_required`.
+The user picks the model behind each role (in Settings › Model Server, or `server.models` in config.yaml), so every client follows when it changes. A `model` that isn't a role must be a model repo (`org/name`) or, from this Mac only, a local model folder. A repo that isn't downloaded answers 503 `model_not_downloaded` (below). Any other name answers 404 `model_not_found` unless it is a downloaded model, before any engine starts (it used to be passed through to the engine). A request to a role's path (`/v1/chat/completions`, `/v1/audio/transcriptions`, …) without a `model` uses that role's model; any other path without one answers 400 `model_required`.
 
 Models must be downloaded before use. The server never downloads one: a request for a model that isn't fully in the Hugging Face cache fails with `model_not_downloaded`, including one still downloading or a cancelled, partial download. The user picks and downloads models in **Settings… › Model Server** and deletes them in **Settings… › General** (the cache is `model_cache_dir`, else `server.model_cache_dir`, else `HF_HUB_CACHE`, else `HF_HOME/hub`, else `~/.cache/huggingface/hub`, shared with other MLX tools and with dictation and audio file transcription).
 
@@ -246,7 +246,7 @@ Gateway errors are JSON, `{"error": {"code": "…", "message": "…"}}`, with a 
 | 429 | `queue_full` | Eight requests already wait for this model. Comes with `Retry-After: 5`. |
 | 502 | `engine_start_failed` | The engine didn't start. The message names its log, `~/Library/Logs/<app name> engine.log`. |
 | 400 | `model_required` | A `/v1/` path that belongs to no role got no `model`. |
-| 404 | `model_not_found` | A `model` that is neither a role, a downloaded model repo nor (from this Mac) a local model folder, or `GET /v1/models/{id}` for something that is neither a role nor a model repo. |
+| 404 | `model_not_found` | A `model` that is neither a role, a model repo (`org/name`), a downloaded model nor (from this Mac) a local model folder, or `GET /v1/models/{id}` for something that is neither a role nor a model repo. |
 | 502 | `engine_unavailable` | The engine stopped answering mid-request. The next request restarts it. |
 | 400 | `bad_request` | A Scribe endpoint got neither or both of `file` and `path`, or an option outside its allowed values. |
 | 400 | `input_not_found` | `path` isn't absolute, doesn't exist or can't be read (see the privacy note under [Scribe endpoints](#scribe-endpoints)). |
