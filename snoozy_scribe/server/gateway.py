@@ -322,13 +322,13 @@ def create_app(
             send_kwargs = {"content": body}
 
         load: tuple[str, str] | None = None
-        if isinstance(resolved, str):
-            role = await asyncio.to_thread(load_role, endpoint, requested, resolved)
-            if role is not None and engine.begin_model_load(role, resolved):
-                load = (role, resolved)
+        # The role this request uses, for per-role idle unload (#164).
+        role = await asyncio.to_thread(load_role, endpoint, requested, resolved)
+        if role is not None and isinstance(resolved, str) and engine.begin_model_load(role, resolved):
+            load = (role, resolved)
         load_ok = False
 
-        engine.begin_request()
+        engine.begin_request(role)
         finished = False
         try:
             try:
@@ -358,7 +358,7 @@ def create_app(
                         yield chunk
                 finally:
                     await upstream.aclose()
-                    engine.end_request()
+                    engine.end_request(role)
 
             response_headers = {}
             if "content-type" in upstream.headers:
@@ -370,7 +370,7 @@ def create_app(
             if load is not None:
                 engine.end_model_load(*load, ok=load_ok)
             if not finished:
-                engine.end_request()
+                engine.end_request(role)
 
     return app
 

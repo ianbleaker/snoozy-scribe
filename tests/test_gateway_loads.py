@@ -54,3 +54,17 @@ def test_failed_start_ends_the_load(monkeypatch, assigned):
     assert ends == [False]
     # Not marked loaded: the next request is a load again.
     assert engine.begin_model_load("chat", "org/chat-model") is True
+
+
+def test_request_role_reaches_the_engine(monkeypatch, assigned):
+    monkeypatch.setattr(gateway, "resolve_model", lambda value, remote: (ASSIGNED.get(value, value), None))
+    engine = FailingEngine()
+    roles = []
+    monkeypatch.setattr(engine, "begin_request", lambda role=None: roles.append(("begin", role)))
+    monkeypatch.setattr(engine, "end_request", lambda role=None: roles.append(("end", role)))
+    client = TestClient(create_app(engine, None), base_url="http://127.0.0.1")
+
+    client.post("/v1/chat/completions", json={"model": "chat", "messages": []})
+    client.post("/v1/embeddings", json={"model": "org/other", "input": "x"})
+
+    assert roles == [("begin", "chat"), ("end", "chat"), ("begin", None), ("end", None)]

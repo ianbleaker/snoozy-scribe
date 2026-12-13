@@ -32,6 +32,33 @@ from snoozy_scribe.settings_sections.model_picker import (
 log = logging.getLogger(__name__)
 
 ROLE_LABELS = {"chat": "Chat", "stt": "Speech to text", "tts": "Text to speech"}
+IDLE_ROLE_LABELS = {"chat": "Chat model", "stt": "Speech-to-text model", "tts": "Text-to-speech model"}
+# Per-role idle choices (#164): minutes with their titles; "default" and
+# models.NEVER are the other two items.
+IDLE_CHOICES = [
+    (5, "After 5 minutes"),
+    (15, "After 15 minutes"),
+    (30, "After 30 minutes"),
+    (60, "After 1 hour"),
+    (240, "After 4 hours"),
+]
+IDLE_DEFAULT = "default"
+
+
+def idle_minutes_title(minutes: float) -> str:
+    """"5 min", "1.5 min": the default's minutes in the Default item."""
+    return f"{minutes:g} min"
+
+
+def idle_item_key(value) -> str:
+    """A per-role idle popup item's key for a stored value (None: default)."""
+    if value is None:
+        return IDLE_DEFAULT
+    if value == models.NEVER:
+        return models.NEVER
+    return f"{float(value):g}"
+
+
 SAMPLING_LABELS = {"temperature": "Temperature", "top_p": "Top P", "top_k": "Top K"}
 
 
@@ -169,20 +196,21 @@ class ModelServerSection:
         self._memory = cocoa_ui.label("", secondary=True)
         self._memory.setFont_(AppKit.NSFont.monospacedDigitSystemFontOfSize_weight_(13, AppKit.NSFontWeightRegular))
         self._allow = cocoa_ui.checkbox("Allow loading anyway", lambda _s: self._allow_changed(), t)
-        self._idle = NumberField(
-            lambda v: models.update_server_state(lambda s: s.__setitem__("idle_minutes", v)),
-            t,
-            minimum=1,
-            maximum=1440,
-        )
+        self._idle = NumberField(self._default_idle_changed, t, minimum=1, maximum=1440)
+        self._role_idle = {
+            role: cocoa_ui.popup([], lambda s, r=role: self._role_idle_picked(r, s), t, 200) for role in models.ROLES
+        }
         memory_group = cocoa_ui.group(
             [
-                cocoa_ui.row("Unload models after", self._idle.field, cocoa_ui.label("minutes idle", secondary=True)),
+                cocoa_ui.row("Default: unload after", self._idle.field, cocoa_ui.label("minutes idle", secondary=True)),
+                *(cocoa_ui.row(IDLE_ROLE_LABELS[role], popup) for role, popup in self._role_idle.items()),
                 cocoa_ui.row(self._memory),
                 cocoa_ui.row(self._allow),
             ],
             heading="Memory",
-            help=f"The server refuses to load models over {models.MEMORY_LIMIT:.0%} of RAM unless allowed.",
+            help=f"The server refuses to load models over {models.MEMORY_LIMIT:.0%} of RAM unless allowed. A role set "
+            "to Never keeps its model in memory until you unload it or turn the server off. Unloading one role "
+            "briefly reloads the others.",
         )
 
         self._column = cocoa_ui.stack(
@@ -194,6 +222,38 @@ class ModelServerSection:
         self._refresh_roles()
         self._refresh_advanced()
         return self._column
+
+    def _default_idle_changed(self, minutes) -> None:
+        models.update_server_state(lambda saved: saved.__setitem__("idle_minutes", minutes))
+        self._refresh_role_idle()
+
+    def _refresh_role_idle(self) -> None:
+        default = idle_minutes_title(models.idle_minutes())
+        for role, popup in self._role_idle.items():
+            value = models.role_idle_minutes(role)
+            items = [(f"Default ({default})", IDLE_DEFAULT), *((title, str(m)) for m, title in IDLE_CHOICES)]
+            key = idle_item_key(value)
+            if key not in {k for _t, k in items} and key != models.NEVER:
+                items.append((f"After {key} minutes", key))
+            items.append(("Never", models.NEVER))
+            popup.removeAllItems()
+            for title, item_key in items:
+                popup.addItemWithTitle_(title)
+                popup.lastItem().setRepresentedObject_(item_key)
+            popup.selectItemAtIndex_(popup.indexOfItemWithRepresentedObject_(key))
+
+    def _role_idle_picked(self, role: str, popup) -> None:
+        key = popup.selectedItem().representedObject()
+        if key == IDLE_DEFAULT:
+            value = None
+        elif key == models.NEVER:
+            value = models.NEVER
+        else:
+            value = float(key)
+            value = int(value) if value == int(value) else value
+        if value != models.role_idle_minutes(role):
+            models.set_role_idle_minutes(role, value)
+        self._refresh_role_idle()
 
     def _sampling_group(self):
         """Per-model sampling overrides (#172) for the chat role's downloaded
@@ -403,6 +463,7 @@ class ModelServerSection:
         self._pin.setStringValue_(pin or "Shown while the server runs")
         self._copy_pin.setEnabled_(pin is not None)
         self._idle.set_value(models.idle_minutes())
+        self._refresh_role_idle()
         self._status_label.setStringValue_(self._server.status_label())
         self._unload.setHidden_(self._server.engine_state != "running")
 
