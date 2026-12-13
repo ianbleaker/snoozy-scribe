@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gc
 import re
+import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -19,6 +20,7 @@ from snoozy_scribe import audio_decode, silero
 from snoozy_scribe.config import setting
 from snoozy_scribe.dictation.recorder import SAMPLE_RATE
 from snoozy_scribe.models import dictation_models, resolve_model_path
+from snoozy_scribe.server import stats
 from snoozy_scribe.text_filters import (
     compile_hallucination_patterns,
     strip_hallucination_phrases,
@@ -148,13 +150,57 @@ def transcribe_clip(audio: np.ndarray, vocabs: list[dict], settings: PipelineSet
 
 
 def transcribe_and_clean(
-    audio: np.ndarray, vocabs: list[dict], settings: PipelineSettings, cleaner, app_context: str | None = None
+    audio: np.ndarray,
+    vocabs: list[dict],
+    settings: PipelineSettings,
+    cleaner,
+    app_context: str | None = None,
+    *,
+    client: str | None = None,
+    remote: bool | None = None,
 ) -> tuple[str, str, bool]:
     """Transcribe a clip, then clean it with `cleaner` (a dictation Cleaner;
     None skips cleanup). Returns (raw, clean, used_fallback); clean is raw
-    when cleanup is skipped or there is no text."""
+    when cleanup is skipped or there is no text.
+
+    With `client`, the Whisper run (and the cleanup run, when there is one)
+    go into the serving stats (#168): counts and timings only."""
+    started = time.perf_counter()
     raw = transcribe_clip(audio, vocabs, settings)
+    if client is not None:
+        whisper = stats.model_label(settings.whisper_model_dir)
+        _record(client, remote, "stt", whisper, started, audio_s=len(audio) / SAMPLE_RATE)
     if cleaner is None or not raw:
         return raw, raw, False
+    started = time.perf_counter()
     clean, used_fallback = cleaner.clean(raw, list(merge_vocabularies(vocabs)), app_context)
+    if client is not None:
+        figures = getattr(cleaner, "last_stats", None) or {}
+        _record(
+            client,
+            remote,
+            "cleanup",
+            stats.model_label(getattr(cleaner, "model_dir", "cleanup")),
+            started,
+            prompt_tokens=figures.get("prompt_tokens"),
+            completion_tokens=figures.get("generation_tokens"),
+            prefill_tok_s=figures.get("prompt_tps"),
+            decode_tok_s=figures.get("generation_tps"),
+        )
     return raw, clean, used_fallback
+
+
+def _record(client: str, remote: bool | None, role: str, model: str, started: float, **figures) -> None:
+    stats.record_safely(
+        {
+            "ts": time.time(),
+            "client": client,
+            "remote": remote,
+            "role": role,
+            "model": model,
+            "endpoint": "dictation",
+            "status": 200,
+            "elapsed_s": round(time.perf_counter() - started, 3),
+            **figures,
+        }
+    )

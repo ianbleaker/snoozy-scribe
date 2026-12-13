@@ -31,6 +31,7 @@ import logging
 import secrets
 import socket
 import threading
+import time
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -41,7 +42,8 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from snoozy_scribe.server import bonjour, discovery, models, scribe_api
+from snoozy_scribe import audio_decode
+from snoozy_scribe.server import bonjour, discovery, models, scribe_api, stats
 from snoozy_scribe.server.errors import BROWSER_MESSAGE, ScribeError
 from snoozy_scribe.server.engine import Engine, EngineStartError, MemoryGuardError
 from snoozy_scribe.server.transcription_jobs import TranscriptionJobs
@@ -54,8 +56,11 @@ DISCOVERY_PATH = discovery.DISCOVERY_PATH
 # Request headers not forwarded: httpx sets host and length itself, and
 # without accept-encoding the engine answers uncompressed, so bytes pass
 # through untouched.
-# The API key is never forwarded to the engine.
-DROP_REQUEST_HEADERS = {"host", "content-length", "connection", "accept-encoding", "transfer-encoding", "authorization"}
+# The API key is never forwarded to the engine, nor the stats client name.
+DROP_REQUEST_HEADERS = {
+    "host", "content-length", "connection", "accept-encoding", "transfer-encoding", "authorization",
+    stats.CLIENT_HEADER,
+}  # fmt: skip
 KEY_MESSAGE = (
     "This server needs an API key: send `Authorization: Bearer <key>`. The key is in "
     "Settings › Model Server, or `api_key` in server.json on the Mac running Scribe."
@@ -129,6 +134,16 @@ def resolve_model(value: object, remote: bool) -> tuple[object, JSONResponse | N
 
 # Paths whose requests get the model's sampling defaults (#172).
 SAMPLING_PATHS = {"chat/completions", "completions"}
+# Paths whose requests are recorded in the serving stats (#168).
+STATS_PATHS = {
+    "chat/completions", "completions", "responses", "audio/transcriptions", "audio/translations", "audio/speech",
+}  # fmt: skip
+
+
+def stats_model(requested: object) -> str | None:
+    """A stats record's `model` when nothing was resolved: the requested
+    value as a string, or None."""
+    return None if requested is None else str(requested)
 
 
 def apply_sampling_defaults(path: str, payload: dict, defaults: dict) -> bool:
@@ -279,6 +294,13 @@ def create_app(
         send_kwargs: dict = {}
         # The request's model before and after a role is swapped for its repo.
         requested = resolved = None
+        received = time.monotonic()
+        stats_path = path.strip("/")
+        recorded = stats_path in STATS_PATHS
+        # Serving-stats figures known before sending (#168).
+        audio_s = input_chars = None
+        # Whether the gateway asked for the usage event the client didn't.
+        strip_usage = False
 
         if content_type.startswith("multipart/form-data"):
             form = await request.form()
@@ -296,6 +318,10 @@ def create_app(
                     return failure
                 data["model"] = [model]
                 resolved = model
+            if recorded and endpoint == "stt" and files:
+                _key, (filename, audio, _type) = files[0]
+                suffix = Path(filename or "").suffix
+                audio_s = await asyncio.to_thread(audio_decode.probe_duration_bytes, audio, suffix)
             # httpx writes the content type with a fresh boundary.
             headers.pop("content-type", None)
             send_kwargs = {"data": data, "files": files or None}
@@ -306,6 +332,7 @@ def create_app(
                     payload = json.loads(body)
                 except ValueError:
                     payload = None
+                changed = False
                 if isinstance(payload, dict) and "model" in payload:
                     requested = payload["model"]
                     model, failure = await asyncio.to_thread(resolve_model, requested, scribe_api.is_remote(request))
@@ -314,11 +341,21 @@ def create_app(
                     resolved = model
                     changed = model != payload["model"]
                     payload["model"] = model
-                    if isinstance(model, str) and path.strip("/") in SAMPLING_PATHS:
+                    if isinstance(model, str) and stats_path in SAMPLING_PATHS:
                         defaults = await asyncio.to_thread(models.effective_sampling, model)
                         changed = apply_sampling_defaults(path, payload, defaults) or changed
-                    if changed:
-                        body = json.dumps(payload).encode()
+                if isinstance(payload, dict) and stats_path in SAMPLING_PATHS and payload.get("stream") is True:
+                    # mlx_vlm sends usage on a stream only when asked; the
+                    # gateway asks and hides the event from a client that didn't.
+                    options = payload.get("stream_options")
+                    options = options if isinstance(options, dict) else {}
+                    if options.get("include_usage") is not True:
+                        payload["stream_options"] = {**options, "include_usage": True}
+                        strip_usage = changed = True
+                if isinstance(payload, dict) and endpoint == "tts" and isinstance(payload.get("input"), str):
+                    input_chars = len(payload["input"])
+                if changed:
+                    body = json.dumps(payload).encode()
             send_kwargs = {"content": body}
 
         load: tuple[str, str] | None = None
@@ -346,19 +383,54 @@ def create_app(
                 headers=headers,
                 **send_kwargs,
             )
+            sent = time.monotonic()
             try:
                 upstream = await client.send(upstream_request, stream=True)
             except httpx.HTTPError as e:
                 return error(502, "engine_unavailable", f"The model engine didn't respond: {e}")
             load_ok = upstream.status_code < 500
 
+            upstream_type = upstream.headers.get("content-type", "")
+            tap = None
+            if recorded and endpoint == "chat":
+                if upstream_type.startswith("text/event-stream"):
+                    tap = stats.SSEUsageTap(strip_usage=strip_usage, started=sent)
+                elif upstream_type.startswith("application/json"):
+                    tap = stats.JSONUsageTap()
+
             async def relay():
                 try:
                     async for chunk in upstream.aiter_raw():
-                        yield chunk
+                        out = tap.feed(chunk) if tap is not None else chunk
+                        if out:
+                            yield out
+                    if tap is not None:
+                        rest = tap.finish()
+                        if rest:
+                            yield rest
                 finally:
                     await upstream.aclose()
                     engine.end_request(role)
+                    if recorded:
+                        record = {
+                            "ts": time.time(),
+                            "client": stats.client_name(request.headers),
+                            "remote": scribe_api.is_remote(request),
+                            "role": endpoint,
+                            "model": resolved if isinstance(resolved, str) else stats_model(requested),
+                            "endpoint": stats_path,
+                            "status": upstream.status_code,
+                            "elapsed_s": round(time.monotonic() - received, 3),
+                        }
+                        if endpoint == "chat":
+                            usage = getattr(tap, "usage", None)
+                            record.update(stats.usage_figures(usage, getattr(tap, "timings", None)))
+                            record["ttft_s"] = getattr(tap, "ttft_s", None)
+                        elif endpoint == "stt":
+                            record["audio_s"] = audio_s
+                        elif endpoint == "tts":
+                            record["input_chars"] = input_chars
+                        await asyncio.to_thread(stats.record_safely, record)
 
             response_headers = {}
             if "content-type" in upstream.headers:
