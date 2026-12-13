@@ -18,7 +18,7 @@ import objc
 
 from snoozy_scribe import cocoa_ui, settings_store
 from snoozy_scribe import models as local_models
-from snoozy_scribe.config import setting
+from snoozy_scribe.config import per_language, setting
 from snoozy_scribe.dictation import appearance as appearance_mod
 from snoozy_scribe.dictation.appearance import COLOR_IDS, AppearanceSettings
 from snoozy_scribe.dictation.cleanup import open_prompt_override
@@ -34,12 +34,14 @@ from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
 from snoozy_scribe.settings_sections.controls import (
     ListField,
     NumberField,
+    TextSetting,
     VocabularyChecklist,
     advanced_area,
     set_on,
     switch,
 )
 from snoozy_scribe.settings_sections.model_picker import ModelPickerRow, ModelStatus
+from snoozy_scribe.settings_sections.transcription import LANGUAGES
 
 CAPTURE_TEXT = "Press a key or mouse button… Esc cancels"
 SWATCH = 22
@@ -273,17 +275,62 @@ class DictationSection:
 
     def _advanced_area(self):
         t = self._targets
-        self._fillers = ListField(lambda v: settings_store.set_override("inline_fillers", v, SECTION), t)
+        # The picked language is UI state only; each field edits its entry.
+        self._filler_language = cocoa_ui.popup([], lambda _s: self._load_fillers(), t, 200)
+        self._fillers = ListField(lambda v: self._set_filler_entry("inline_fillers", v), t)
+        self._preamble = TextSetting(lambda v: self._set_filler_entry("filler_preambles", v), t, allow_empty=True)
         fillers = cocoa_ui.group(
-            [cocoa_ui.row("Inline fillers", self._fillers.view)],
-            heading="Inline fillers",
-            help="Removed wherever they appear in a dictation.",
+            [
+                cocoa_ui.row("Language", self._filler_language),
+                cocoa_ui.row("Inline fillers", self._fillers.view),
+                cocoa_ui.row("Preamble", self._preamble.view),
+            ],
+            heading="Fillers by language",
+            help="Fillers are removed wherever they appear in a dictation in that language. "
+            "The preamble starts Whisper's prompt so it writes fillers out; with Detect automatically "
+            "there is none. Clear both to leave a language alone.",
         )
         return advanced_area([fillers], self._reset_advanced, t)
 
     @staticmethod
     def _reset_advanced() -> None:
         settings_store.set_override("inline_fillers", None, SECTION)
+        settings_store.set_override("filler_preambles", None, SECTION)
+
+    def _filler_code(self) -> str:
+        item = self._filler_language.selectedItem()
+        return str(item.representedObject()) if item is not None else "en"
+
+    def _set_filler_entry(self, key: str, value) -> None:
+        """Save the whole effective `key` map with the picked language's entry
+        replaced."""
+        entries = per_language(settings_store.effective_config_or_empty(), key)
+        entries[self._filler_code()] = value
+        settings_store.set_override(key, entries, SECTION)
+
+    def _load_fillers(self) -> None:
+        config = settings_store.effective_config_or_empty()
+        code = self._filler_code()
+        self._fillers.set_values(per_language(config, "inline_fillers").get(code, []))
+        self._preamble.set_value(per_language(config, "filler_preambles").get(code, ""))
+
+    def _refresh_filler_languages(self, config: dict) -> None:
+        """Rebuild the Language popup (Transcription's languages, then any
+        other code either map has), keeping the current pick."""
+        current = self._filler_language.selectedItem()
+        current = str(current.representedObject()) if current is not None else None
+        named = [(code, name) for code, name in LANGUAGES if code != settings_store.AUTO_LANGUAGE]
+        known = {code for code, _name in named}
+        extra = set(per_language(config, "inline_fillers")) | set(per_language(config, "filler_preambles"))
+        self._filler_language.removeAllItems()
+        for code, name in named + [(code, code) for code in sorted(extra - known)]:
+            self._filler_language.addItemWithTitle_(name)
+            self._filler_language.lastItem().setRepresentedObject_(code)
+        codes = known | extra
+        if current not in codes:
+            language = str(config.get("language") or "").lower()
+            current = language if language in codes else "en"
+        self._filler_language.selectItemAtIndex_(self._filler_language.indexOfItemWithRepresentedObject_(current))
 
     def _swatch_row(self, title: str, key: str):
         swatches = []
@@ -362,7 +409,8 @@ class DictationSection:
         set_on(self._overlay, bool(_dictation("overlay", True)))
         self._idle.set_value(_dictation_setting("idle_minutes"))
         self._history.set_value(_dictation_setting("history_size"))
-        self._fillers.set_values(_dictation_setting("inline_fillers"))
+        self._refresh_filler_languages(config)
+        self._load_fillers()
         self._refresh_pill()
         self._refresh_models()
 

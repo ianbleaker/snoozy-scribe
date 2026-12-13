@@ -17,7 +17,7 @@ from mlx_whisper.tokenizer import LANGUAGES
 from mlx_whisper.transcribe import ModelHolder
 
 from snoozy_scribe import audio_decode, silero
-from snoozy_scribe.config import setting
+from snoozy_scribe.config import per_language, setting
 from snoozy_scribe.dictation.recorder import SAMPLE_RATE
 from snoozy_scribe.models import dictation_models, resolve_model_path
 from snoozy_scribe.server import stats
@@ -31,16 +31,19 @@ from snoozy_scribe.vocabulary import apply_vocabulary, build_combined_prompt, me
 # Shorter clips are accidental taps, not speech.
 MIN_CLIP_SECONDS = 0.3
 
-# Whisper copies the style of its initial prompt. A prompt with written-out
-# disfluencies makes it transcribe fillers as "um"/"uh" (which
-# strip_inline_fillers removes) instead of guessing real words like "a" or
-# "I'm". It goes first so prompt truncation drops it before vocabulary terms.
-FILLER_PREAMBLE = "Um, uh, so, I think we should, uh, hmm, go."
 
+def _initial_prompt(vocabs: list[dict], preamble: str) -> str | None:
+    """The filler preamble, then the vocabulary terms; None when both are
+    empty (mlx_whisper's own default for no prompt).
 
-def _initial_prompt(vocabs: list[dict]) -> str:
-    vocab_prompt = build_combined_prompt(vocabs, None)
-    return f"{FILLER_PREAMBLE} {vocab_prompt}" if vocab_prompt else FILLER_PREAMBLE
+    Whisper copies the style of its initial prompt. A preamble with
+    written-out disfluencies in the clip's language makes it transcribe
+    fillers as "um"/"uh" (which strip_inline_fillers removes) instead of
+    guessing real words like "a" or "I'm". It goes first so prompt
+    truncation drops it before vocabulary terms.
+    """
+    parts = [p for p in (preamble, build_combined_prompt(vocabs, None)) if p]
+    return " ".join(parts) or None
 
 
 @dataclass
@@ -48,7 +51,10 @@ class PipelineSettings:
     whisper_model_dir: Path
     language: str | None
     hallucination_patterns: list[re.Pattern]
-    inline_fillers: list[str]
+    # Language code → fillers stripped inline / Whisper prompt preamble
+    # (config.per_language). A language with no entry gets neither.
+    inline_fillers: dict[str, list[str]]
+    filler_preambles: dict[str, str]
     vad_min_silence_ms: int
     vad_min_speech_ms: int
 
@@ -62,7 +68,8 @@ def load_settings(config: dict) -> PipelineSettings:
         hallucination_patterns=compile_hallucination_patterns(
             setting(config, "hallucination_phrases")
         ),
-        inline_fillers=setting(config, "inline_fillers", "dictation"),
+        inline_fillers=per_language(config, "inline_fillers"),
+        filler_preambles=per_language(config, "filler_preambles"),
         vad_min_silence_ms=int(setting(config, "vad_min_silence_ms")),
         vad_min_speech_ms=int(setting(config, "vad_min_speech_ms")),
     )
@@ -135,17 +142,22 @@ def transcribe_clip(audio: np.ndarray, vocabs: list[dict], settings: PipelineSet
     # Whisper hallucinates "Thank you." on silence, so don't let it see any.
     if not _has_speech(audio, settings):
         return ""
+    # Under auto-detect the language isn't known until Whisper has run, so
+    # there is no preamble; the fillers follow the detected language.
+    language = (settings.language or "").lower()
+    preamble = settings.filler_preambles.get(language, "") if language else ""
     result = mlx_whisper.transcribe(
         audio,
         path_or_hf_repo=str(settings.whisper_model_dir),
         verbose=None,
         language=settings.language,
-        initial_prompt=_initial_prompt(vocabs),
+        initial_prompt=_initial_prompt(vocabs, preamble),
         condition_on_previous_text=False,
     )
     text = result["text"].strip()
     text, _ = strip_hallucination_phrases(text, settings.hallucination_patterns)
-    text = strip_inline_fillers(text, settings.inline_fillers)
+    fillers = settings.inline_fillers.get(language or (result.get("language") or "").lower(), [])
+    text = strip_inline_fillers(text, fillers)
     return apply_vocabulary(text, merge_vocabularies(vocabs))
 
 

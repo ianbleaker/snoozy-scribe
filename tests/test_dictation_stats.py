@@ -36,7 +36,8 @@ SETTINGS = pipeline.PipelineSettings(
     whisper_model_dir="/cache/models--mlx-community--whisper-large-v3-turbo/snapshots/abc",
     language=None,
     hallucination_patterns=[],
-    inline_fillers=[],
+    inline_fillers={},
+    filler_preambles={},
     vad_min_silence_ms=0,
     vad_min_speech_ms=0,
 )

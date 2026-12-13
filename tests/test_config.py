@@ -6,7 +6,7 @@ import pytest
 import yaml
 
 from snoozy_scribe import config
-from snoozy_scribe.config import DEFAULTS, ConfigError, load_config, setting
+from snoozy_scribe.config import DEFAULTS, ConfigError, load_config, per_language, setting
 
 EXAMPLE = Path(config.__file__).parent / "defaults" / "config.example.yaml"
 
@@ -145,13 +145,51 @@ def test_tuning_key_falls_back_to_default():
 def test_tuning_key_explicit_value_wins():
     assert setting({"bleed_level_gap_db": 7.5}, "bleed_level_gap_db") == 7.5
     assert setting({"filler_words": []}, "filler_words") == []
-    assert setting({"dictation": {"inline_fillers": ["hm"]}}, "inline_fillers", "dictation") == ["hm"]
+    assert setting({"dictation": {"inline_fillers": {"en": ["hm"]}}}, "inline_fillers", "dictation") == {"en": ["hm"]}
 
 
 def test_list_default_not_aliased():
     words = setting({}, "filler_words")
     words.append("added")
     fillers = setting({}, "inline_fillers", "dictation")
-    fillers.clear()
+    fillers["en"].clear()
     assert "added" not in DEFAULTS["filler_words"]
-    assert DEFAULTS["dictation"]["inline_fillers"]
+    assert DEFAULTS["dictation"]["inline_fillers"]["en"]
+
+
+def test_per_language_defaults():
+    assert per_language({}, "inline_fillers") == DEFAULTS["dictation"]["inline_fillers"]
+    assert per_language({"dictation": None}, "filler_preambles") == DEFAULTS["dictation"]["filler_preambles"]
+    assert per_language({"dictation": {"inline_fillers": None}}, "inline_fillers") == DEFAULTS["dictation"]["inline_fillers"]
+
+
+def test_per_language_entry_replaces_only_its_language():
+    fillers = per_language({"dictation": {"inline_fillers": {"de": []}}}, "inline_fillers")
+    assert fillers["de"] == []
+    assert fillers["en"] == DEFAULTS["dictation"]["inline_fillers"]["en"]
+
+
+def test_per_language_legacy_flat_list_is_english():
+    fillers = per_language({"dictation": {"inline_fillers": ["hm"]}}, "inline_fillers")
+    assert fillers["en"] == ["hm"]
+    assert fillers["de"] == DEFAULTS["dictation"]["inline_fillers"]["de"]
+
+
+def test_per_language_codes_lowercased():
+    fillers = per_language({"dictation": {"inline_fillers": {"FR": ["euh"]}}}, "inline_fillers")
+    assert fillers["fr"] == ["euh"]
+    assert "FR" not in fillers
+
+
+def test_per_language_not_aliased():
+    fillers = per_language({}, "inline_fillers")
+    fillers["en"].clear()
+    fillers["de"] = []
+    assert DEFAULTS["dictation"]["inline_fillers"]["en"]
+    assert DEFAULTS["dictation"]["inline_fillers"]["de"]
+
+
+def test_per_language_empty_preamble_turns_it_off():
+    preambles = per_language({"dictation": {"filler_preambles": {"en": ""}}}, "filler_preambles")
+    assert preambles["en"] == ""
+    assert preambles["de"] == DEFAULTS["dictation"]["filler_preambles"]["de"]
