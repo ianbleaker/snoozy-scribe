@@ -5,7 +5,7 @@ import concurrent.futures
 
 from fastapi.testclient import TestClient
 
-from snoozy_scribe.server.engine import Engine
+from snoozy_scribe.server.pool import Pool
 from snoozy_scribe.server.errors import BadLanguage
 from snoozy_scribe.server.gateway import create_app
 
@@ -24,7 +24,7 @@ def dictate_with(calls: list, error: Exception | None = None):
 
 
 def post(dictate, **data):
-    client = TestClient(create_app(Engine(), dictate, api_key=None), base_url="http://127.0.0.1")
+    client = TestClient(create_app(Pool(), dictate, api_key=None), base_url="http://127.0.0.1")
     return client.post("/scribe/v1/dictations", data=data, files={"file": ("clip.wav", b"RIFF", "audio/wav")})
 
 
@@ -56,7 +56,7 @@ def test_client_name_reaches_the_dictation_hook():
         future.set_result({"raw": "", "clean": "", "used_fallback": False})
         return future
 
-    client = TestClient(create_app(Engine(), dictate, api_key=None), base_url="http://127.0.0.1")
+    client = TestClient(create_app(Pool(), dictate, api_key=None), base_url="http://127.0.0.1")
     client.post(
         "/scribe/v1/dictations",
         files={"file": ("clip.wav", b"RIFF", "audio/wav")},

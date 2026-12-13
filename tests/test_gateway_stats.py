@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from snoozy_scribe.server import gateway, models, stats
-from snoozy_scribe.server.engine import Engine
+from conftest import FakePool
 from snoozy_scribe.server.gateway import create_app
 from snoozy_scribe.server.stats import StatsStore
 
@@ -25,11 +25,6 @@ ROLE = {"choices": [{"delta": {"role": "assistant", "content": ""}}], "usage": N
 TEXT = {"choices": [{"delta": {"content": "Hi"}}], "usage": None}
 USAGE_EVENT = {"choices": [], "usage": USAGE, "timings": TIMINGS}
 STREAM = sse(ROLE) + sse(TEXT) + sse(USAGE_EVENT) + b"data: [DONE]\n\n"
-
-
-class StubEngine(Engine):
-    def ensure_running(self, timeout: float = 120) -> str:
-        return "http://engine.test"
 
 
 @pytest.fixture
@@ -53,7 +48,7 @@ def gateway_client(monkeypatch, store):
             sent.append(request)
             return reply(request)
 
-        app = create_app(StubEngine(), None)
+        app = create_app(FakePool(), None)
         client = TestClient(app, base_url="http://127.0.0.1")
         client.__enter__()
         opened.append(client)
@@ -177,7 +172,7 @@ def stats_client(store):
     store.append({"ts": stats.SESSION_START + 2, "client": "Wordsmith", "role": "stt", "model": "w", "status": 500,
                   "elapsed_s": 1.0, "audio_s": 4.0})  # fmt: skip
     store.append({"ts": stats.SESSION_START + 3, "client": "agent", "role": "chat", "model": "m2", "status": 200})
-    with TestClient(create_app(StubEngine(), None), base_url="http://127.0.0.1") as client:
+    with TestClient(create_app(FakePool(), None), base_url="http://127.0.0.1") as client:
         yield client
 
 

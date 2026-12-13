@@ -28,6 +28,54 @@
         "title": "DictationResult",
         "type": "object"
       },
+      "EngineInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "memory_bytes": {
+            "description": "Memory it holds, or its model's size while that is larger.",
+            "title": "Memory Bytes",
+            "type": "integer"
+          },
+          "model": {
+            "description": "The model this engine child serves.",
+            "title": "Model",
+            "type": "string"
+          },
+          "pinned": {
+            "description": "Kept loaded: started with the server, never unloaded for memory or idleness.",
+            "title": "Pinned",
+            "type": "boolean"
+          },
+          "roles": {
+            "description": "The roles that model is assigned to; empty for none.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Roles",
+            "type": "array"
+          },
+          "state": {
+            "description": "`running`: serving a request; `idle`: loaded, nothing in flight.",
+            "enum": [
+              "starting",
+              "loading",
+              "running",
+              "idle"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "roles",
+          "state",
+          "pinned",
+          "memory_bytes"
+        ],
+        "title": "EngineInfo",
+        "type": "object"
+      },
       "ErrorBody": {
         "additionalProperties": false,
         "properties": {
@@ -66,7 +114,7 @@
         "additionalProperties": false,
         "properties": {
           "engine": {
-            "description": "The engine child's state; `/health` never starts it.",
+            "description": "All engines summed up: `running` if any runs, else `starting` if any is starting, else `stopped`. `/health` never starts one.",
             "enum": [
               "stopped",
               "starting",
@@ -74,6 +122,14 @@
             ],
             "title": "Engine",
             "type": "string"
+          },
+          "engines": {
+            "description": "One entry per engine child, oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/EngineInfo"
+            },
+            "title": "Engines",
+            "type": "array"
           },
           "status": {
             "const": "ok",
@@ -83,7 +139,8 @@
         },
         "required": [
           "status",
-          "engine"
+          "engine",
+          "engines"
         ],
         "title": "Health",
         "type": "object"
@@ -797,7 +854,7 @@
   "paths": {
     "/health": {
       "get": {
-        "description": "Whether the server is up, and the engine's state. Never starts the\nengine.",
+        "description": "Whether the server is up, and its engines: `engine` sums them up,\n`engines` lists each. Never starts one.",
         "operationId": "health_health_get",
         "responses": {
           "200": {

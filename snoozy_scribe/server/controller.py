@@ -49,7 +49,7 @@ class ServerController:
     @property
     def engine_state(self) -> str:
         """"stopped", "starting" or "running" (always "stopped" while the gateway is off)."""
-        return self._gateway.engine.state if self.running else "stopped"
+        return self._gateway.pool.state if self.running else "stopped"
 
     def status_label(self) -> str:
         """The state word: off, idle, loading… or running ≈N GB."""
@@ -154,12 +154,12 @@ class ServerController:
     def unload(self) -> None:
         """Stop the engine (freeing its memory); the next request starts it again."""
         if self._gateway is not None:
-            threading.Thread(target=self._gateway.engine.stop, name="model-server-unload", daemon=True).start()
+            threading.Thread(target=self._gateway.pool.stop_unpinned, name="model-server-unload", daemon=True).start()
 
     def stop_engine(self) -> None:
         """Stop the engine and wait for it. Blocks; run it on a thread."""
         if self._gateway is not None:
-            self._gateway.engine.stop()
+            self._gateway.pool.stop_unpinned()
 
     def _engine_changed(self) -> None:
         if self.engine_state == "running":

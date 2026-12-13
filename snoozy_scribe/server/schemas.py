@@ -37,13 +37,29 @@ class ErrorBody(BaseModel):
 # --- /health, /v1/models, /v1/audio/voices ------------------------------------
 
 
+class EngineInfo(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    model: str = Field(description="The model this engine child serves.")
+    roles: list[str] = Field(description="The roles that model is assigned to; empty for none.")
+    state: Literal["starting", "loading", "running", "idle"] = Field(
+        description="`running`: serving a request; `idle`: loaded, nothing in flight."
+    )
+    pinned: bool = Field(description="Kept loaded: started with the server, never unloaded for memory or idleness.")
+    memory_bytes: int = Field(description="Memory it holds, or its model's size while that is larger.")
+
+
 class Health(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     status: Literal["ok"]
     engine: Literal["stopped", "starting", "running"] = Field(
-        description="The engine child's state; `/health` never starts it."
+        description=(
+            "All engines summed up: `running` if any runs, else `starting` if any is starting, "
+            "else `stopped`. `/health` never starts one."
+        )
     )
+    engines: list[EngineInfo] = Field(description="One entry per engine child, oldest first.")
 
 
 class ModelEntry(BaseModel):

@@ -32,7 +32,7 @@ from pathlib import Path
 
 from snoozy_scribe import identity, paths
 from snoozy_scribe.server import models
-from snoozy_scribe.sysutil import format_gb, phys_footprint, stop_process
+from snoozy_scribe.sysutil import phys_footprint, stop_process
 
 log = logging.getLogger(__name__)
 
@@ -63,21 +63,6 @@ class EngineStartError(Exception):
         super().__init__(message)
         self.message = message
         self.log_path = log_path
-
-
-# Temporary (#165 item 6): the gateway still catches this until it moves onto
-# the pool, which owns admission. Nothing raises it.
-class MemoryGuardError(Exception):
-    def __init__(self, total: int, ram: int, repos: list[str]) -> None:
-        message = (
-            f"The assigned models need {format_gb(total)}, more than {int(models.MEMORY_LIMIT * 100)}% "
-            f"of this Mac's {format_gb(ram)} of memory ({', '.join(repos)}). Assign smaller models, "
-            "or set server.allow_over_memory: true in config.yaml."
-        )
-        super().__init__(message)
-        self.message = message
-        self.total = total
-        self.ram = ram
 
 
 def _free_port() -> int:
@@ -152,14 +137,11 @@ def warmup_request(role: str, repo: str, voices: list[str]) -> dict:
 
 class Engine:
     """One mlx_vlm.server child for one `model`. Thread-safe; on_change(state)
-    and on_model_loading(role, started) fire from any thread.
-
-    `model` defaults to None only for the gateway's single engine until it
-    moves onto the pool (#165 item 6 shim)."""
+    and on_model_loading(role, started) fire from any thread."""
 
     def __init__(
         self,
-        model: str | None = None,
+        model: str,
         on_change: Callable[[str], None] | None = None,
         on_model_loading: Callable[[str, bool], None] | None = None,
     ) -> None:
@@ -234,25 +216,24 @@ class Engine:
         """Record activity, postponing the idle unload."""
         self._last_used = time.monotonic()
 
-    def begin_request(self, role: str | None = None) -> None:
-        """A request was routed here; the engine is busy until it ends.
-        (`role` is ignored: #165 item 6 shim.)"""
+    def begin_request(self) -> None:
+        """A request was routed here; the engine is busy until it ends."""
         with self._lock:
             self._requests += 1
         self.touch()
 
-    def end_request(self, role: str | None = None) -> None:
+    def end_request(self) -> None:
         with self._lock:
             self._requests = max(0, self._requests - 1)
         self.touch()
 
     # -- model loads -----------------------------------------------------
 
-    def begin_model_load(self, role: str, repo: str | None = None) -> bool:
+    def begin_model_load(self, role: str) -> bool:
         """A request in `role` is starting. Returns True when it will load
         the model (so the caller must call end_model_load). on_model_loading
         fires per role: its start when the role's first load begins, its end
-        when the role's last load ends. (`repo` is ignored: #165 item 6 shim.)"""
+        when the role's last load ends."""
         with self._lock:
             if self._loaded:
                 return False
@@ -262,7 +243,7 @@ class Engine:
             self._notify_loading(role, True)
         return True
 
-    def end_model_load(self, role: str, repo: str | None = None, ok: bool = False) -> None:
+    def end_model_load(self, role: str, ok: bool = False) -> None:
         """The request begin_model_load counted got its response (`ok`) or failed."""
         with self._lock:
             if role not in self._loading:
@@ -354,7 +335,7 @@ class Engine:
                 # Every child appends here; the header tells them apart.
                 log_file.write(
                     f"\n--- {time.strftime('%Y-%m-%d %H:%M:%S')} starting engine for "
-                    f"{self.model or 'any model'} (pid {proc.pid}) on port {port}\n"
+                    f"{self.model} (pid {proc.pid}) on port {port}\n"
                 )
                 log_file.flush()
         except OSError as e:

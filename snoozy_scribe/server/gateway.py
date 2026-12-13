@@ -5,15 +5,17 @@ second port (#133), and every request on either needs the API key.
 
 Clients find it through `<USER_DIR>/server.json` (falling back to the fixed
 port). A request's `model` may be a role (`chat`, `stt`, `tts`), which the
-gateway swaps for the assigned model, or anything else, which passes through.
-The first proxied request starts the engine; responses stream back chunk by
-chunk, so SSE chat and streamed audio pass through as they arrive.
+gateway swaps for the assigned model, a downloaded model repo or (from this
+Mac) a local path; a role endpoint's request without one uses its role's
+model. Each model gets its own engine child from the pool (pool.py, #165),
+started by its first request; responses stream back chunk by chunk, so SSE
+chat and streamed audio pass through as they arrive.
 
-A request that will load its model (Engine.begin_model_load) holds a load
-window from before the engine starts until the upstream response headers
-arrive or the request fails. mlx_vlm loads the model before it answers a
-streaming request, so the headers mark the load's end; for a non-streaming
-one the window also covers generation. The app shows a toast for it.
+A request that will load its model holds a load window from before its
+engine starts until the upstream response headers arrive or the request
+fails. mlx_vlm loads the model before it answers a streaming request, so the
+headers mark the load's end; for a non-streaming one the window also covers
+generation. The app shows a toast for it.
 
 Scribe's own pipelines (dictation, audio file transcription) sit under
 `/scribe/v1` (scribe_api.py), outside the proxied tree, so they never start
@@ -33,6 +35,7 @@ import socket
 import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -45,7 +48,20 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from snoozy_scribe import audio_decode
 from snoozy_scribe.server import bonjour, discovery, models, schemas, scribe_api, stats
 from snoozy_scribe.server.errors import BROWSER_MESSAGE, ScribeError
-from snoozy_scribe.server.engine import Engine, EngineStartError, MemoryGuardError
+from snoozy_scribe.server.engine import EngineStartError
+from snoozy_scribe.server.pool import (
+    CLIENT,
+    ENGINE_QUEUE,
+    ENGINE_SLOTS,
+    MAX_ENGINES,
+    MEMORY_RETRY_AFTER,
+    QUEUE_RETRY_AFTER,
+    MemoryBusy,
+    MemoryNever,
+    Pool,
+    PoolError,
+    QueueFull,
+)
 from snoozy_scribe.server.transcription_jobs import TranscriptionJobs
 
 log = logging.getLogger(__name__)
@@ -71,8 +87,15 @@ LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 HOST_MESSAGE = "This server only answers requests addressed to 127.0.0.1 or localhost."
 
 
-def error(status: int, code: str, message: str) -> JSONResponse:
-    return JSONResponse({"error": {"code": code, "message": message}}, status_code=status)
+def error(status: int, code: str, message: str, retry_after: int | None = None) -> JSONResponse:
+    headers = {"Retry-After": str(retry_after)} if retry_after is not None else None
+    return JSONResponse({"error": {"code": code, "message": message}}, status_code=status, headers=headers)
+
+
+MODEL_REQUIRED = (
+    "This path needs a `model`: a role (chat, stt, tts), a downloaded model repo, "
+    "or a local model folder on this Mac."
+)
 
 
 # OpenAI paths (under /v1/) that belong to one endpoint; others are unaffected.
@@ -91,17 +114,18 @@ def disabled(endpoint: str) -> JSONResponse:
 
 
 def resolve_model(value: object, remote: bool) -> tuple[object, JSONResponse | None]:
-    """Swap a role for its assigned model and check that model is downloaded.
+    """Swap a role for its assigned model and check the model is loadable,
+    before any engine starts (#165).
 
-    Returns (model to send, error response or None). A non-role value passes
-    through unchanged, but if it names a Hub repo it must be cached too: the
-    gateway never lets a request trigger a download. A local path is
-    accepted only when `remote` is false, matching scribe_api.read_input's
-    `path` rule: another device must not make the engine load this Mac's
-    folders.
+    Returns (model to send, error response or None). A Hub repo must be
+    cached: the gateway never lets a request trigger a download. A local
+    path is accepted only when `remote` is false, matching
+    scribe_api.read_input's `path` rule: another device must not make the
+    engine load this Mac's folders. Any other name (a bare one not in the
+    cache) is 404 `model_not_found`: it would cost an engine process.
     """
-    if not isinstance(value, str):
-        return value, None
+    if not isinstance(value, str) or not value:
+        return value, error(400, "model_required", MODEL_REQUIRED)
     if value in models.ROLES:
         if not models.endpoint_enabled(value):
             return value, disabled(value)
@@ -114,8 +138,13 @@ def resolve_model(value: object, remote: bool) -> tuple[object, JSONResponse | N
             if remote:
                 return value, error(403, "path_not_allowed", "`model` may name a local path only from this Mac.")
             return value, None
-        if "/" not in repo:
-            return value, None
+        if "/" not in repo and not models.is_downloaded(repo):
+            return value, error(
+                404,
+                "model_not_found",
+                f"{repo!r} is neither a role ({', '.join(models.ROLES)}), a downloaded model repo "
+                "nor a local model folder.",
+            )
     if models.is_downloading(repo):
         return repo, error(
             503,
@@ -192,7 +221,7 @@ def load_role(endpoint: str | None, requested: object, resolved: object) -> str 
 
 
 def create_app(
-    engine: Engine,
+    pool: Pool,
     dictate: Callable | None = None,
     api_key: str | None = None,
     allowed_origins: list[str] = (),
@@ -213,12 +242,16 @@ def create_app(
         finally:
             await app.state.client.aclose()
             app.state.jobs.shutdown()
+            waiters.shutdown(wait=False, cancel_futures=True)
 
     app = FastAPI(
         title="snoozy-scribe model server", version="1", lifespan=lifespan, docs_url=None, redoc_url=None
     )
     app.state.jobs = TranscriptionJobs()
     app.state.api_key = api_key
+    # Requests blocked on an engine's slots wait here, never on the default
+    # executor that every other to_thread call shares.
+    waiters = ThreadPoolExecutor(MAX_ENGINES * (ENGINE_SLOTS + ENGINE_QUEUE), thread_name_prefix="engine-wait")
 
     @app.middleware("http")
     async def require_key(request: Request, call_next):
@@ -265,9 +298,13 @@ def create_app(
     # Declared before the catch-all so they never start the engine.
     @app.get("/health", responses={200: {"model": schemas.Health}, "default": {"model": schemas.ErrorBody}})
     def health():
-        """Whether the server is up, and the engine's state. Never starts the
-        engine."""
-        return {"status": "ok", "engine": engine.state}
+        """Whether the server is up, and its engines: `engine` sums them up,
+        `engines` lists each. Never starts one."""
+        engines = [
+            {key: row[key] for key in ("model", "roles", "state", "pinned", "memory_bytes")}
+            for row in pool.snapshot()
+        ]
+        return {"status": "ok", "engine": pool.state, "engines": engines}
 
     def model_entry(model_id: str, repo: str | None) -> dict:
         return {
@@ -332,13 +369,15 @@ def create_app(
                     data.setdefault(key, []).append(value)
                 else:
                     files.append((key, (value.filename, await value.read(), value.content_type)))
-            if "model" in data:
-                requested = data["model"][0]
-                model, failure = await asyncio.to_thread(resolve_model, requested, scribe_api.is_remote(request))
-                if failure:
-                    return failure
-                data["model"] = [model]
-                resolved = model
+            # No `model`: a role endpoint uses its role's (#165).
+            requested = data["model"][0] if "model" in data else endpoint
+            if requested is None:
+                return error(400, "model_required", MODEL_REQUIRED)
+            model, failure = await asyncio.to_thread(resolve_model, requested, scribe_api.is_remote(request))
+            if failure:
+                return failure
+            data["model"] = [model]
+            resolved = model
             if recorded and endpoint == "stt" and files:
                 _key, (filename, audio, _type) = files[0]
                 suffix = Path(filename or "").suffix
@@ -354,13 +393,16 @@ def create_app(
                 except ValueError:
                     payload = None
                 changed = False
-                if isinstance(payload, dict) and "model" in payload:
-                    requested = payload["model"]
+                if isinstance(payload, dict):
+                    # No `model`: a role endpoint uses its role's (#165).
+                    requested = payload["model"] if "model" in payload else endpoint
+                    if requested is None:
+                        return error(400, "model_required", MODEL_REQUIRED)
                     model, failure = await asyncio.to_thread(resolve_model, requested, scribe_api.is_remote(request))
                     if failure:
                         return failure
                     resolved = model
-                    changed = model != payload["model"]
+                    changed = model != payload.get("model")
                     payload["model"] = model
                     if isinstance(model, str) and stats_path in SAMPLING_PATHS:
                         defaults = await asyncio.to_thread(models.effective_sampling, model)
@@ -379,23 +421,34 @@ def create_app(
                 if changed:
                     body = json.dumps(payload).encode()
             send_kwargs = {"content": body}
+        if not isinstance(resolved, str):
+            # No JSON or form body to read a model from (#165).
+            return error(400, "model_required", MODEL_REQUIRED)
 
-        load: tuple[str, str] | None = None
-        # The role this request uses, for per-role idle unload (#164).
+        # The role this request loads its model as (the toast's role).
         role = await asyncio.to_thread(load_role, endpoint, requested, resolved)
-        if role is not None and isinstance(resolved, str) and engine.begin_model_load(role, resolved):
-            load = (role, resolved)
-        load_ok = False
+        try:
+            pending = await asyncio.to_thread(pool.route, resolved, role, CLIENT)
+        except QueueFull as e:
+            return error(429, "queue_full", e.message, QUEUE_RETRY_AFTER)
+        except MemoryBusy as e:
+            return error(503, "memory_busy", e.message, MEMORY_RETRY_AFTER)
+        except MemoryNever as e:
+            return error(507, "memory_guard", e.message)
 
-        engine.begin_request(role)
+        lease = None
         finished = False
         try:
             try:
-                base_url = await asyncio.to_thread(engine.ensure_running)
-            except MemoryGuardError as e:
-                return error(507, "memory_guard", e.message)
+                lease = await asyncio.get_running_loop().run_in_executor(waiters, pending.wait)
+            except asyncio.CancelledError:
+                pending.cancel()
+                raise
             except EngineStartError as e:
                 return error(502, "engine_start_failed", e.message)
+            except PoolError as e:
+                return error(502, "engine_start_failed", e.message)
+            base_url = lease.base_url
 
             client: httpx.AsyncClient = request.app.state.client
             upstream_request = client.build_request(
@@ -410,7 +463,9 @@ def create_app(
                 upstream = await client.send(upstream_request, stream=True)
             except httpx.HTTPError as e:
                 return error(502, "engine_unavailable", f"The model engine didn't respond: {e}")
-            load_ok = upstream.status_code < 500
+            # The headers end the load; a first load answering >= 400 stops
+            # the engine when the lease is released (#165).
+            lease.load_done(upstream.status_code < 400)
 
             upstream_type = upstream.headers.get("content-type", "")
             tap = None
@@ -432,7 +487,7 @@ def create_app(
                             yield rest
                 finally:
                     await upstream.aclose()
-                    engine.end_request(role)
+                    lease.release()
                     if recorded:
                         record = {
                             "ts": time.time(),
@@ -457,20 +512,18 @@ def create_app(
             response_headers = {}
             if "content-type" in upstream.headers:
                 response_headers["content-type"] = upstream.headers["content-type"]
-            finished = True  # relay() ends the request when the stream does
+            finished = True  # relay() releases the lease when the stream ends
             return StreamingResponse(relay(), status_code=upstream.status_code, headers=response_headers)
         finally:
-            # Every exit, cancellation included: the headers ended the load.
-            if load is not None:
-                engine.end_model_load(*load, ok=load_ok)
-            if not finished:
-                engine.end_request(role)
+            # Every other exit, cancellation included.
+            if lease is not None and not finished:
+                lease.release()
 
     return app
 
 
 class Gateway:
-    """The gateway server plus the engine it owns.
+    """The gateway server plus the engine pool it owns.
 
     It always serves plain HTTP on 127.0.0.1 for this Mac's apps. With LAN
     access on it also serves HTTPS on every IPv4 interface at `lan_port`,
@@ -478,11 +531,12 @@ class Gateway:
     Both listeners share one app, so the API key and endpoint switches apply
     to both.
 
-    on_change(engine_state) fires from any thread when the engine starts or
-    stops; the caller marshals it to its UI thread. on_model_loading(role,
-    started) fires from any thread when a request starts or finishes loading
-    a model (Engine.begin_model_load). `dictate` is the app's dictation hook
-    for /scribe/v1/dictations (None: not hosted by the app).
+    on_change(engine_state) fires from any thread when an engine starts or
+    stops (the pool's aggregate state); the caller marshals it to its UI
+    thread. on_model_loading(role, started) fires from any thread when the
+    first load for a role starts and when the last one finishes. `dictate`
+    is the app's dictation hook for /scribe/v1/dictations (None: not hosted
+    by the app).
     """
 
     def __init__(
@@ -493,7 +547,9 @@ class Gateway:
     ) -> None:
         self.on_change = on_change
         self.dictate = dictate
-        self.engine = Engine(on_change=self._engine_changed, on_model_loading=on_model_loading)
+        self.pool = Pool(on_change=self._engine_changed, on_model_loading=on_model_loading)
+        # role -> why pinning its model at start failed (#165).
+        self.pin_errors: dict[str, str] = {}
         self.port: int | None = None
         self.lan_port: int | None = None
         self.lan = False
@@ -563,13 +619,13 @@ class Gateway:
         if self.lan and self._app is not None:
             discovery.write(
                 self.url,
-                self.engine.pid,
+                next(iter(self.pool.pids()), None),
                 api_key=self._app.state.api_key,
                 lan_urls=self._lan_urls,
                 lan_pin=self.lan_pin,
             )
         else:
-            discovery.write(self.url, self.engine.pid)
+            discovery.write(self.url, next(iter(self.pool.pids()), None))
 
     def _lan_listener(self) -> tuple[socket.socket, uvicorn.Config]:
         """Bind the HTTPS socket and set up its certificate. Raises OSError."""
@@ -614,7 +670,7 @@ class Gateway:
         discovery.clear_stale()
         self.lan = models.lan_access()
         self._app = create_app(
-            self.engine,
+            self.pool,
             self.dictate,
             models.ensure_api_key() if self.lan else None,
             models.allowed_origins(),
@@ -652,7 +708,37 @@ class Gateway:
             log.info("model server: gateway listening on %s and %s", self.url, ", ".join(self._lan_urls))
         else:
             log.info("model server: gateway listening on %s", self.url)
+        threading.Thread(target=self.pin_roles, name="model-pin", daemon=True).start()
         return self.url
+
+    def pin_roles(self) -> None:
+        """Pin each pinned role's downloaded model (#165), and stop keeping
+        loaded any pinned model no role pins any more. Blocks (warm-ups);
+        failures are logged and kept in `pin_errors`, and the gateway still
+        serves."""
+        wanted: dict[str, str] = {}
+        for role in models.ROLES:
+            repo = models.assigned(role)
+            if models.role_pinned(role) and repo and models.is_downloaded(repo):
+                wanted.setdefault(repo, role)
+        for repo in set(self.pool.pinned()) - set(wanted):
+            self.pool.unpin(repo)
+        for role in models.ROLES:
+            if not models.role_pinned(role):
+                self.pin_errors.pop(role, None)
+        current = self.pool.pinned()
+        running = {row["model"] for row in self.pool.snapshot()}
+        for repo, role in wanted.items():
+            if current.get(repo) == role and repo in running:
+                continue
+            try:
+                self.pool.pin(repo, role)
+                self.pin_errors.pop(role, None)
+            except (PoolError, EngineStartError) as e:
+                log.warning("model server: couldn't keep %s loaded for %s: %s", repo, role, e.message)
+                self.pin_errors[role] = e.message
+            if self.on_change is not None:
+                self.on_change(self.pool.state)
 
     @staticmethod
     def _serve(servers: list[uvicorn.Server], socks: list[socket.socket]) -> None:
@@ -676,7 +762,7 @@ class Gateway:
             server.should_exit = True
         if thread is not None:
             thread.join(timeout=5)
-        self.engine.shutdown()
+        self.pool.shutdown()
         discovery.remove()
         if servers:
             log.info("model server: gateway stopped")

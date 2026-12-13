@@ -7,7 +7,7 @@ import httpx
 from fastapi.testclient import TestClient
 
 from snoozy_scribe.server import gateway, models
-from snoozy_scribe.server.engine import Engine
+from conftest import FakePool
 from snoozy_scribe.server.gateway import apply_sampling_defaults, apply_seed, create_app
 
 DEFAULTS = {"temperature": 0.7, "top_p": 0.95, "top_k": 20}
@@ -40,11 +40,6 @@ def test_untouched_without_defaults():
     assert payload == {"model": "m"}
 
 
-class StubEngine(Engine):
-    def ensure_running(self, timeout: float = 120) -> str:
-        return "http://engine.test"
-
-
 def test_forwarded_body_carries_the_defaults(monkeypatch):
     monkeypatch.setattr(gateway, "resolve_model", lambda value, remote: ("org/chat-model", None))
     monkeypatch.setattr(models, "assigned", {"chat": "org/chat-model"}.get)
@@ -55,7 +50,7 @@ def test_forwarded_body_carries_the_defaults(monkeypatch):
         forwarded.append(json.loads(request.content))
         return httpx.Response(200, stream=httpx.ByteStream(b"{}"))
 
-    app = create_app(StubEngine(), None)
+    app = create_app(FakePool(), None)
     with TestClient(app, base_url="http://127.0.0.1") as client:
         app.state.client = httpx.AsyncClient(transport=httpx.MockTransport(engine_reply))
         response = client.post("/v1/chat/completions", json={"model": "chat", "messages": []})
