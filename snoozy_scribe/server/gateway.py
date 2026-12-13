@@ -43,7 +43,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from snoozy_scribe import audio_decode
-from snoozy_scribe.server import bonjour, discovery, models, scribe_api, stats
+from snoozy_scribe.server import bonjour, discovery, models, schemas, scribe_api, stats
 from snoozy_scribe.server.errors import BROWSER_MESSAGE, ScribeError
 from snoozy_scribe.server.engine import Engine, EngineStartError, MemoryGuardError
 from snoozy_scribe.server.transcription_jobs import TranscriptionJobs
@@ -214,7 +214,9 @@ def create_app(
             await app.state.client.aclose()
             app.state.jobs.shutdown()
 
-    app = FastAPI(title="snoozy-scribe model server", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app = FastAPI(
+        title="snoozy-scribe model server", version="1", lifespan=lifespan, docs_url=None, redoc_url=None
+    )
     app.state.jobs = TranscriptionJobs()
     app.state.api_key = api_key
 
@@ -261,8 +263,10 @@ def create_app(
     app.include_router(scribe_api.router(dictate, app.state.jobs))
 
     # Declared before the catch-all so they never start the engine.
-    @app.get("/health")
+    @app.get("/health", responses={200: {"model": schemas.Health}, "default": {"model": schemas.ErrorBody}})
     def health():
+        """Whether the server is up, and the engine's state. Never starts the
+        engine."""
         return {"status": "ok", "engine": engine.state}
 
     def model_entry(model_id: str, repo: str | None) -> dict:
@@ -273,13 +277,17 @@ def create_app(
             "downloaded": bool(repo) and models.is_downloaded(repo),
         }
 
-    @app.get("/v1/models")
+    @app.get("/v1/models", responses={200: {"model": schemas.ModelList}, "default": {"model": schemas.ErrorBody}})
     def list_models():
+        """The enabled roles, each with its assigned model and whether that
+        model is downloaded."""
         roles = [role for role in models.ROLES if models.endpoint_enabled(role)]
         return {"object": "list", "data": [model_entry(role, models.assigned(role)) for role in roles]}
 
-    @app.get("/v1/models/{model_id:path}")
+    @app.get("/v1/models/{model_id:path}", responses={200: {"model": schemas.ModelEntry}, "default": {"model": schemas.ErrorBody}})
     def get_model(model_id: str):
+        """One role (`chat`, `stt`, `tts`) with its assigned model, or a model
+        repo (`org/name`) with whether it is downloaded."""
         if model_id in models.ROLES:
             if not models.endpoint_enabled(model_id):
                 return disabled(model_id)
@@ -289,13 +297,15 @@ def create_app(
             return model_entry(model_id, model_id)
         return error(404, "model_not_found", f"{model_id!r} is neither a role ({', '.join(models.ROLES)}) nor a model repo.")
 
-    @app.get("/v1/audio/voices")
+    @app.get("/v1/audio/voices", responses={200: {"model": schemas.Voices}, "default": {"model": schemas.ErrorBody}})
     def list_voices(language: str | None = None):
+        """Known voices of the assigned `tts` model, optionally for one
+        `language` (such as `en` or `en-GB`)."""
         if not models.endpoint_enabled("tts"):
             return disabled("tts")
         return {"voices": models.voices(models.assigned("tts"), language)}
 
-    @app.api_route("/v1/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
+    @app.api_route("/v1/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"], include_in_schema=False)
     async def proxy(path: str, request: Request):
         endpoint = ENDPOINT_PATHS.get(path.strip("/"))
         if endpoint is not None and not models.endpoint_enabled(endpoint):
