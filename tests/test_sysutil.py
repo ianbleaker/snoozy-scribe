@@ -5,7 +5,7 @@ import subprocess
 import sys
 import time
 
-from snoozy_scribe.sysutil import folder_bytes, format_gb, pid_alive, stop_process
+from snoozy_scribe.sysutil import folder_bytes, format_gb, phys_footprint, pid_alive, stop_process
 
 
 def test_format_gb():
@@ -52,3 +52,10 @@ def test_stop_process_exited_is_noop():
     proc = subprocess.Popen(["true"])
     proc.wait()
     stop_process(proc, 0.2)
+
+
+def test_phys_footprint():
+    assert phys_footprint(os.getpid()) > 0
+    child = subprocess.Popen(["true"])
+    child.wait()
+    assert phys_footprint(child.pid) is None
