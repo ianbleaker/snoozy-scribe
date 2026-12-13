@@ -181,6 +181,22 @@ class ServerController:
         if self._gateway is not None:
             self._gateway.pool.stop(model)
 
+    def replace_model(self, old_model: str | None) -> None:
+        """A role moved off `old_model` (or was turned off): stop that
+        model's engine and wait for it to exit, then pin per the roles'
+        choices, on one thread, so a new pinned model is admitted with the
+        old one's memory already free."""
+        if not self.running:
+            return
+        gateway = self._gateway
+
+        def work() -> None:
+            if old_model:
+                gateway.pool.stop(old_model)
+            gateway.pin_roles()
+
+        threading.Thread(target=work, name="model-server-replace", daemon=True).start()
+
     def refresh_pins(self) -> None:
         """Pin or unpin models per each role's idle choice (models.role_pinned)
         while running, on a thread (pinning warms the model)."""

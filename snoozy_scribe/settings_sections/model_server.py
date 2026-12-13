@@ -650,9 +650,8 @@ class ModelServerSection:
             # Turned off: stop that role's model's engine, unless another
             # role still serves it (#165). Either way, pins follow.
             repo = models.assigned(name)
-            if not on and repo and not self._still_served(repo):
-                self._server.unload_model(repo)
-            self._server.refresh_pins()
+            stop = not on and repo and not self._still_served(repo)
+            self._server.replace_model(repo if stop else None)
         self._refresh_roles()
 
     @staticmethod
@@ -709,9 +708,8 @@ class ModelServerSection:
     def _reassigned(self, role: str, old_model: str | None) -> None:
         """`role` moved off `old_model`: stop only that model's engine, unless
         another role still serves it (#165), then pin per the new choice."""
-        if old_model and old_model != models.assigned(role) and not self._still_served(old_model):
-            self._server.unload_model(old_model)
-        self._server.refresh_pins()
+        stop = old_model and old_model != models.assigned(role) and not self._still_served(old_model)
+        self._server.replace_model(old_model if stop else None)
         self._refresh_roles()
 
     def _download_changed(self) -> None:
