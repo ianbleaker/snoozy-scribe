@@ -240,6 +240,7 @@ class DictateApp(rumps.App):
             None,
             # After the menu closes: showing it switches the activation policy.
             rumps.MenuItem("Transcribe Audio…", callback=lambda _s: self._after_menu(self._open_transcribe_window), key="t"),
+            rumps.MenuItem("Chat…", callback=lambda _s: self._after_menu(self._open_chat_window), key="k"),
             rumps.MenuItem("Settings…", callback=lambda _s: self._after_menu(self._open_settings_window), key=","),
             None,
             *self._release_items(),
@@ -283,6 +284,7 @@ class DictateApp(rumps.App):
         self._tap.start()
         self._settings_window = None
         self._transcribe_window = None
+        self._chat_window = None
         # Terminal runs skip this: their grants belong to Python, not the app.
         if running_as_bundle() and not all_granted():
             # NSApp isn't running until app.run(), so show on the first tick.
@@ -541,6 +543,14 @@ class DictateApp(rumps.App):
                 on_open_settings=lambda: self._open_settings_window("Transcription")
             )
         self._transcribe_window.show()
+
+    def _open_chat_window(self) -> None:
+        # Created once and kept, so the conversation survives closing it.
+        if self._chat_window is None:
+            from snoozy_scribe.chat_window import ChatWindow
+
+            self._chat_window = ChatWindow(on_open_settings=lambda: self._open_settings_window("Model Server"))
+        self._chat_window.show()
 
     def _open_settings_window(self, section: str | None = None, anchor: str | None = None) -> None:
         # Built on first open; kept, so sections keep their state.
