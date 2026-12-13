@@ -73,6 +73,10 @@ class ServerController:
             return f"running ≈{total / 1024**3:.0f} GB" if total else "running"
         return "idle"
 
+    def pin_error(self, role: str) -> str | None:
+        """Why `role`'s pinned model couldn't be kept loaded, while running."""
+        return self._gateway.pin_errors.get(role) if self.running else None
+
     @property
     def lan_access(self) -> bool:
         return models.lan_access()

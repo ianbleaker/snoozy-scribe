@@ -30,7 +30,10 @@ from snoozy_scribe.settings_sections.controls import ListField, NumberField, adv
 from snoozy_scribe.settings_sections.model_picker import (
     ModelPickerRow,
     ModelStatus,
+    fill,
+    set_warning,
     short,
+    warning_line,
 )
 
 log = logging.getLogger(__name__)
@@ -239,10 +242,18 @@ class ModelServerSection:
         self._role_idle = {
             role: cocoa_ui.popup([], lambda s, r=role: self._role_idle_picked(r, s), t, 200) for role in models.ROLES
         }
+        # Why a pinned role's model couldn't be kept loaded (#165).
+        self._pin_warnings = {role: warning_line() for role in models.ROLES}
+        role_idle_rows = []
+        for role, popup in self._role_idle.items():
+            top = cocoa_ui.row(IDLE_ROLE_LABELS[role], popup)
+            cell = cocoa_ui.stack([top, self._pin_warnings[role][0]], spacing=6)
+            fill(top, cell)
+            role_idle_rows.append(cell)
         memory_group = cocoa_ui.group(
             [
                 cocoa_ui.row("Default: unload after", self._idle.field, cocoa_ui.label("minutes idle", secondary=True)),
-                *(cocoa_ui.row(IDLE_ROLE_LABELS[role], popup) for role, popup in self._role_idle.items()),
+                *role_idle_rows,
                 cocoa_ui.row(self._memory),
                 cocoa_ui.row(self._allow),
             ],
@@ -384,6 +395,10 @@ class ModelServerSection:
                 popup.addItemWithTitle_(title)
                 popup.lastItem().setRepresentedObject_(item_key)
             popup.selectItemAtIndex_(popup.indexOfItemWithRepresentedObject_(key))
+            error = self._server.pin_error(role) if key == models.PINNED else None
+            line, text = self._pin_warnings[role]
+            set_warning(line, text, f"Couldn't keep it loaded: {error}" if error else None)
+            text.setToolTip_(error)
 
     def _role_idle_picked(self, role: str, popup) -> None:
         key = popup.selectedItem().representedObject()
