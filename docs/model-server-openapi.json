@@ -1,0 +1,1273 @@
+{
+  "components": {
+    "schemas": {
+      "DictationResult": {
+        "additionalProperties": false,
+        "properties": {
+          "clean": {
+            "description": "The cleaned-up text.",
+            "title": "Clean",
+            "type": "string"
+          },
+          "raw": {
+            "description": "Whisper's text after the regex filters and vocabulary.",
+            "title": "Raw",
+            "type": "string"
+          },
+          "used_fallback": {
+            "description": "True when the cleanup guard rejected the model's edit and `clean` is `raw`.",
+            "title": "Used Fallback",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "raw",
+          "clean",
+          "used_fallback"
+        ],
+        "title": "DictationResult",
+        "type": "object"
+      },
+      "ErrorBody": {
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorDetail"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "title": "ErrorBody",
+        "type": "object"
+      },
+      "ErrorDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "A stable, machine-readable error code, such as `bad_request`.",
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "description": "A human-readable explanation.",
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "ErrorDetail",
+        "type": "object"
+      },
+      "Health": {
+        "additionalProperties": false,
+        "properties": {
+          "engine": {
+            "description": "The engine child's state; `/health` never starts it.",
+            "enum": [
+              "stopped",
+              "starting",
+              "running"
+            ],
+            "title": "Engine",
+            "type": "string"
+          },
+          "status": {
+            "const": "ok",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "engine"
+        ],
+        "title": "Health",
+        "type": "object"
+      },
+      "JobError": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "traceback": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Traceback"
+          }
+        },
+        "required": [
+          "message",
+          "traceback"
+        ],
+        "title": "JobError",
+        "type": "object"
+      },
+      "JobProgress": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The step, such as \"Extracting zip\".",
+            "title": "Label"
+          },
+          "pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Percent done in this phase.",
+            "title": "Pct"
+          },
+          "phase": {
+            "description": "`vad` (speech detection) and `transcribe` carry `pct` and `track`; `step` carries `label`.",
+            "enum": [
+              "vad",
+              "transcribe",
+              "step"
+            ],
+            "title": "Phase",
+            "type": "string"
+          },
+          "track": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The track being worked on.",
+            "title": "Track"
+          }
+        },
+        "required": [
+          "phase",
+          "pct",
+          "track",
+          "label"
+        ],
+        "title": "JobProgress",
+        "type": "object"
+      },
+      "JobResult": {
+        "additionalProperties": false,
+        "properties": {
+          "failed": {
+            "description": "Files that failed in a batch, each as `{\"file\": name, \"message\": reason}`.",
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "title": "Failed",
+            "type": "array"
+          },
+          "files": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Every file the run wrote, by name, with its text.",
+            "title": "Files",
+            "type": "object"
+          },
+          "transcript": {
+            "description": "The transcript's text.",
+            "title": "Transcript",
+            "type": "string"
+          }
+        },
+        "required": [
+          "transcript",
+          "files",
+          "failed"
+        ],
+        "title": "JobResult",
+        "type": "object"
+      },
+      "ModelEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "downloaded": {
+            "description": "Whether that model is fully downloaded.",
+            "title": "Downloaded",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "The role (`chat`, `stt`, `tts`) or model repo asked for.",
+            "title": "Id",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The model repo serving it, or null when the role has none assigned.",
+            "title": "Model"
+          },
+          "object": {
+            "const": "model",
+            "title": "Object",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "object",
+          "model",
+          "downloaded"
+        ],
+        "title": "ModelEntry",
+        "type": "object"
+      },
+      "ModelList": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "description": "One entry per enabled role.",
+            "items": {
+              "$ref": "#/components/schemas/ModelEntry"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "object": {
+            "const": "list",
+            "title": "Object",
+            "type": "string"
+          }
+        },
+        "required": [
+          "object",
+          "data"
+        ],
+        "title": "ModelList",
+        "type": "object"
+      },
+      "StatsFigures": {
+        "additionalProperties": false,
+        "properties": {
+          "audio_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Seconds of audio transcribed.",
+            "title": "Audio S"
+          },
+          "avg_decode_tok_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Decode Tok S"
+          },
+          "avg_prefill_tok_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Prefill Tok S"
+          },
+          "avg_rtf": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Mean real-time factor of `stt` requests (elapsed over audio).",
+            "title": "Avg Rtf"
+          },
+          "avg_ttft_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Ttft S"
+          },
+          "cache_efficiency": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Cached over prompt tokens, where both are known.",
+            "title": "Cache Efficiency"
+          },
+          "cached_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cached Tokens"
+          },
+          "completion_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completion Tokens"
+          },
+          "errors": {
+            "description": "Requests answered with status 400 or above.",
+            "title": "Errors",
+            "type": "integer"
+          },
+          "input_chars": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Characters of `tts` input.",
+            "title": "Input Chars"
+          },
+          "prompt_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Tokens"
+          },
+          "requests": {
+            "title": "Requests",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "requests",
+          "errors",
+          "prompt_tokens",
+          "cached_tokens",
+          "cache_efficiency",
+          "completion_tokens",
+          "avg_prefill_tok_s",
+          "avg_decode_tok_s",
+          "avg_ttft_s",
+          "audio_s",
+          "avg_rtf",
+          "input_chars"
+        ],
+        "title": "StatsFigures",
+        "type": "object"
+      },
+      "StatsReport": {
+        "additionalProperties": false,
+        "properties": {
+          "by_client": {
+            "items": {
+              "$ref": "#/components/schemas/StatsRow"
+            },
+            "title": "By Client",
+            "type": "array"
+          },
+          "by_model": {
+            "items": {
+              "$ref": "#/components/schemas/StatsRow"
+            },
+            "title": "By Model",
+            "type": "array"
+          },
+          "by_role": {
+            "items": {
+              "$ref": "#/components/schemas/StatsRow"
+            },
+            "title": "By Role",
+            "type": "array"
+          },
+          "clients": {
+            "description": "Every client seen in the period, ignoring the filters.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Clients",
+            "type": "array"
+          },
+          "models": {
+            "description": "Every model seen in the period, ignoring the filters.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "period": {
+            "enum": [
+              "session",
+              "all"
+            ],
+            "title": "Period",
+            "type": "string"
+          },
+          "roles": {
+            "description": "Every role seen in the period, ignoring the filters.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Roles",
+            "type": "array"
+          },
+          "session_start": {
+            "description": "When this server session started, as a Unix time.",
+            "title": "Session Start",
+            "type": "number"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/StatsFigures",
+            "description": "The period's figures under the filters."
+          }
+        },
+        "required": [
+          "period",
+          "session_start",
+          "summary",
+          "by_client",
+          "by_role",
+          "by_model",
+          "clients",
+          "roles",
+          "models"
+        ],
+        "title": "StatsReport",
+        "type": "object"
+      },
+      "StatsRow": {
+        "additionalProperties": false,
+        "properties": {
+          "audio_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Seconds of audio transcribed.",
+            "title": "Audio S"
+          },
+          "avg_decode_tok_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Decode Tok S"
+          },
+          "avg_prefill_tok_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Prefill Tok S"
+          },
+          "avg_rtf": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Mean real-time factor of `stt` requests (elapsed over audio).",
+            "title": "Avg Rtf"
+          },
+          "avg_ttft_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Ttft S"
+          },
+          "cache_efficiency": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Cached over prompt tokens, where both are known.",
+            "title": "Cache Efficiency"
+          },
+          "cached_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cached Tokens"
+          },
+          "completion_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completion Tokens"
+          },
+          "errors": {
+            "description": "Requests answered with status 400 or above.",
+            "title": "Errors",
+            "type": "integer"
+          },
+          "input_chars": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Characters of `tts` input.",
+            "title": "Input Chars"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "prompt_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Tokens"
+          },
+          "requests": {
+            "title": "Requests",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "requests",
+          "errors",
+          "prompt_tokens",
+          "cached_tokens",
+          "cache_efficiency",
+          "completion_tokens",
+          "avg_prefill_tok_s",
+          "avg_decode_tok_s",
+          "avg_ttft_s",
+          "audio_s",
+          "avg_rtf",
+          "input_chars",
+          "name"
+        ],
+        "title": "StatsRow",
+        "type": "object"
+      },
+      "TranscriptionJob": {
+        "additionalProperties": false,
+        "properties": {
+          "created": {
+            "description": "When the job was submitted, ISO 8601 in UTC.",
+            "title": "Created",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobError"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when `failed`."
+          },
+          "finished": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When it finished; it is kept for an hour after.",
+            "title": "Finished"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Present only while `queued`: 1 is next. One job runs at a time.",
+            "title": "Position"
+          },
+          "progress": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobProgress"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The latest progress, or null before the first."
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobResult"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when `done`."
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "done",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "progress",
+          "created",
+          "finished",
+          "result",
+          "error"
+        ],
+        "title": "TranscriptionJob",
+        "type": "object"
+      },
+      "Voices": {
+        "additionalProperties": false,
+        "properties": {
+          "voices": {
+            "description": "Known voices of the assigned `tts` model.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Voices",
+            "type": "array"
+          }
+        },
+        "required": [
+          "voices"
+        ],
+        "title": "Voices",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "title": "snoozy-scribe model server",
+    "version": "1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/health": {
+      "get": {
+        "description": "Whether the server is up, and the engine's state. Never starts the\nengine.",
+        "operationId": "health_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "summary": "Health"
+      }
+    },
+    "/scribe/v1/dictations": {
+      "post": {
+        "description": "Run a short clip (up to 300 s) through Scribe's dictation pipeline:\nWhisper with the user's vocabularies, then the cleanup model. Answers\nwith the text when done; there is nothing to poll. Needs the Scribe\napp: the standalone server answers 503 `dictation_unavailable`.",
+        "operationId": "dictation_scribe_v1_dictations_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "app": {
+                    "description": "The app the text is for, so cleanup matches its conventions.",
+                    "type": "string"
+                  },
+                  "cleanup": {
+                    "description": "`false` returns Whisper's text as `clean` too. Default `true`.",
+                    "enum": [
+                      "true",
+                      "false"
+                    ],
+                    "type": "string"
+                  },
+                  "file": {
+                    "description": "The audio (or Craig zip) as an upload.",
+                    "format": "binary",
+                    "type": "string"
+                  },
+                  "language": {
+                    "description": "`auto`, or a Whisper language code such as `en`. Omitted, the configured language applies.",
+                    "type": "string"
+                  },
+                  "path": {
+                    "description": "An absolute path to a file on this Mac (`~` is expanded). Only accepted from this Mac.",
+                    "type": "string"
+                  },
+                  "window": {
+                    "description": "That app's window title; used only with `app`.",
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "description": "A multipart form with exactly one of `file` (an upload) or `path` (a local path).",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DictationResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "summary": "Dictation"
+      }
+    },
+    "/scribe/v1/stats": {
+      "get": {
+        "description": "Serving stats for the proxied `/v1` requests: totals and averages\nfor `period` (`session` or `all`), narrowed by the optional `client`,\n`role` and `model` filters, with breakdowns by each.",
+        "operationId": "get_stats_scribe_v1_stats_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "period",
+            "required": false,
+            "schema": {
+              "default": "session",
+              "title": "Period",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "client",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Client"
+            }
+          },
+          {
+            "in": "query",
+            "name": "role",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Role"
+            }
+          },
+          {
+            "in": "query",
+            "name": "model",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Model"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatsReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "summary": "Get Stats"
+      }
+    },
+    "/scribe/v1/transcriptions": {
+      "post": {
+        "description": "Queue a Craig export (zip) or audio file for the full transcription\npipeline. Answers 202 with the job; poll it until `done` or `failed`.\nOmitted fields keep the user's config defaults.",
+        "operationId": "submit_transcription_scribe_v1_transcriptions_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "bleed_markers": {
+                    "description": "Show or hide the mic-bleed markers.",
+                    "enum": [
+                      "show",
+                      "hide"
+                    ],
+                    "type": "string"
+                  },
+                  "end": {
+                    "description": "Transcribe up to this point of the recording, `HH:MM:SS`.",
+                    "type": "string"
+                  },
+                  "file": {
+                    "description": "The audio (or Craig zip) as an upload.",
+                    "format": "binary",
+                    "type": "string"
+                  },
+                  "inaudible": {
+                    "description": "Show or hide inaudible placeholders.",
+                    "enum": [
+                      "show",
+                      "hide"
+                    ],
+                    "type": "string"
+                  },
+                  "path": {
+                    "description": "An absolute path to a file on this Mac (`~` is expanded). Only accepted from this Mac.",
+                    "type": "string"
+                  },
+                  "shared_mic": {
+                    "description": "Tracks carrying several players (`USER@START[-END]=NAME,NAME`); separate several with `;`.",
+                    "type": "string"
+                  },
+                  "speaker": {
+                    "description": "The speaker name for a single audio file.",
+                    "type": "string"
+                  },
+                  "start": {
+                    "description": "Transcribe from this point of the recording, `HH:MM:SS`.",
+                    "type": "string"
+                  },
+                  "timestamps": {
+                    "description": "The timestamp style.",
+                    "enum": [
+                      "elapsed",
+                      "clock"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "description": "A multipart form with exactly one of `file` (an upload) or `path` (a local path).",
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TranscriptionJob"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "summary": "Submit Transcription"
+      }
+    },
+    "/scribe/v1/transcriptions/{job_id}": {
+      "delete": {
+        "description": "Cancel a queued or running job, or discard a finished one, with its\nfiles. Answers with the job's final state.",
+        "operationId": "delete_transcription_scribe_v1_transcriptions__job_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TranscriptionJob"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "summary": "Delete Transcription"
+      },
+      "get": {
+        "description": "A transcription job's current state. Finished jobs are kept for an\nhour, then answer 404 `job_not_found`.",
+        "operationId": "get_transcription_scribe_v1_transcriptions__job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TranscriptionJob"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "summary": "Get Transcription"
+      }
+    },
+    "/v1/audio/voices": {
+      "get": {
+        "description": "Known voices of the assigned `tts` model, optionally for one\n`language` (such as `en` or `en-GB`).",
+        "operationId": "list_voices_v1_audio_voices_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "language",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Language"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Voices"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "summary": "List Voices"
+      }
+    },
+    "/v1/models": {
+      "get": {
+        "description": "The enabled roles, each with its assigned model and whether that\nmodel is downloaded.",
+        "operationId": "list_models_v1_models_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "summary": "List Models"
+      }
+    },
+    "/v1/models/{model_id}": {
+      "get": {
+        "description": "One role (`chat`, `stt`, `tts`) with its assigned model, or a model\nrepo (`org/name`) with whether it is downloaded.",
+        "operationId": "get_model_v1_models__model_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "title": "Model Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelEntry"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "summary": "Get Model"
+      }
+    }
+  }
+}

@@ -97,6 +97,8 @@ Models must be downloaded before use. The server never downloads one: a request 
 
 ## Endpoints
 
+[model-server-openapi.json](model-server-openapi.json) is an OpenAPI 3 schema of the gateway's own routes (`/health`, `/v1/models`, `/v1/audio/voices` and `/scribe/v1/...`), generated from the code. The proxied engine endpoints below aren't in it.
+
 Served by Scribe itself, without loading any model:
 
 - `GET /health` → `{"status": "ok", "engine": "stopped" | "starting" | "running"}`
