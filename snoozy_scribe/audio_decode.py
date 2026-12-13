@@ -203,3 +203,22 @@ def recording_start(audio_path: Path) -> datetime:
         mtime = datetime.fromtimestamp(audio_path.stat().st_mtime, tz=timezone.utc)
         stamp = mtime - timedelta(seconds=probe_duration(audio_path))
     return stamp.astimezone()
+
+
+def probe_duration_bytes(data: bytes, suffix: str = "") -> float | None:
+    """An in-memory clip's duration in seconds, or None when it can't be read.
+
+    Written to a temporary file (`suffix`, such as ".m4a", helps the
+    decoder pick a format) and measured with probe_duration, so it reads
+    every format transcription does. Used for serving stats, so any failure
+    is None, never an error."""
+    import tempfile
+
+    try:
+        with tempfile.NamedTemporaryFile(suffix=suffix, prefix="scribe-probe-") as f:
+            f.write(data)
+            f.flush()
+            seconds = probe_duration(Path(f.name))
+    except Exception:
+        return None
+    return seconds if seconds > 0 else None

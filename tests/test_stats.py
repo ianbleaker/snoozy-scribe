@@ -213,7 +213,11 @@ def test_malformed_json_passes_through():
 
 
 def test_json_tap_reads_usage():
-    reply = {"choices": [{"message": {"content": "x"}}], "usage": USAGE_CHUNK["usage"], "timings": USAGE_CHUNK["timings"]}
+    reply = {
+        "choices": [{"message": {"content": "x"}}],
+        "usage": USAGE_CHUNK["usage"],
+        "timings": USAGE_CHUNK["timings"],
+    }
     body = json.dumps(reply).encode()
     tap = JSONUsageTap()
     assert run(tap, [body[:10], body[10:]]) == body
