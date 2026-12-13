@@ -104,6 +104,9 @@ class ModelServerSection:
         # the main thread; a newer serial drops an older read.
         self._stats_repeater = cocoa_ui.Repeater(5.0, self._refresh_stats)
         self._stats_serial = 0
+        # A pinned role whose model was downloading pins once it lands (#165).
+        self._last_download = self._downloader.active_repo
+        self._downloader.add_listener(self._download_changed)
 
     # --- build ---------------------------------------------------------------
 
@@ -112,6 +115,8 @@ class ModelServerSection:
             self._assign(role, repo)
 
         def other(repo):
+            old = models.assigned(role)
+
             def change(saved):
                 added = saved.get("added") if isinstance(saved.get("added"), dict) else {}
                 repos = [r for r in added.get(role, []) if r != repo]
@@ -122,7 +127,7 @@ class ModelServerSection:
                 saved["models"] = assigned
 
             models.update_server_state(change)
-            self._reassigned()
+            self._reassigned(role, old)
 
         return ModelPickerRow(
             ROLE_LABELS[role],
@@ -359,6 +364,7 @@ class ModelServerSection:
             value = int(value) if value == int(value) else value
         if value != models.role_idle_minutes(role):
             models.set_role_idle_minutes(role, value)
+            self._server.refresh_pins()
         self._refresh_role_idle()
 
     def _sampling_group(self):
@@ -578,10 +584,19 @@ class ModelServerSection:
 
     def _endpoint_changed(self, name: str, on: bool) -> None:
         models.set_endpoint_enabled(name, on)
-        # mlx_vlm keeps every loaded model resident: drop one just turned off.
-        if not on and name in models.ROLES and self._server.engine_state != "stopped":
-            self._server.unload()
+        if name in models.ROLES:
+            # Turned off: stop that role's model's engine, unless another
+            # role still serves it (#165). Either way, pins follow.
+            repo = models.assigned(name)
+            if not on and repo and not self._still_served(repo):
+                self._server.unload_model(repo)
+            self._server.refresh_pins()
         self._refresh_roles()
+
+    @staticmethod
+    def _still_served(repo: str) -> bool:
+        """Whether an enabled role is assigned `repo`."""
+        return any(models.assigned(r) == repo and models.endpoint_enabled(r) for r in models.ROLES)
 
     def _refresh_roles(self) -> None:
         for row in self._rows.values():
@@ -629,22 +644,35 @@ class ModelServerSection:
 
     # --- actions -------------------------------------------------------------
 
-    def _reassigned(self) -> None:
-        # mlx_vlm keeps every loaded model resident: drop the old set.
-        if self._server.engine_state != "stopped":
-            self._server.unload()
+    def _reassigned(self, role: str, old_model: str | None) -> None:
+        """`role` moved off `old_model`: stop only that model's engine, unless
+        another role still serves it (#165), then pin per the new choice."""
+        if old_model and old_model != models.assigned(role) and not self._still_served(old_model):
+            self._server.unload_model(old_model)
+        self._server.refresh_pins()
         self._refresh_roles()
 
+    def _download_changed(self) -> None:
+        active = self._downloader.active_repo
+        if active != self._last_download:
+            finished, self._last_download = self._last_download is not None and active is None, active
+            if finished:
+                self._server.refresh_pins()
+
     def _assign(self, role: str, repo: str | None) -> None:
+        old = models.assigned(role)
+
         def change(saved):
             assigned = saved.get("models") if isinstance(saved.get("models"), dict) else {}
             assigned[role] = repo
             saved["models"] = assigned
 
         models.update_server_state(change)
-        self._reassigned()
+        self._reassigned(role, old)
 
     def _reset(self, role: str) -> None:
+        old = models.assigned(role)
+
         def change(saved):
             assigned = saved.get("models")
             if isinstance(assigned, dict):
@@ -653,7 +681,7 @@ class ModelServerSection:
                     saved.pop("models")
 
         models.update_server_state(change)
-        self._reassigned()
+        self._reassigned(role, old)
 
     def _allow_changed(self) -> None:
         allowed = self._allow.state() == AppKit.NSControlStateValueOn
