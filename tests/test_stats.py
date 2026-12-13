@@ -123,3 +123,105 @@ def test_breakdown_order():
 
 def test_store_is_under_data_dir():
     assert stats.store().path.parts[-2:] == ("stats", "requests.jsonl")
+
+
+# --- usage taps -------------------------------------------------------------
+
+import json  # noqa: E402
+
+from snoozy_scribe.server.stats import JSONUsageTap, SSEUsageTap  # noqa: E402
+
+
+def sse(obj, end=b"\n\n") -> bytes:
+    return b"data: " + json.dumps(obj).encode() + end
+
+
+ROLE_CHUNK = {"choices": [{"delta": {"role": "assistant", "content": ""}}], "usage": None}
+TEXT_CHUNK = {"choices": [{"delta": {"content": "Hi"}}], "usage": None, "timings": {"predicted_per_second": 9.0}}
+USAGE_CHUNK = {
+    "choices": [],
+    "usage": {"prompt_tokens": 25, "completion_tokens": 3, "prompt_tokens_details": {"cached_tokens": 4}},
+    "timings": {"prompt_per_second": 65.0, "predicted_per_second": 42.0, "peak_memory": 32.7},
+}
+STREAM = sse(ROLE_CHUNK) + sse(TEXT_CHUNK) + sse(USAGE_CHUNK) + b"data: [DONE]\n\n"
+
+
+class Clock:
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+
+def run(tap, chunks, clock=None, step=0.0):
+    out = b""
+    for chunk in chunks:
+        if clock is not None:
+            clock.now += step
+        out += tap.feed(chunk)
+    return out + tap.finish()
+
+
+def test_events_split_across_chunks():
+    tap = SSEUsageTap(strip_usage=False)
+    pieces = [STREAM[i : i + 7] for i in range(0, len(STREAM), 7)]
+    assert run(tap, pieces) == STREAM
+    assert tap.usage == USAGE_CHUNK["usage"] and tap.timings == USAGE_CHUNK["timings"]
+
+
+def test_crlf_line_endings():
+    stream = STREAM.replace(b"\n", b"\r\n")
+    tap = SSEUsageTap(strip_usage=True)
+    out = run(tap, [stream[i : i + 5] for i in range(0, len(stream), 5)])
+    assert tap.usage["prompt_tokens"] == 25
+    assert b'"choices": []' not in out and out.endswith(b"data: [DONE]\r\n\r\n")
+
+
+def test_usage_stripped_or_kept():
+    stripped = SSEUsageTap(strip_usage=True)
+    assert run(stripped, [STREAM]) == sse(ROLE_CHUNK) + sse(TEXT_CHUNK) + b"data: [DONE]\n\n"
+    kept = SSEUsageTap(strip_usage=False)
+    assert run(kept, [STREAM]) == STREAM
+    assert stripped.usage == kept.usage
+
+
+def test_null_usage_chunks_never_stripped():
+    tap = SSEUsageTap(strip_usage=True)
+    empty_null = {"choices": [], "usage": None}
+    assert run(tap, [sse(empty_null) + sse(TEXT_CHUNK)]) == sse(empty_null) + sse(TEXT_CHUNK)
+    assert tap.usage is None and tap.timings is None
+
+
+def test_ttft_from_first_non_empty_delta():
+    clock = Clock()
+    tap = SSEUsageTap(clock=clock)
+    clock.now = 1.0
+    tap.feed(sse(ROLE_CHUNK))
+    clock.now = 2.5
+    tap.feed(sse({"choices": [{"delta": {"reasoning_content": "hmm"}}], "usage": None}))
+    clock.now = 4.0
+    tap.feed(sse(TEXT_CHUNK))
+    assert tap.ttft_s == 2.5
+
+
+def test_malformed_json_passes_through():
+    tap = SSEUsageTap(strip_usage=True)
+    stream = b"data: {oops\n\n: comment\n\n" + sse(USAGE_CHUNK, end=b"")
+    assert run(tap, [stream]) == b"data: {oops\n\n: comment\n\n"
+    assert tap.usage["completion_tokens"] == 3
+
+
+def test_json_tap_reads_usage():
+    reply = {"choices": [{"message": {"content": "x"}}], "usage": USAGE_CHUNK["usage"], "timings": USAGE_CHUNK["timings"]}
+    body = json.dumps(reply).encode()
+    tap = JSONUsageTap()
+    assert run(tap, [body[:10], body[10:]]) == body
+    assert tap.usage["prompt_tokens"] == 25 and tap.timings["peak_memory"] == 32.7
+
+
+def test_over_limit_json_gives_no_usage():
+    body = json.dumps({"usage": {"prompt_tokens": 1}, "pad": "x" * 100}).encode()
+    tap = JSONUsageTap(limit=50)
+    assert run(tap, [body[:40], body[40:]]) == body
+    assert tap.usage is None

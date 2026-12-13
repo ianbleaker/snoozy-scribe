@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import time
 from collections.abc import Iterable, Mapping
@@ -214,3 +215,120 @@ def breakdown(
     rows = [(name, summarize(group)) for name, group in groups.items()]
     rows.sort(key=lambda row: (-row[1]["requests"], row[0]))
     return rows
+
+
+# --- reading usage out of engine replies --------------------------------------
+
+_EVENT_END = re.compile(rb"\r?\n\r?\n")
+JSON_LIMIT = 8 * 1024 * 1024
+
+
+def _event_data(event: bytes):
+    """The JSON of an SSE event's `data:` lines, or None (no data, [DONE],
+    not JSON, not an object)."""
+    lines = [line[5:].lstrip() for line in event.splitlines() if line.startswith(b"data:")]
+    if not lines:
+        return None
+    data = b"\n".join(lines).strip()
+    if not data or data == b"[DONE]":
+        return None
+    try:
+        parsed = json.loads(data)
+    except ValueError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _has_output(choices) -> bool:
+    """Whether a chunk's first choice carries reply or reasoning text (not
+    just the role)."""
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        return False
+    delta = choices[0].get("delta")
+    if not isinstance(delta, dict):
+        return False
+    return any(isinstance(delta.get(key), str) and delta[key] for key in ("content", "reasoning_content", "reasoning"))
+
+
+class SSEUsageTap:
+    """Watches a streamed chat reply as it's relayed: the time to the first
+    reply or reasoning text, and the `usage`/`timings` of the usage event
+    (`"choices": []` with a non-null `usage`; every other chunk has
+    `"usage": null`). With `strip_usage` that one event is dropped, for a
+    client that didn't ask for it. Everything else passes through as is."""
+
+    def __init__(self, strip_usage: bool = False, clock=time.monotonic, started: float | None = None) -> None:
+        self.strip_usage = strip_usage
+        self._clock = clock
+        self.started = clock() if started is None else started
+        self.ttft_s: float | None = None
+        self.usage: dict | None = None
+        self.timings: dict | None = None
+        self._buffer = b""
+
+    def feed(self, chunk: bytes) -> bytes:
+        """The bytes to relay now: every whole event so far."""
+        self._buffer += chunk
+        out = []
+        while True:
+            match = _EVENT_END.search(self._buffer)
+            if match is None:
+                break
+            event, self._buffer = self._buffer[: match.end()], self._buffer[match.end() :]
+            out.append(self._event(event))
+        return b"".join(out)
+
+    def finish(self) -> bytes:
+        """The rest, at the end of the stream (an event without its blank line)."""
+        rest, self._buffer = self._buffer, b""
+        return self._event(rest) if rest else b""
+
+    def _event(self, event: bytes) -> bytes:
+        data = _event_data(event)
+        if data is None:
+            return event
+        choices = data.get("choices")
+        usage = data.get("usage")
+        if choices == [] and isinstance(usage, dict):
+            self.usage = usage
+            if isinstance(data.get("timings"), dict):
+                self.timings = data["timings"]
+            return b"" if self.strip_usage else event
+        if self.ttft_s is None and _has_output(choices):
+            self.ttft_s = self._clock() - self.started
+        return event
+
+
+class JSONUsageTap:
+    """Collects a non-streamed JSON reply (up to `limit` bytes; past that it
+    gives up quietly) to read its `usage` and `timings` at the end."""
+
+    def __init__(self, limit: int = JSON_LIMIT) -> None:
+        self.limit = limit
+        self.usage: dict | None = None
+        self.timings: dict | None = None
+        self._parts: list[bytes] | None = []
+        self._size = 0
+
+    def feed(self, chunk: bytes) -> bytes:
+        if self._parts is not None:
+            self._size += len(chunk)
+            if self._size > self.limit:
+                self._parts = None
+            else:
+                self._parts.append(chunk)
+        return chunk
+
+    def finish(self) -> bytes:
+        if self._parts:
+            try:
+                data = json.loads(b"".join(self._parts))
+            except ValueError:
+                data = None
+            if isinstance(data, dict):
+                if isinstance(data.get("usage"), dict):
+                    self.usage = data["usage"]
+                if isinstance(data.get("timings"), dict):
+                    self.timings = data["timings"]
+        self._parts = None
+        return b""
