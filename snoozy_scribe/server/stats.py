@@ -332,3 +332,29 @@ class JSONUsageTap:
                     self.timings = data["timings"]
         self._parts = None
         return b""
+
+
+def _number(value):
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def usage_figures(usage: dict | None, timings: dict | None) -> dict:
+    """A chat record's token and speed figures from the engine's `usage` and
+    `timings` (OpenAI chat or Responses names), null where absent."""
+    usage = usage if isinstance(usage, dict) else {}
+    timings = timings if isinstance(timings, dict) else {}
+    details = usage.get("prompt_tokens_details")
+    if not isinstance(details, dict):
+        details = usage.get("input_tokens_details")
+    prompt = usage.get("prompt_tokens", usage.get("input_tokens"))
+    completion = usage.get("completion_tokens", usage.get("output_tokens"))
+    peak = _number(timings.get("peak_memory"))
+    return {
+        "prompt_tokens": _number(prompt),
+        "cached_tokens": _number(details.get("cached_tokens")) if isinstance(details, dict) else None,
+        "completion_tokens": _number(completion),
+        "prefill_tok_s": _number(timings.get("prompt_per_second")),
+        "decode_tok_s": _number(timings.get("predicted_per_second")),
+        # mlx_vlm reports 0.0 when it didn't measure.
+        "peak_memory_gb": peak if peak else None,
+    }
