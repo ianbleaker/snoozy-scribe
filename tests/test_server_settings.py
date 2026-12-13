@@ -192,7 +192,9 @@ def test_engine_cant_load_vlm_in_mlx_lm_layout(monkeypatch):
         monkeypatch,
         {
             ("org/lm-layout", "config.json"): vlm,
-            ("org/lm-layout", "model.safetensors.index.json"): {"weight_map": {"model.layers.0.w": "a", "lm_head.w": "a"}},
+            ("org/lm-layout", "model.safetensors.index.json"): {
+                "weight_map": {"model.layers.0.w": "a", "lm_head.w": "a"}
+            },
             ("org/vlm-layout", "config.json"): vlm,
             ("org/vlm-layout", "model.safetensors.index.json"): {
                 "weight_map": {"language_model.model.layers.0.w": "a", "vision_tower.w": "a"}
