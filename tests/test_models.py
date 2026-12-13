@@ -152,3 +152,31 @@ def test_use_model_defaults_hides_config_overrides(server):
     server_models.set_sampling_override("org/m", "temperature", 0.7)
     server_models.clear_sampling_overrides("org/m")
     assert server_models.sampling_overrides("org/m") == {}
+
+
+def test_pinned_round_trips(server):
+    server(config={"role_idle_minutes": {"chat": "pinned"}})
+    assert server_models.role_idle_minutes("chat") == server_models.PINNED
+    assert server_models.role_idle_timeout("chat") is None
+    assert server_models.role_pinned("chat")
+    assert not server_models.role_pinned("stt")
+    server(state={"enabled": True})
+    server_models.set_role_idle_minutes("stt", server_models.PINNED)
+    assert server_models.server_state()["role_idle_minutes"] == {"stt": "pinned"}
+    assert server_models.role_idle_minutes("stt") == server_models.PINNED
+    assert server_models.role_idle_timeout("stt") is None
+
+
+def test_pinned_needs_the_endpoint_on(server):
+    server(state={"role_idle_minutes": {"chat": "pinned"}, "endpoints": {"chat": False}})
+    assert not server_models.role_pinned("chat")
+    assert server_models.role_idle_timeout("chat") is None
+
+
+def test_other_strings_still_rejected(server, caplog):
+    server(state={"idle_minutes": 7, "role_idle_minutes": {"chat": "pin"}})
+    assert server_models.role_idle_timeout("chat") == 420
+    assert not server_models.role_pinned("chat")
+    assert "ignoring role_idle_minutes.chat 'pin'" in caplog.text
+    with pytest.raises(ValueError):
+        server_models.set_role_idle_minutes("chat", "Pinned")
