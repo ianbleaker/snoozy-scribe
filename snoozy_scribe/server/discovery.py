@@ -25,7 +25,7 @@ DISCOVERY_VERSION = 1
 
 def write(
     url: str,
-    engine_pid: int | None,
+    engine_pids: list[int],
     api_key: str | None = None,
     lan_urls: list[str] | None = None,
     lan_pin: str | None = None,
@@ -34,9 +34,17 @@ def write(
 
     `api_key`, `lan_urls` and `lan_pin` (the HTTPS certificate's key pin,
     #133) are written only while LAN access is on. The file is 0600, since
-    it can hold the key.
+    it can hold the key. `engine_pids` are every running engine child's
+    (#165), oldest first; `engine_pid` keeps the oldest (or null) for
+    clients that read only that.
     """
-    info = {"version": DISCOVERY_VERSION, "url": url, "pid": os.getpid(), "engine_pid": engine_pid}
+    info = {
+        "version": DISCOVERY_VERSION,
+        "url": url,
+        "pid": os.getpid(),
+        "engine_pid": engine_pids[0] if engine_pids else None,
+        "engine_pids": list(engine_pids),
+    }
     if api_key is not None:
         info["api_key"] = api_key
     if lan_urls is not None:
@@ -91,9 +99,9 @@ def remove() -> None:
 def clear_stale() -> None:
     """Undo a run that died without stopping its server.
 
-    Acts only when the app that wrote server.json is gone: then its engine
-    (if still alive and really an mlx_vlm.server) is killed and the file
-    removed. A file written by a live app, such as the other build (dev and
+    Acts only when the app that wrote server.json is gone: then its engines
+    (`engine_pids`, else `engine_pid`; each only if still alive and really
+    an mlx_vlm.server) are killed and the file removed. A file written by a live app, such as the other build (dev and
     release share Application Support), is left alone.
     """
     try:
@@ -106,8 +114,11 @@ def clear_stale() -> None:
         owner = info.get("pid")
         if isinstance(owner, int) and owner != os.getpid() and pid_alive(owner):
             return
-        engine_pid = info.get("engine_pid")
-        if isinstance(engine_pid, int):
-            kill_stale(engine_pid)
+        pids = info.get("engine_pids")
+        if not isinstance(pids, list):
+            pids = [info.get("engine_pid")]
+        for pid in pids:
+            if isinstance(pid, int) and not isinstance(pid, bool):
+                kill_stale(pid)
     log.info("model server: removing stale %s", DISCOVERY_PATH)
     remove()

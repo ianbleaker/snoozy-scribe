@@ -619,13 +619,13 @@ class Gateway:
         if self.lan and self._app is not None:
             discovery.write(
                 self.url,
-                next(iter(self.pool.pids()), None),
+                self.pool.pids(),
                 api_key=self._app.state.api_key,
                 lan_urls=self._lan_urls,
                 lan_pin=self.lan_pin,
             )
         else:
-            discovery.write(self.url, next(iter(self.pool.pids()), None))
+            discovery.write(self.url, self.pool.pids())
 
     def _lan_listener(self) -> tuple[socket.socket, uvicorn.Config]:
         """Bind the HTTPS socket and set up its certificate. Raises OSError."""
