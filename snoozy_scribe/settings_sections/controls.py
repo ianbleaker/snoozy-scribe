@@ -103,13 +103,23 @@ class NumberField:
 
 
 class TextSetting:
-    """A text field committed when editing ends. An empty value, or one
-    `validate` rejects (an inline warning under it, cleared on the next
-    edit), reverts to the last good value. `view` holds both."""
+    """A text field committed when editing ends. An empty value (unless
+    `allow_empty`, which commits `""`), or one `validate` rejects (an inline
+    warning under it, cleared on the next edit), reverts to the last good
+    value. `view` holds both."""
 
-    def __init__(self, on_commit: Callable[[str], None], targets: list, validate=None, width: float = 260) -> None:
+    def __init__(
+        self,
+        on_commit: Callable[[str], None],
+        targets: list,
+        validate=None,
+        width: float = 260,
+        *,
+        allow_empty: bool = False,
+    ) -> None:
         self._on_commit = on_commit
         self._validate = validate
+        self._allow_empty = allow_empty
         self._value = ""
         self._warning, self._warning_text = warning_line()
         self._warning_text.setLineBreakMode_(AppKit.NSLineBreakByWordWrapping)
@@ -137,8 +147,13 @@ class TextSetting:
         if text == self._value:
             return
         if not text.strip():
-            self.set_value(self._value)
-            return
+            if not self._allow_empty:
+                self.set_value(self._value)
+                return
+            text = ""
+            if text == self._value:
+                self.set_value(self._value)
+                return
         error = self._validate(text) if self._validate is not None else None
         if error:
             self.set_value(self._value)
