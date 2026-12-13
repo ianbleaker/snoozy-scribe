@@ -39,13 +39,6 @@ MODEL_TOOLTIP = "Other apps using the chat role will wait while models swap."
 FOLLOW_SLACK = 40
 
 
-class _FlippedView(AppKit.NSView):
-    """The transcript's document view: top-down, so turns grow downwards."""
-
-    def isFlipped(self):
-        return True
-
-
 def _wrapping_label(text: str, size: float = 13, secondary: bool = False):
     label = AppKit.NSTextField.wrappingLabelWithString_(text)
     label.setFont_(AppKit.NSFont.systemFontOfSize_(size))
@@ -233,7 +226,7 @@ class ChatWindow:
         # Transcript: a scrolling, top-down stack of turns.
         self._turns = cocoa_ui.stack([], spacing=TURN_SPACING, fill=True)
         self._turns.setTranslatesAutoresizingMaskIntoConstraints_(False)
-        document = _FlippedView.alloc().init()
+        document = cocoa_ui.FlippedView.alloc().init()
         document.setTranslatesAutoresizingMaskIntoConstraints_(False)
         document.addSubview_(self._turns)
         self._scroll = AppKit.NSScrollView.alloc().init()

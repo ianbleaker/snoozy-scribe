@@ -32,6 +32,15 @@ class ActionTarget(AppKit.NSObject):
         self._fn(sender)
 
 
+class FlippedView(AppKit.NSView):
+    """A scroll view's document view that lays out from the top. One shared
+    class: Objective-C class names are process-wide, so a second definition
+    under the same name fails to import."""
+
+    def isFlipped(self):
+        return True
+
+
 class Delegate(AppKit.NSObject):
     """Window and text-field delegate forwarding to optional Python callables.
 
@@ -257,6 +266,13 @@ def _pin(view, container, inset: float = 0) -> None:
     view.setTranslatesAutoresizingMaskIntoConstraints_(False)
     view.leadingAnchor().constraintEqualToAnchor_constant_(container.leadingAnchor(), inset).setActive_(True)
     view.trailingAnchor().constraintEqualToAnchor_constant_(container.trailingAnchor(), -inset).setActive_(True)
+
+
+def pin_edges(view, container, inset: float = 0) -> None:
+    """Pin all four edges of `view` inside `container`, `inset` points in."""
+    _pin(view, container, inset)
+    view.topAnchor().constraintEqualToAnchor_constant_(container.topAnchor(), inset).setActive_(True)
+    view.bottomAnchor().constraintEqualToAnchor_constant_(container.bottomAnchor(), -inset).setActive_(True)
 
 
 def stack(views, vertical: bool = True, spacing: float = 8, fill: bool = False):
