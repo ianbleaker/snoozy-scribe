@@ -140,6 +140,17 @@ STATS_PATHS = {
 }  # fmt: skip
 
 
+def apply_seed(path: str, payload: dict) -> bool:
+    """Give a chat request without a `seed` a random one. mlx_vlm samples with
+    a fixed seed 0 otherwise, so identical requests repeat word for word at
+    any temperature. A client that sends a seed keeps it. Returns whether
+    `payload` changed."""
+    if path.strip("/") not in SAMPLING_PATHS or "seed" in payload:
+        return False
+    payload["seed"] = secrets.randbelow(2**31)
+    return True
+
+
 def stats_model(requested: object) -> str | None:
     """A stats record's `model` when nothing was resolved: the requested
     value as a string, or None."""
@@ -344,6 +355,7 @@ def create_app(
                     if isinstance(model, str) and stats_path in SAMPLING_PATHS:
                         defaults = await asyncio.to_thread(models.effective_sampling, model)
                         changed = apply_sampling_defaults(path, payload, defaults) or changed
+                    changed = apply_seed(path, payload) or changed
                 if isinstance(payload, dict) and stats_path in SAMPLING_PATHS and payload.get("stream") is True:
                     # mlx_vlm sends usage on a stream only when asked; the
                     # gateway asks and hides the event from a client that didn't.

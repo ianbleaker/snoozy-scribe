@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from snoozy_scribe.server import gateway, models
 from snoozy_scribe.server.engine import Engine
-from snoozy_scribe.server.gateway import apply_sampling_defaults, create_app
+from snoozy_scribe.server.gateway import apply_sampling_defaults, apply_seed, create_app
 
 DEFAULTS = {"temperature": 0.7, "top_p": 0.95, "top_k": 20}
 
@@ -62,5 +62,17 @@ def test_forwarded_body_carries_the_defaults(monkeypatch):
         assert response.status_code == 200
         client.post("/v1/chat/completions", json={"model": "chat", "messages": [], "temperature": 0})
 
+    seeds = [body.pop("seed") for body in forwarded]
+    assert all(isinstance(seed, int) for seed in seeds)
     assert forwarded[0] == {"model": "org/chat-model", "messages": [], **DEFAULTS}
     assert forwarded[1] == {"model": "org/chat-model", "messages": [], "temperature": 0}
+
+
+def test_seed_added_only_when_missing():
+    payload = {"model": "m"}
+    assert apply_seed("chat/completions", payload) is True
+    assert 0 <= payload["seed"] < 2**31
+    sent = {"model": "m", "seed": 7}
+    assert apply_seed("completions", sent) is False and sent["seed"] == 7
+    other = {"model": "m"}
+    assert apply_seed("responses", other) is False and "seed" not in other
