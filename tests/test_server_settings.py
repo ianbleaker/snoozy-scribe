@@ -1,37 +1,7 @@
 """server/models.server_choice and update_server_state: state > config > default,
 with the stricter config checks for security switches kept."""
 
-import json
-
-import pytest
-import yaml
-
-from snoozy_scribe import paths
-from snoozy_scribe.dictation.state import STATE_PATH
 from snoozy_scribe.server import models
-
-
-@pytest.fixture
-def server():
-    """Write the `server` state and config sections; restores both files after."""
-    config_path = paths.DEFAULT_CONFIG_PATH
-    saved_config = config_path.read_text() if config_path.exists() else None
-    saved_state = STATE_PATH.read_text() if STATE_PATH.exists() else None
-
-    def write(state=None, config=None):
-        STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
-        STATE_PATH.write_text(json.dumps({"server": state} if state is not None else {}))
-        config_path.write_text(yaml.safe_dump({"server": config}) if config is not None else "{}\n")
-
-    yield write
-    if saved_config is None:
-        config_path.unlink(missing_ok=True)
-    else:
-        config_path.write_text(saved_config)
-    if saved_state is None:
-        STATE_PATH.unlink(missing_ok=True)
-    else:
-        STATE_PATH.write_text(saved_state)
 
 
 def test_state_beats_config(server):
@@ -118,3 +88,34 @@ def test_env_idle_minutes_beats_state(server, monkeypatch):
     server(state={"idle_minutes": 3})
     monkeypatch.setenv("SNOOZY_SERVER_IDLE_MINUTES", "0.5")
     assert models.idle_minutes() == 0.5
+
+
+def test_sampling_placeholder():
+    checkpoint = {"temperature": 1.0, "top_p": 0.95, "top_k": 20}
+    assert models.sampling_placeholder("temperature", checkpoint) == "1.0 from the model"
+    assert models.sampling_placeholder("top_p", checkpoint) == "0.95 from the model"
+    assert models.sampling_placeholder("top_k", checkpoint) == "20 from the model"
+    assert models.sampling_placeholder("top_k", {}) == "greedy"
+
+
+def test_parse_sampling():
+    assert models.parse_sampling("temperature", "  ") is None
+    assert models.parse_sampling("temperature", "0.7") == 0.7
+    assert models.parse_sampling("temperature", "0") == 0.0
+    assert models.parse_sampling("top_p", "1") == 1.0
+    assert models.parse_sampling("top_k", "40") == 40
+    for field, text in (
+        ("temperature", "2.5"),
+        ("temperature", "-1"),
+        ("temperature", "warm"),
+        ("top_p", "0"),
+        ("top_p", "1.1"),
+        ("top_k", "2.5"),
+        ("top_k", "1001"),
+        ("temperature", "nan"),
+    ):
+        try:
+            models.parse_sampling(field, text)
+        except ValueError:
+            continue
+        raise AssertionError(f"{field}={text!r} should be rejected")

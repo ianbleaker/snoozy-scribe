@@ -127,6 +127,25 @@ def resolve_model(value: object, remote: bool) -> tuple[object, JSONResponse | N
     return repo, None
 
 
+# Paths whose requests get the model's sampling defaults (#172).
+SAMPLING_PATHS = {"chat/completions", "completions"}
+
+
+def apply_sampling_defaults(path: str, payload: dict, defaults: dict) -> bool:
+    """Fill `defaults` into a chat request that sends no sampling of its own.
+
+    Only on SAMPLING_PATHS, and only when the body has none of
+    models.SAMPLING_FIELDS: a client that sets any of them chose its
+    sampling. Returns whether `payload` changed.
+    """
+    if path.strip("/") not in SAMPLING_PATHS or not defaults:
+        return False
+    if any(field in payload for field in models.SAMPLING_FIELDS):
+        return False
+    payload.update(defaults)
+    return True
+
+
 def load_role(endpoint: str | None, requested: object, resolved: object) -> str | None:
     """The role whose model a proxied request loads, or None when unknown.
 
@@ -293,8 +312,12 @@ def create_app(
                     if failure:
                         return failure
                     resolved = model
-                    if model != payload["model"]:
-                        payload["model"] = model
+                    changed = model != payload["model"]
+                    payload["model"] = model
+                    if isinstance(model, str) and path.strip("/") in SAMPLING_PATHS:
+                        defaults = await asyncio.to_thread(models.effective_sampling, model)
+                        changed = apply_sampling_defaults(path, payload, defaults) or changed
+                    if changed:
                         body = json.dumps(payload).encode()
             send_kwargs = {"content": body}
 
