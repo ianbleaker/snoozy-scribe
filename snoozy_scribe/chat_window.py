@@ -34,7 +34,7 @@ BUBBLE_RADIUS = 12
 SYSTEM_PROMPT_HEIGHT = 64
 SERVER_OFF = "The model server is off. Turn it on in Settings › Model Server."
 UNREACHABLE = "Couldn't reach the model server."
-MODEL_TOOLTIP = "Other apps using the chat role will wait while models swap."
+MODEL_TOOLTIP = "Another model loads beside the chat role's, if memory allows."
 # Within this many points of the bottom counts as "following" the reply.
 FOLLOW_SLACK = 40
 
