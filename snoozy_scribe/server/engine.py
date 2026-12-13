@@ -22,9 +22,11 @@ import os
 import socket
 import subprocess
 import sys
+import io
 import threading
 import time
 import urllib.request
+import wave
 from collections.abc import Callable
 from pathlib import Path
 
@@ -39,6 +41,8 @@ HEALTH_INTERVAL = 0.5
 # How often the idle watcher checks; the unload lands within this of the timeout.
 IDLE_CHECK_SECONDS = 5.0
 STOP_GRACE_SECONDS = 5.0
+# A warm-up request after a restart may wait on a big model's load.
+WARMUP_TIMEOUT = 600.0
 # mlx_vlm's automatic prefix cache (APC), in memory only, so an agent's next
 # turn reuses the prompt it already read. Hybrid and sliding-window models
 # (Qwen3.6, Qwen4, gemma 4) can only resume from a whole-prompt snapshot.
@@ -151,6 +155,39 @@ def idle_action(
     return "restart", loaded_roles - expired
 
 
+def silent_wav(seconds: float = 0.5) -> bytes:
+    """A silent 16 kHz mono 16-bit WAV, for an STT warm-up."""
+    frames = int(16000 * seconds)
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(16000)
+        out.writeframes(b"\0\0" * frames)
+    return buffer.getvalue()
+
+
+def warmup_request(role: str, repo: str, voices: list[str]) -> dict:
+    """The minimal request that loads `repo` for `role` after a restart:
+    `method`, `path` and either `json` or `data` plus `files`."""
+    if role == "chat":
+        body = {"model": repo, "messages": [{"role": "user", "content": "hi"}], "max_tokens": 1}
+        return {"method": "POST", "path": "/v1/chat/completions", "json": body}
+    if role == "stt":
+        return {
+            "method": "POST",
+            "path": "/v1/audio/transcriptions",
+            "data": {"model": repo},
+            "files": {"file": ("silence.wav", silent_wav(), "audio/wav")},
+        }
+    if role == "tts":
+        body = {"model": repo, "input": "Hi"}
+        if voices:
+            body["voice"] = voices[0]
+        return {"method": "POST", "path": "/v1/audio/speech", "json": body}
+    raise ValueError(f"unknown role {role!r}")
+
+
 class Engine:
     """One mlx_vlm.server child. Thread-safe; on_change(state) and
     on_model_loading(role, started) fire from any thread."""
@@ -175,6 +212,11 @@ class Engine:
         # requests waiting on that load. Both guarded by _lock.
         self._loaded: dict[str, str] = {}
         self._loading: dict[tuple[str, str], int] = {}
+        # Per role (#164): when its last request began or ended, and how many
+        # are in flight (None: requests of unknown role, which count for
+        # every loaded role). Guarded by _lock.
+        self._role_last_used: dict[str, float] = {}
+        self._role_active: dict[str | None, int] = {}
 
     # -- state -----------------------------------------------------------
 
@@ -207,16 +249,31 @@ class Engine:
         """Record activity, postponing the idle unload."""
         self._last_used = time.monotonic()
 
-    def begin_request(self) -> None:
-        """A proxied request started; the engine won't idle out until it ends."""
+    def begin_request(self, role: str | None = None) -> None:
+        """A proxied request for `role` (None: unknown, so every loaded role)
+        started; nothing idles out until it ends."""
         with self._lock:
             self._active += 1
+            self._role_active[role] = self._role_active.get(role, 0) + 1
+            self._touch_roles(role)
         self.touch()
 
-    def end_request(self) -> None:
+    def end_request(self, role: str | None = None) -> None:
         with self._lock:
             self._active = max(0, self._active - 1)
+            count = self._role_active.get(role, 0) - 1
+            if count > 0:
+                self._role_active[role] = count
+            else:
+                self._role_active.pop(role, None)
+            self._touch_roles(role)
         self.touch()
+
+    def _touch_roles(self, role: str | None) -> None:
+        """Mark `role` (None: every loaded role) used now. Caller holds _lock."""
+        now = time.monotonic()
+        for name in [role] if role is not None else list(self._loaded):
+            self._role_last_used[name] = now
 
     # -- model loads -----------------------------------------------------
 
@@ -258,9 +315,10 @@ class Engine:
         return sum(count for (r, _repo), count in self._loading.items() if r == role)
 
     def _forget_loaded(self) -> None:
-        # In-flight loads (_loading) still end themselves.
+        # In-flight loads (_loading) and requests still end themselves.
         with self._lock:
             self._loaded.clear()
+            self._role_last_used.clear()
 
     def _notify_loading(self, role: str, started: bool) -> None:
         if self.on_model_loading is None:
@@ -384,12 +442,79 @@ class Engine:
         while not self._idle_stop.wait(IDLE_CHECK_SECONDS):
             if self._state != "running":
                 continue
-            idle_seconds = models.idle_minutes() * 60
+            try:
+                self._idle_tick()
+            except Exception:
+                log.exception("model server: idle check failed")
+
+    def _idle_tick(self) -> None:
+        """Stop the engine, or restart it without the roles that timed out
+        (#164), per idle_action."""
+        with self._lock:
+            loaded = set(self._loaded)
+            last_used = dict(self._role_last_used)
+            active = dict(self._role_active)
+        timeouts = {role: models.role_idle_timeout(role) for role in loaded}
+        default = models.idle_minutes() * 60
+        action, keep = idle_action(time.monotonic(), loaded, last_used, active, timeouts, self._last_used, default)
+        if action == "stop":
+            log.info("model server: engine idle (%s), stopping", ", ".join(sorted(loaded)) or "no models loaded")
+            self.stop()
+        elif action == "restart":
+            self._restart(keep)
+
+    def _restart(self, keep: set[str]) -> None:
+        """Restart the child, then reload the `keep` roles' models with one
+        warm-up request each, so only the timed-out roles leave memory.
+        mlx_vlm can only drop every model at once over HTTP. Each kept role
+        keeps its own idle clock."""
+        with self._lock:
+            repos = {role: self._loaded[role] for role in keep if role in self._loaded}
+            last_used = {role: self._role_last_used[role] for role in repos if role in self._role_last_used}
+            dropped = sorted(set(self._loaded) - set(repos))
+        log.info(
+            "model server: restarting engine to unload %s, keeping %s",
+            ", ".join(dropped), ", ".join(sorted(repos)),
+        )  # fmt: skip
+        self.stop()
+        try:
+            base_url = self.ensure_running()
+        except (EngineStartError, MemoryGuardError) as e:
+            log.warning("model server: engine restart failed: %s", e)
+            return
+        for role, repo in repos.items():
+            self._warm(base_url, role, repo)
             with self._lock:
-                busy = self._active > 0
-            if not busy and time.monotonic() - self._last_used >= idle_seconds:
-                log.info("model server: engine idle for %.0f s, stopping", idle_seconds)
-                self.stop()
+                if role in last_used and role in self._loaded:
+                    self._role_last_used[role] = last_used[role]
+
+    def _warm(self, base_url: str, role: str, repo: str) -> None:
+        """Load `repo` for `role` with one minimal request, as a model load
+        (toast, _loaded). A failure is logged; the role loads on its next
+        request instead."""
+        if not self.begin_model_load(role, repo):
+            return
+        ok = False
+        try:
+            voices = models.voices(repo) if role == "tts" else []
+            log.info("model server: warming %s (%s)", role, repo)
+            ok = self._send_warmup(base_url, warmup_request(role, repo, voices))
+        except Exception as e:
+            log.warning("model server: warming %s (%s) failed: %s", role, repo, e)
+        finally:
+            self.end_model_load(role, repo, ok)
+
+    def _send_warmup(self, base_url: str, request: dict) -> bool:
+        import httpx
+
+        request = dict(request)
+        method, path = request.pop("method"), request.pop("path")
+        with httpx.Client(timeout=WARMUP_TIMEOUT) as client:
+            response = client.request(method, f"{base_url}{path}", **request)
+        if response.status_code >= 400:
+            log.warning("model server: warm-up %s answered %d: %s", path, response.status_code, response.text[:200])
+            return False
+        return True
 
     # -- stop ------------------------------------------------------------
 
