@@ -263,10 +263,8 @@ class ChatWindow:
         # Input and Send/Stop.
         self._input = cocoa_ui.text_field("Message")
         self._input.setContentHuggingPriority_forOrientation_(1, AppKit.NSLayoutConstraintOrientationHorizontal)
-        send_target = cocoa_ui.ActionTarget(lambda _s: self._send_or_stop())
-        t.append(send_target)
-        self._input.setTarget_(send_target)
-        self._input.setAction_("perform:")
+        # Return reaches Send through its key equivalent alone: an action on the
+        # field as well would fire a second time and stop the reply just sent.
         self._send = cocoa_ui.button("Send", lambda _s: self._send_or_stop(), t)
         self._send.setKeyEquivalent_("\r")
         input_row = cocoa_ui.stack([self._input, self._send], vertical=False, spacing=8)
@@ -314,6 +312,8 @@ class ChatWindow:
     def _update_send(self) -> None:
         streaming = self._turn is not None
         self._send.setTitle_("Stop" if streaming else "Send")
+        # Return sends; it never stops a reply (Stop is a click).
+        self._send.setKeyEquivalent_("" if streaming else "\r")
         # Stop always works; Send needs the server on.
         self._send.setEnabled_(streaming or self._off_row.isHidden())
 
