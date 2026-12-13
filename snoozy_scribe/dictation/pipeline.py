@@ -183,6 +183,7 @@ def transcribe_and_clean(
             stats.model_label(getattr(cleaner, "model_dir", "cleanup")),
             started,
             prompt_tokens=figures.get("prompt_tokens"),
+            cached_tokens=figures.get("cached_tokens"),
             completion_tokens=figures.get("generation_tokens"),
             prefill_tok_s=figures.get("prompt_tps"),
             decode_tok_s=figures.get("generation_tps"),
