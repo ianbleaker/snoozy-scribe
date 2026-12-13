@@ -2,7 +2,8 @@
 
 Owns the Gateway (created on first start, so its web stack isn't imported
 for users who never turn the server on). Main thread only, except `stop()`,
-which blocks on the engine child and is run on a thread by callers.
+`engines()` and `stop_model()`, which block (engine children, disk) and are
+run on a thread by callers.
 Listeners are called on the main thread after any change.
 """
 
@@ -37,8 +38,8 @@ class ServerController:
         self._on_model_loading = on_model_loading
         self._gateway = None
         self._listeners = Listeners()
-        # Assigned models' size while the engine runs; measured off the main thread.
-        self._running_gb: float | None = None
+        # The engines as last read off the main thread (engines()).
+        self._engines: list[dict] = []
 
     # --- reading -------------------------------------------------------------
 
@@ -48,18 +49,28 @@ class ServerController:
 
     @property
     def engine_state(self) -> str:
-        """"stopped", "starting" or "running" (always "stopped" while the gateway is off)."""
+        """All engines summed up: "stopped", "starting" or "running" (always
+        "stopped" while the gateway is off)."""
         return self._gateway.pool.state if self.running else "stopped"
 
+    def engines(self) -> list[dict]:
+        """The running engines (pool.snapshot rows), or [] while off. Reads
+        each child's memory: call it off the main thread."""
+        rows = self._gateway.pool.snapshot() if self.running else []
+        self._engines = rows
+        return rows
+
     def status_label(self) -> str:
-        """The state word: off, idle, loading… or running ≈N GB."""
+        """The state word: off, idle, loading… or running ≈N GB (the
+        engines' memory as last read by engines())."""
         if not self.running:
             return "off"
         state = self.engine_state
         if state == "starting":
             return "loading…"
         if state == "running":
-            return f"running ≈{self._running_gb:.0f} GB" if self._running_gb is not None else "running"
+            total = sum(row["memory_bytes"] for row in self._engines)
+            return f"running ≈{total / 1024**3:.0f} GB" if total else "running"
         return "idle"
 
     @property
@@ -152,24 +163,38 @@ class ServerController:
         self._changed()
 
     def unload(self) -> None:
-        """Stop the engine (freeing its memory); the next request starts it again."""
+        """Stop every engine not kept loaded (freeing its memory), on a
+        thread; the next request for a model starts its engine again."""
         if self._gateway is not None:
             threading.Thread(target=self._gateway.pool.stop_unpinned, name="model-server-unload", daemon=True).start()
 
-    def stop_engine(self) -> None:
-        """Stop the engine and wait for it. Blocks; run it on a thread."""
+    def unload_model(self, model: str) -> None:
+        """Stop `model`'s engine, on a thread."""
         if self._gateway is not None:
-            self._gateway.pool.stop_unpinned()
+            threading.Thread(
+                target=self._gateway.pool.stop, args=(model,), name="model-server-unload", daemon=True
+            ).start()
+
+    def stop_model(self, model: str) -> None:
+        """Stop `model`'s engine and wait for it (before deleting the model).
+        Blocks; run it on a thread."""
+        if self._gateway is not None:
+            self._gateway.pool.stop(model)
+
+    def refresh_pins(self) -> None:
+        """Pin or unpin models per each role's idle choice (models.role_pinned)
+        while running, on a thread (pinning warms the model)."""
+        if self.running:
+            threading.Thread(target=self._gateway.pin_roles, name="model-pin", daemon=True).start()
 
     def _engine_changed(self) -> None:
-        if self.engine_state == "running":
-            self._running_gb = None
+        if self.running:
 
             def measure() -> None:
-                repos = [models.assigned(role) for role in models.ROLES]
-                total, _ram, _over = models.memory_check(repos)
-                self._running_gb = total / 1024**3
+                self.engines()
                 callAfter(self._changed)
 
             threading.Thread(target=measure, name="model-server-size", daemon=True).start()
+        else:
+            self._engines = []
         self._changed()
