@@ -23,7 +23,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from starlette.datastructures import FormData, UploadFile
 
-from snoozy_scribe.server import models, stats
+from snoozy_scribe.server import models, schemas, stats
 from snoozy_scribe.server.errors import BROWSER_MESSAGE, AudioTooLong, BadAudio, BadLanguage, DictationUnavailable, ScribeError
 
 
@@ -131,7 +131,7 @@ def router(dictate, jobs) -> APIRouter:
                 503, "dictation_unavailable", "Dictation runs only in the Scribe app, not the standalone server."
             )
         form = await request.form()
-        cleanup = _choice(form, "cleanup", ("true", "false")) != "false"
+        cleanup = _choice(form, "cleanup", schemas.choices(schemas.DictationForm, "cleanup")) != "false"
         app_name, window = _text(form, "app"), _text(form, "window")
         context = {"app": app_name, "window": window} if app_name else None
         # `auto` or a Whisper language code; None keeps the user's configured
@@ -175,15 +175,12 @@ def router(dictate, jobs) -> APIRouter:
         form = await request.form()
         # start/end/shared_mic/speaker pass through: transcribe.py validates
         # them and reports a bad value as a failed job.
-        options = {
-            "speaker": _text(form, "speaker"),
-            "start": _text(form, "start"),
-            "end": _text(form, "end"),
-            "shared_mic": _text(form, "shared_mic"),
-            "timestamps": _choice(form, "timestamps", ("elapsed", "clock")),
-            "inaudible": _choice(form, "inaudible", ("show", "hide")),
-            "bleed_markers": _choice(form, "bleed_markers", ("show", "hide")),
-        }
+        options = {}
+        for name in schemas.TranscriptionForm.model_fields:
+            if name in ("file", "path"):
+                continue
+            allowed = schemas.choices(schemas.TranscriptionForm, name)
+            options[name] = _choice(form, name, allowed) if allowed else _text(form, name)
         job_dir = Path(tempfile.mkdtemp(prefix="scribe-job-"))
         try:
             path = await read_input(form, job_dir, remote=is_remote(request))
