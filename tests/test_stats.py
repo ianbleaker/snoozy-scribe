@@ -273,3 +273,32 @@ def test_format_client():
     line = format_client("Wordsmith", {"requests": 2, "avg_decode_tok_s": 41.96})
     assert line == "Wordsmith: 2 requests, decode 42.0 tok/s"
     assert format_client("curl", {"requests": 1, "avg_decode_tok_s": None}) == "curl: 1 request"
+
+
+# --- thermal state (#165) -----------------------------------------------------
+
+import builtins  # noqa: E402
+
+
+def test_record_gets_the_thermal_state(store, monkeypatch):
+    monkeypatch.setattr(stats, "store", lambda: store)
+    monkeypatch.setattr(stats, "thermal_state", lambda: "fair")
+    stats.record_safely({"ts": 1.0, "role": "chat"})
+    stats.record_safely({"ts": 2.0, "role": "chat", "thermal": "serious"})
+    assert [r["thermal"] for r in store.load()] == ["fair", "serious"]
+
+
+def test_thermal_state_is_a_word_or_none():
+    assert stats.thermal_state() in (*stats.THERMAL_STATES, None)
+
+
+def test_thermal_state_none_without_foundation(monkeypatch):
+    real_import = builtins.__import__
+
+    def failing(name, *args, **kwargs):
+        if name == "Foundation":
+            raise ImportError("no Foundation")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", failing)
+    assert stats.thermal_state() is None

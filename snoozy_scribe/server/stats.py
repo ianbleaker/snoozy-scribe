@@ -129,9 +129,26 @@ def store() -> StatsStore:
         return _store
 
 
-def record_safely(record: dict) -> None:
-    """Append `record` to the store; a failure is logged, never raised."""
+THERMAL_STATES = ("nominal", "fair", "serious", "critical")
+
+
+def thermal_state() -> str | None:
+    """The Mac's thermal state (NSProcessInfo.thermalState) as a word, or
+    None when Foundation can't be imported or the value is unknown."""
     try:
+        from Foundation import NSProcessInfo
+
+        value = int(NSProcessInfo.processInfo().thermalState())
+    except Exception:
+        return None
+    return THERMAL_STATES[value] if 0 <= value < len(THERMAL_STATES) else None
+
+
+def record_safely(record: dict) -> None:
+    """Append `record` to the store, with the thermal state it ran under
+    (#165, recorded only); a failure is logged, never raised."""
+    try:
+        record.setdefault("thermal", thermal_state())
         store().append(record)
     except Exception:
         log.exception("stats: couldn't record a request")
