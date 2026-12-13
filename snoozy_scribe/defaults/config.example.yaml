@@ -347,6 +347,12 @@ server:
   # Models load on the first request and unload after this many minutes
   # with no requests. "Unload models" in the menu unloads them at once.
   idle_minutes: 10
+  # Per-role idle time, overriding idle_minutes for that role's model:
+  # minutes, or never to keep it loaded until you unload it or turn the
+  # server off. When some roles time out and others don't, the server
+  # restarts and briefly reloads the ones that stay. Settings › Model Server
+  # › Memory overrides these.
+  # role_idle_minutes: {chat: never, stt: 60}
   # The server's models live in the top-level model_cache_dir, like every
   # other model. server.model_cache_dir is still read when that is unset.
   # Download models in Settings… › Model Server; the server never downloads one
