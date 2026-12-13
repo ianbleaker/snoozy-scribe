@@ -1,6 +1,7 @@
 """server/models.server_choice and update_server_state: state > config > default,
 with the stricter config checks for security switches kept."""
 
+from snoozy_scribe import paths
 from snoozy_scribe.server import models
 
 
@@ -167,3 +168,46 @@ def test_set_role_idle_minutes(server):
 
     with pytest.raises(ValueError):
         models.set_role_idle_minutes("chat", -1)
+
+
+def _checkpoint_files(monkeypatch, files: dict):
+    """Fake the hub cache: {(repo, filename): json-able}."""
+    import json
+
+    import huggingface_hub
+
+    def fake(repo, filename, cache_dir=None):
+        if (repo, filename) not in files:
+            return None
+        path = paths.DATA_DIR / f"fake-{repo.replace('/', '-')}-{filename}"
+        path.write_text(json.dumps(files[(repo, filename)]))
+        return str(path)
+
+    monkeypatch.setattr(huggingface_hub, "try_to_load_from_cache", fake)
+
+
+def test_engine_cant_load_vlm_in_mlx_lm_layout(monkeypatch):
+    vlm = {"model_type": "qwen4_moe", "vision_config": {}}
+    _checkpoint_files(
+        monkeypatch,
+        {
+            ("org/lm-layout", "config.json"): vlm,
+            ("org/lm-layout", "model.safetensors.index.json"): {"weight_map": {"model.layers.0.w": "a", "lm_head.w": "a"}},
+            ("org/vlm-layout", "config.json"): vlm,
+            ("org/vlm-layout", "model.safetensors.index.json"): {
+                "weight_map": {"language_model.model.layers.0.w": "a", "vision_tower.w": "a"}
+            },
+            ("org/text", "config.json"): {"model_type": "qwen3"},
+            ("org/text", "model.safetensors.index.json"): {"weight_map": {"model.layers.0.w": "a"}},
+            ("org/no-index", "config.json"): vlm,
+        },
+    )
+    assert models.engine_cant_load("org/lm-layout") is True
+    assert models.engine_cant_load("org/vlm-layout") is False
+    assert models.engine_cant_load("org/text") is False
+    assert models.engine_cant_load("org/no-index") is False
+    assert models.engine_cant_load("org/uncached") is False
+    monkeypatch.setattr(models, "guess_role", lambda repo: "chat")
+    monkeypatch.setattr(models, "default_model", lambda role: "org/default")
+    monkeypatch.setattr(models, "added", lambda role: [])
+    assert models.role_choices("chat", ["org/lm-layout", "org/vlm-layout"]) == ["org/default", "org/vlm-layout"]

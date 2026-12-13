@@ -336,11 +336,42 @@ def guess_role(repo: str) -> str | None:
     return "chat" if model_type else None
 
 
+def _cached_json(repo: str, filename: str):
+    """A cached repo file's JSON, or None (not cached, unreadable)."""
+    import json
+
+    from huggingface_hub import try_to_load_from_cache
+
+    try:
+        found = try_to_load_from_cache(repo, filename, cache_dir=cache_dir()[0])
+        return json.loads(Path(found).read_text()) if isinstance(found, str) else None
+    except Exception:
+        return None
+
+
+def engine_cant_load(repo: str) -> bool:
+    """Whether a cached checkpoint is a vision-language model whose weights
+    are in mlx-lm's text-only layout (every key under `model.` or
+    `lm_head`). mlx_vlm rejects all of its tensors, as with
+    mlx-community/Qwen4-35B-A3B-4bit (converted with an mlx-lm PR); its own
+    conversions put them under `language_model.`/`vision_tower.`. Anything
+    it can't tell counts as loadable."""
+    config = _cached_json(repo, "config.json")
+    if not isinstance(config, dict) or "vision_config" not in config:
+        return False
+    index = _cached_json(repo, "model.safetensors.index.json")
+    weights = index.get("weight_map") if isinstance(index, dict) else None
+    if not isinstance(weights, dict) or not weights:
+        return False
+    return all(key.split(".", 1)[0] in ("model", "lm_head") for key in weights)
+
+
 def role_choices(role: str, cached_repos) -> list[str]:
     """`role`'s popup entries, before None and Other: the default, cached
-    repos guessed to serve it, then the user's added ids. No duplicates."""
+    repos guessed to serve it (minus checkpoints the engine can't load),
+    then the user's added ids. No duplicates."""
     choices = [default_model(role)]
-    choices += [repo for repo in cached_repos if guess_role(repo) == role]
+    choices += [repo for repo in cached_repos if guess_role(repo) == role and not engine_cant_load(repo)]
     choices += added(role)
     return list(dict.fromkeys(choices))
 
