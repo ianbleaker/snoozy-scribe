@@ -358,3 +358,13 @@ def usage_figures(usage: dict | None, timings: dict | None) -> dict:
         # mlx_vlm reports 0.0 when it didn't measure.
         "peak_memory_gb": peak if peak else None,
     }
+
+
+def model_label(path) -> str:
+    """A model's name for a record: the Hub repo id of a hub-cache snapshot
+    path (`models--org--name`), else the folder name."""
+    parts = Path(path).parts
+    for part in parts:
+        if part.startswith("models--"):
+            return part[len("models--") :].replace("--", "/")
+    return parts[-1] if parts else str(path)

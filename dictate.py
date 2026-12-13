@@ -762,19 +762,31 @@ class DictateApp(rumps.App):
         self._models = "unloaded"
 
     def dictate_api(
-        self, audio_path: Path, context: dict | None, cleanup: bool, language: str | None = None
+        self,
+        audio_path: Path,
+        context: dict | None,
+        cleanup: bool,
+        language: str | None = None,
+        client: str | None = None,
     ) -> concurrent.futures.Future:
         """Dictate an audio file for another app (the model server's
         /scribe/v1/dictations). Any thread. `language` (`auto` or a Whisper
-        language code) overrides the configured one for this clip. The future
+        language code) overrides the configured one for this clip. `client`
+        names the caller in the serving stats. The future
         resolves to {"raw", "clean", "used_fallback"}, or fails with
         DictationUnavailable, BadLanguage, BadAudio or AudioTooLong."""
         future: concurrent.futures.Future = concurrent.futures.Future()
-        self._clips.put(("api", (audio_path, cleanup, language, future), context))
+        self._clips.put(("api", (audio_path, cleanup, language, client, future), context))
         return future
 
     def _api_dictation(
-        self, audio_path: Path, cleanup: bool, language: str | None, future: concurrent.futures.Future, context
+        self,
+        audio_path: Path,
+        cleanup: bool,
+        language: str | None,
+        client: str | None,
+        future: concurrent.futures.Future,
+        context,
     ) -> None:
         """Worker thread. Never pastes, adds to History or changes the status."""
         from snoozy_scribe.dictation import pipeline
@@ -811,6 +823,7 @@ class DictateApp(rumps.App):
                 settings,
                 self._cleaner if cleanup else None,
                 context_line(context),
+                client=client or "unknown",
             )
         except Exception as e:
             log.exception("api dictation failed")
@@ -834,7 +847,13 @@ class DictateApp(rumps.App):
         from snoozy_scribe.dictation import pipeline
 
         raw, clean, used_fallback = pipeline.transcribe_and_clean(
-            audio, self._vocab.current_vocabs(), self._settings, self._cleaner, context_line(context)
+            audio,
+            self._vocab.current_vocabs(),
+            self._settings,
+            self._cleaner,
+            context_line(context),
+            client="Scribe dictation",
+            remote=False,
         )
         # The app only: the window title can be an email subject or a document name.
         log.info(

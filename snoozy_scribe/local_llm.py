@@ -71,7 +71,10 @@ class LocalLLM:
         import mlx_lm
 
         self._mlx_lm = mlx_lm
+        self.model_dir = Path(model_dir)
         self.model, self.tokenizer = mlx_lm.load(str(model_dir))
+        # The last generate()'s counts and speeds (serving stats, #168), or None.
+        self.last_stats: dict | None = None
 
     def generate(self, messages: list[dict], max_tokens: int) -> str:
         prompt = self.tokenizer.apply_chat_template(
@@ -81,8 +84,20 @@ class LocalLLM:
             # Qwen3-style templates think by default; others ignore this.
             enable_thinking=False,
         )
-        # No sampler means greedy decoding (temperature 0).
-        text = self._mlx_lm.generate(self.model, self.tokenizer, prompt=prompt, max_tokens=max_tokens)
+        # No sampler means greedy decoding (temperature 0). The same loop as
+        # mlx_lm.generate, keeping the last response's figures.
+        self.last_stats = None
+        text = ""
+        response = None
+        for response in self._mlx_lm.stream_generate(self.model, self.tokenizer, prompt, max_tokens=max_tokens):
+            text += response.text
+        if response is not None:
+            self.last_stats = {
+                "prompt_tokens": response.prompt_tokens,
+                "generation_tokens": response.generation_tokens,
+                "prompt_tps": response.prompt_tps,
+                "generation_tps": response.generation_tps,
+            }
         return _THINK_BLOCK.sub("", text).strip()
 
     def warm_up(self) -> None:

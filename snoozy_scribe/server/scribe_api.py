@@ -23,7 +23,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from starlette.datastructures import FormData, UploadFile
 
-from snoozy_scribe.server import models
+from snoozy_scribe.server import models, stats
 from snoozy_scribe.server.errors import BROWSER_MESSAGE, AudioTooLong, BadAudio, BadLanguage, DictationUnavailable, ScribeError
 
 
@@ -117,7 +117,7 @@ def _choice(form: FormData, key: str, choices: tuple[str, ...]) -> str | None:
 
 
 def router(dictate, jobs) -> APIRouter:
-    """The `/scribe/v1` routes. `dictate(path, context, cleanup, language)` returns a
+    """The `/scribe/v1` routes. `dictate(path, context, cleanup, language, client)` returns a
     concurrent Future, or is None when no dictation app hosts the server;
     `jobs` is the gateway's TranscriptionJobs."""
     api = APIRouter(prefix="/scribe/v1", dependencies=[Depends(reject_browser)])
@@ -140,7 +140,8 @@ def router(dictate, jobs) -> APIRouter:
         path = await read_input(form, None, remote=is_remote(request))
         uploaded = form.get("path") is None
         try:
-            return await asyncio.wrap_future(dictate(path, context, cleanup, language))
+            client = stats.client_name(request.headers)
+            return await asyncio.wrap_future(dictate(path, context, cleanup, language, client))
         except DictationUnavailable as e:
             raise ScribeError(503, "dictation_unavailable", str(e)) from e
         except BadLanguage as e:
