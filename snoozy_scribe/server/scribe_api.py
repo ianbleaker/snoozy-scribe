@@ -156,6 +156,18 @@ def router(dictate, jobs) -> APIRouter:
             if uploaded:
                 path.unlink(missing_ok=True)
 
+    @api.get("/stats")
+    async def get_stats(
+        period: str = "session", client: str | None = None, role: str | None = None, model: str | None = None
+    ):
+        """Serving stats (#168): counts and timings only, so remote clients
+        may read them too. Read-only: clearing is Settings' job."""
+        if period not in stats.PERIODS:
+            choices = ", ".join(stats.PERIODS)
+            raise ScribeError(400, "invalid_request", f"`period` must be one of {choices}, not {period!r}.")
+        records = await asyncio.to_thread(stats.store().load)
+        return stats.report(records, period, client or None, role or None, model or None)
+
     @api.post("/transcriptions", dependencies=[_require("scribe_transcription")])
     async def submit_transcription(request: Request):
         """A Craig export or audio file through the full session pipeline

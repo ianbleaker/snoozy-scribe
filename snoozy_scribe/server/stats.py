@@ -368,3 +368,35 @@ def model_label(path) -> str:
         if part.startswith("models--"):
             return part[len("models--") :].replace("--", "/")
     return parts[-1] if parts else str(path)
+
+
+PERIODS = ("session", "all")
+
+
+def report(records: list[dict], period: str = "session", client=None, role=None, model=None) -> dict:
+    """GET /scribe/v1/stats's body: the period's summary under the filters,
+    breakdowns by client, role and model, and the distinct values seen in
+    the period (for pickers)."""
+    if period not in PERIODS:
+        raise ValueError(f"period must be one of {', '.join(PERIODS)}")
+    since = SESSION_START if period == "session" else None
+    in_period = _filtered(records, since=since)
+    filters = {"client": client, "role": role, "model": model}
+
+    def rows(by: str) -> list[dict]:
+        return [{"name": name, **figures} for name, figures in breakdown(in_period, by, **filters)]
+
+    def seen(key: str) -> list[str]:
+        return sorted({str(r.get(key) or UNKNOWN) for r in in_period})
+
+    return {
+        "period": period,
+        "session_start": SESSION_START,
+        "summary": summarize(in_period, **filters),
+        "by_client": rows("client"),
+        "by_role": rows("role"),
+        "by_model": rows("model"),
+        "clients": seen("client"),
+        "roles": seen("role"),
+        "models": seen("model"),
+    }

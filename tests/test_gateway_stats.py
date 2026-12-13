@@ -163,3 +163,50 @@ def test_other_paths_not_recorded(gateway_client, store):
     client = make(lambda request: raw(200, {"data": []}))
     client.post("/v1/embeddings", json={"model": "org/x", "input": "x"})
     assert store.load() == []
+
+
+# --- GET /scribe/v1/stats ----------------------------------------------------
+
+
+@pytest.fixture
+def stats_client(store):
+    old = {"ts": stats.SESSION_START - 100, "client": "old", "role": "chat", "model": "m1", "status": 200}
+    store.append(old)
+    store.append({"ts": stats.SESSION_START + 1, "client": "Wordsmith", "role": "chat", "model": "m1", "status": 200,
+                  "prompt_tokens": 100, "cached_tokens": 50, "decode_tok_s": 40.0})  # fmt: skip
+    store.append({"ts": stats.SESSION_START + 2, "client": "Wordsmith", "role": "stt", "model": "w", "status": 500,
+                  "elapsed_s": 1.0, "audio_s": 4.0})  # fmt: skip
+    store.append({"ts": stats.SESSION_START + 3, "client": "agent", "role": "chat", "model": "m2", "status": 200})
+    with TestClient(create_app(StubEngine(), None), base_url="http://127.0.0.1") as client:
+        yield client
+
+
+def test_stats_shape(stats_client):
+    body = stats_client.get("/scribe/v1/stats", params={"period": "all"}).json()
+    keys = {"period", "session_start", "summary", "by_client", "by_role", "by_model", "clients", "roles", "models"}
+    assert set(body) == keys
+    assert body["period"] == "all" and body["session_start"] == stats.SESSION_START
+    assert body["summary"]["requests"] == 4 and body["summary"]["errors"] == 1
+    assert body["by_client"][0] == {"name": "Wordsmith", **body["by_client"][0]} and body["by_client"][0]["requests"] == 2
+    assert body["clients"] == ["Wordsmith", "agent", "old"]
+    assert body["roles"] == ["chat", "stt"] and body["models"] == ["m1", "m2", "w"]
+
+
+def test_stats_session_excludes_older_records(stats_client):
+    body = stats_client.get("/scribe/v1/stats").json()
+    assert body["period"] == "session" and body["summary"]["requests"] == 3
+    assert "old" not in body["clients"]
+
+
+def test_stats_filters(stats_client):
+    body = stats_client.get("/scribe/v1/stats", params={"client": "Wordsmith", "role": "chat"}).json()
+    summary = body["summary"]
+    assert summary["requests"] == 1 and summary["cache_efficiency"] == 0.5 and summary["avg_decode_tok_s"] == 40.0
+    assert [row["name"] for row in body["by_model"]] == ["m1"]
+    assert stats_client.get("/scribe/v1/stats", params={"model": "w"}).json()["summary"]["avg_rtf"] == 0.25
+
+
+def test_stats_bad_period(stats_client):
+    response = stats_client.get("/scribe/v1/stats", params={"period": "week"})
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "invalid_request"
