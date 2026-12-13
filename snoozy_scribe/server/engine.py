@@ -113,6 +113,44 @@ def kill_stale(pid: int) -> bool:
     return True
 
 
+def idle_action(
+    now: float,
+    loaded_roles: set[str],
+    last_used: dict[str, float],
+    active: dict,
+    timeouts: dict[str, float | None],
+    engine_last_used: float,
+    default_timeout: float | None,
+) -> tuple[str, set[str]]:
+    """What the idle watcher does now (#164): ("none", set()), ("stop", set())
+    or ("restart", roles to keep loaded).
+
+    A loaded role is expired when nothing is in flight for it and it has been
+    unused for its timeout (None: never). Nothing expired: none. Every loaded
+    role expired: stop. Some: restart keeping the rest. Any request in flight
+    on any role (`active`, keyed by role or None for an unknown one) means
+    none: a stop or restart would cut it off, including a load not yet
+    marked loaded. With no role loaded, the engine stops after
+    `default_timeout` without requests.
+    """
+    if any(count > 0 for count in active.values()):
+        return "none", set()
+    if not loaded_roles:
+        if default_timeout is not None and now - engine_last_used >= default_timeout:
+            return "stop", set()
+        return "none", set()
+    expired = set()
+    for role in loaded_roles:
+        timeout = timeouts.get(role, default_timeout)
+        if timeout is not None and now - last_used.get(role, engine_last_used) >= timeout:
+            expired.add(role)
+    if not expired:
+        return "none", set()
+    if expired == loaded_roles:
+        return "stop", set()
+    return "restart", loaded_roles - expired
+
+
 class Engine:
     """One mlx_vlm.server child. Thread-safe; on_change(state) and
     on_model_loading(role, started) fire from any thread."""
