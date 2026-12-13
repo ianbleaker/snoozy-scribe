@@ -178,6 +178,65 @@ def idle_minutes() -> float:
         return DEFAULT_IDLE_MINUTES
 
 
+NEVER = "never"
+
+
+def _role_minutes(value, role: str, source: str) -> float | str | None:
+    """A role_idle_minutes value: positive minutes or NEVER; None (with a
+    warning) for anything else."""
+    if value == NEVER:
+        return NEVER
+    if not isinstance(value, bool) and isinstance(value, (int, float)) and 0 < value < float("inf"):
+        return float(value)
+    log.warning("model server: ignoring role_idle_minutes.%s %r in %s", role, value, source)
+    return None
+
+
+def role_idle_minutes(role: str) -> float | str | None:
+    """`role`'s own idle setting (#164): minutes, NEVER, or None when it has
+    none (it uses idle_minutes()). Settings state > config.yaml."""
+    return server_choice(
+        ("role_idle_minutes", role),
+        lambda value: _role_minutes(value, role, "Settings"),
+        None,
+        config_coerce=lambda value: _role_minutes(value, role, "config.yaml"),
+    )
+
+
+def role_idle_timeout(role: str) -> float | None:
+    """Seconds `role`'s model may sit idle before it unloads; None = never.
+    A role without a valid value of its own uses idle_minutes()."""
+    value = role_idle_minutes(role)
+    if value == NEVER:
+        return None
+    if value is None:
+        return idle_minutes() * 60
+    return value * 60
+
+
+def set_role_idle_minutes(role: str, value: float | str | None) -> None:
+    """Save `role`'s idle setting: minutes or NEVER; None removes it (use
+    the default)."""
+    if role not in ROLES:
+        raise ValueError(f"unknown role {role!r}")
+    if value is not None and _role_minutes(value, role, "Settings") is None:
+        raise ValueError(f"invalid idle minutes for {role}: {value!r}")
+
+    def change(saved: dict) -> None:
+        roles = saved.get("role_idle_minutes")
+        roles = roles if isinstance(roles, dict) else {}
+        if value is None:
+            roles.pop(role, None)
+        else:
+            roles[role] = value
+        if roles:
+            saved["role_idle_minutes"] = roles
+        else:
+            saved.pop("role_idle_minutes", None)
+
+    update_server_state(change)
+
+
 def allow_over_memory() -> bool:
     """Whether to load models over MEMORY_LIMIT: Settings choice > config.yaml > no."""
     return server_choice("allow_over_memory", bool, False, config_coerce=_is_true)

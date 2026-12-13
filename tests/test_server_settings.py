@@ -119,3 +119,51 @@ def test_parse_sampling():
         except ValueError:
             continue
         raise AssertionError(f"{field}={text!r} should be rejected")
+
+
+def test_role_idle_timeout_defaults_to_idle_minutes(server):
+    server(state={"idle_minutes": 3})
+    assert models.role_idle_timeout("chat") == 180
+
+
+def test_role_idle_timeout_from_config(server):
+    server(config={"role_idle_minutes": {"stt": 60}})
+    assert models.role_idle_timeout("stt") == 3600
+    assert models.role_idle_timeout("chat") == models.DEFAULT_IDLE_MINUTES * 60
+
+
+def test_role_idle_state_overrides_config(server):
+    server(state={"role_idle_minutes": {"chat": 5}}, config={"role_idle_minutes": {"chat": "never"}})
+    assert models.role_idle_timeout("chat") == 300
+
+
+def test_role_idle_never_is_none(server):
+    server(config={"role_idle_minutes": {"chat": "never"}})
+    assert models.role_idle_timeout("chat") is None
+
+
+def test_role_idle_bad_values_fall_back(server):
+    for bad in (-5, 0, "soon", True, None, [1]):
+        server(state={"idle_minutes": 7, "role_idle_minutes": {"chat": bad}})
+        assert models.role_idle_timeout("chat") == 420, bad
+
+
+def test_env_idle_changes_only_the_default(server, monkeypatch):
+    server(state={"role_idle_minutes": {"chat": 30}})
+    monkeypatch.setenv("SNOOZY_SERVER_IDLE_MINUTES", "1")
+    assert models.role_idle_timeout("chat") == 1800
+    assert models.role_idle_timeout("stt") == 60
+
+
+def test_set_role_idle_minutes(server):
+    server(state={"enabled": True})
+    models.set_role_idle_minutes("chat", "never")
+    models.set_role_idle_minutes("stt", 60)
+    assert models.server_state()["role_idle_minutes"] == {"chat": "never", "stt": 60}
+    models.set_role_idle_minutes("chat", None)
+    models.set_role_idle_minutes("stt", None)
+    assert "role_idle_minutes" not in models.server_state()
+    import pytest
+
+    with pytest.raises(ValueError):
+        models.set_role_idle_minutes("chat", -1)
