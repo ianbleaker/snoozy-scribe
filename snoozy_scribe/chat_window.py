@@ -325,8 +325,11 @@ class ChatWindow:
         box.setBorderWidth_(0)
         box.setCornerRadius_(BUBBLE_RADIUS)
         box.setFillColor_(AppKit.NSColor.quaternarySystemFillColor())
-        box.setContentViewMargins_((BUBBLE_PADDING, BUBBLE_PADDING))
-        box.setContentView_(label)
+        box.setContentViewMargins_((0, 0))
+        # Pinned by constraints so the box grows with the wrapped text.
+        content = box.contentView()
+        content.addSubview_(label)
+        cocoa_ui.pin_edges(label, content, BUBBLE_PADDING)
         return box, label
 
     def _fit_labels(self) -> None:
@@ -334,7 +337,8 @@ class ChatWindow:
         rather than widening the window."""
         width = self._scroll.contentView().bounds().size.width
         for label in self._labels:
-            inset = 2 * BUBBLE_PADDING if isinstance(label.superview(), AppKit.NSBox) else 0
+            bubble = label.superview() is not None and isinstance(label.superview().superview(), AppKit.NSBox)
+            inset = 2 * BUBBLE_PADDING if bubble else 0
             label.setPreferredMaxLayoutWidth_(max(width - inset - 8, 100))
 
     def _following(self) -> bool:
