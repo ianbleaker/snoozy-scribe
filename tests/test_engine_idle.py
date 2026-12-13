@@ -1,4 +1,5 @@
-"""The warm-up request builders a pinned model loads with (#165)."""
+"""The warm-up request builders a pinned model loads with, and the pool's
+idle rule (#165)."""
 
 import io
 import wave
@@ -30,3 +31,21 @@ def test_warmup_requests():
         "voice": "casual_male",
     }
     assert "voice" not in warmup_request("tts", "org/tts", [])["json"]
+
+
+# --- the pool's idle rule (#165) ---------------------------------------------
+
+from snoozy_scribe.server.pool import idle_expired  # noqa: E402
+
+
+def test_idle_expired_after_the_timeout():
+    assert idle_expired(1000.0, False, 300.0, 600.0)
+    assert not idle_expired(1000.0, False, 500.0, 600.0)
+
+
+def test_busy_never_expires():
+    assert not idle_expired(1e9, True, 0.0, 60.0)
+
+
+def test_no_timeout_never_expires():
+    assert not idle_expired(1e9, False, 0.0, None)
