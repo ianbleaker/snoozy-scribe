@@ -259,7 +259,12 @@ dictation:
   # Filler words stripped wherever they appear (whole words, any case).
   # Separate from filler_words above, which only drops a line that is
   # nothing but fillers: "so" or "you" would wreck sentences if removed inline.
-  inline_fillers: [um, uh, er, erm, ah, hmm, mm]
+  inline_fillers:
+    en: [um, uh, er, erm, ah, hmm, mm]
+    de: [äh, ähm, öh, öhm, hm, hmm, mm]
+  filler_preambles:
+    en: "Um, uh, so, I think we should, uh, hmm, go."
+    de: "Äh, ähm, also, ich glaube, wir sollten, äh, hm, gehen."
   # Tell the cleanup model which app and window you're dictating into, so it
   # can match that setting's conventions. Only the app name and window title
   # are used.

@@ -60,7 +60,15 @@ DEFAULTS = {
         "history_size": 20,
         "cleanup": True,
         "app_context": True,
-        "inline_fillers": ["um", "uh", "er", "erm", "ah", "hmm", "mm"],
+        # Per language code; see per_language() for how config merges over them.
+        "inline_fillers": {
+            "en": ["um", "uh", "er", "erm", "ah", "hmm", "mm"],
+            "de": ["äh", "ähm", "öh", "öhm", "hm", "hmm", "mm"],
+        },
+        "filler_preambles": {
+            "en": "Um, uh, so, I think we should, uh, hmm, go.",
+            "de": "Äh, ähm, also, ich glaube, wir sollten, äh, hm, gehen.",
+        },
     },
     "transcript_cleanup": {"chunk_lines": 30, "min_similarity": 0.8, "max_drop_words": 6},
     "notifications": {
@@ -111,6 +119,25 @@ def setting(cfg: dict, key: str, section: str | None = None):
     if isinstance(source, dict) and key in source:
         return source[key]
     return copy.deepcopy(default)
+
+
+def per_language(cfg: dict, key: str, section: str = "dictation") -> dict:
+    """A per-language map (language code → value): a fresh copy of the
+    DEFAULTS map with the configured value merged over it.
+
+    A configured mapping replaces only the languages it names (codes
+    lowercased); the rest keep their defaults, so `de: []` turns German off
+    and leaves English alone. Any other non-null value is the legacy flat
+    form and replaces English only. Raises KeyError for an unknown key.
+    """
+    merged = copy.deepcopy(DEFAULTS[section][key])
+    source = cfg.get(section)
+    value = source.get(key) if isinstance(source, dict) else None
+    if isinstance(value, dict):
+        merged.update({str(lang).lower(): v for lang, v in value.items()})
+    elif value is not None:
+        merged["en"] = value
+    return merged
 
 
 @dataclass(frozen=True)
