@@ -364,3 +364,13 @@ server:
   #   # doesn't load in the server.
   #   stt: mlx-community/whisper-large-v3-turbo-asr-fp16
   #   tts: mlx-community/Voxtral-4B-TTS-2603-mlx-4bit
+  # Sampling for chat requests that send none of temperature, top_p or
+  # top_k: each model's own generation_config.json values, with these
+  # per-model overrides on top (field by field). A client that sends any of
+  # the three keeps exactly what it sent. Keyed by repo id or local path.
+  # Settings › Model Server › Sampling overrides these, per model.
+  # sampling_overrides:
+  #   org/some-chat-model:
+  #     temperature: 0.7   # 0 to 2
+  #     top_p: 0.95        # above 0, up to 1
+  #     top_k: 20          # whole number, 0 to 1000
