@@ -43,6 +43,14 @@ class Cleaner(LocalLLM):
     """The dictation cleanup model. Not thread-safe: run all calls (like all
     MLX work) on one thread."""
 
+    def warm_up(self) -> None:
+        # Sends the cleanup system prompt, so its prefix is cached at load and
+        # the first dictation skips it.
+        self.generate(
+            [{"role": "system", "content": load_prompt("dictation-cleanup")}, {"role": "user", "content": "hi"}],
+            max_tokens=1,
+        )
+
     def clean(self, raw: str, terms: list[str], app_context: str | None = None) -> tuple[str, bool]:
         """Return (text, used_fallback). `raw` is the regex-cleaned transcript."""
         if not raw.strip():

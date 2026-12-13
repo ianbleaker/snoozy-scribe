@@ -10,7 +10,9 @@ prompts, replies or file names, so the file can be shared.
 A record: `ts`, `client`, `remote`, `role` (chat, stt, tts, cleanup),
 `model`, `endpoint`, `status`, `elapsed_s`; chat adds `prompt_tokens`,
 `cached_tokens`, `completion_tokens`, `ttft_s`, `prefill_tok_s`,
-`decode_tok_s`, `peak_memory_gb`; speech to text adds `audio_s`; text to
+`decode_tok_s`, `peak_memory_gb`; cleanup carries the same token figures
+as chat (`prompt_tokens`, `cached_tokens`, `completion_tokens`) plus
+`prefill_tok_s` and `decode_tok_s`; speech to text adds `audio_s`; text to
 speech adds `input_chars`. A missing figure is null, never 0.
 
 Stdlib only, so dictation can import it without FastAPI.

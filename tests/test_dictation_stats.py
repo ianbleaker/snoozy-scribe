@@ -14,7 +14,13 @@ class StubCleaner:
     last_stats = None
 
     def clean(self, raw, terms, app_context=None):
-        self.last_stats = {"prompt_tokens": 120, "generation_tokens": 8, "prompt_tps": 900.0, "generation_tps": 80.0}
+        self.last_stats = {
+            "prompt_tokens": 120,
+            "cached_tokens": 100,
+            "generation_tokens": 8,
+            "prompt_tps": 900.0,
+            "generation_tps": 80.0,
+        }
         return raw.capitalize() + ".", False
 
 
@@ -50,6 +56,7 @@ def test_records_stt_and_cleanup(store):
     assert stt["endpoint"] == "dictation" and stt["status"] == 200 and stt["remote"] is False
     assert cleanup["role"] == "cleanup" and cleanup["model"] == "mlx-community/Qwen3-4B-Instruct-2507-4bit"
     assert (cleanup["prompt_tokens"], cleanup["completion_tokens"]) == (120, 8)
+    assert cleanup["cached_tokens"] == 100
     assert (cleanup["prefill_tok_s"], cleanup["decode_tok_s"]) == (900.0, 80.0)
 
 
