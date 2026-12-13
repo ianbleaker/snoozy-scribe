@@ -1,5 +1,5 @@
-"""Engine model-load tracking: which requests load a model, and the
-on_model_loading start/end pairing."""
+"""Engine model-load tracking for its one model: which requests load it,
+the on_model_loading start/end pairing, and the busy/idle signals."""
 
 import pytest
 
@@ -9,77 +9,98 @@ from snoozy_scribe.server.engine import Engine
 @pytest.fixture
 def engine():
     events = []
-    eng = Engine(on_model_loading=lambda role, started: events.append((role, started)))
+    eng = Engine("repo/a", on_model_loading=lambda role, started: events.append((role, started)))
     eng.events = events
     return eng
 
 
 def test_first_request_is_a_load(engine):
-    assert engine.begin_model_load("chat", "repo/a") is True
+    assert engine.begin_model_load("chat") is True
     assert engine.events == [("chat", True)]
-    engine.end_model_load("chat", "repo/a", ok=True)
+    engine.end_model_load("chat", ok=True)
+    assert engine.events == [("chat", True), ("chat", False)]
+    assert engine.loaded
+
+
+def test_concurrent_loads_fire_once(engine):
+    assert engine.begin_model_load("chat")
+    assert engine.begin_model_load("chat")
+    assert engine.events == [("chat", True)]
+    engine.end_model_load("chat", ok=True)
+    assert engine.events == [("chat", True)]
+    engine.end_model_load("chat", ok=True)
     assert engine.events == [("chat", True), ("chat", False)]
 
 
-def test_concurrent_same_repo_fires_once(engine):
-    assert engine.begin_model_load("chat", "repo/a")
-    assert engine.begin_model_load("chat", "repo/a")
-    assert engine.events == [("chat", True)]
-    engine.end_model_load("chat", "repo/a", ok=True)
-    assert engine.events == [("chat", True)]
-    engine.end_model_load("chat", "repo/a", ok=True)
+def test_loaded_model_is_not_a_load(engine):
+    engine.begin_model_load("chat")
+    engine.end_model_load("chat", ok=True)
+    assert engine.begin_model_load("chat") is False
+    assert engine.begin_model_load("stt") is False
     assert engine.events == [("chat", True), ("chat", False)]
-
-
-def test_loaded_repo_is_not_a_load(engine):
-    engine.begin_model_load("chat", "repo/a")
-    engine.end_model_load("chat", "repo/a", ok=True)
-    assert engine.begin_model_load("chat", "repo/a") is False
-    assert engine.events == [("chat", True), ("chat", False)]
-
-
-def test_other_repo_same_role_is_a_load(engine):
-    engine.begin_model_load("chat", "repo/a")
-    engine.end_model_load("chat", "repo/a", ok=True)
-    assert engine.begin_model_load("chat", "repo/b") is True
 
 
 def test_failed_load_stays_unloaded(engine):
-    engine.begin_model_load("stt", "repo/a")
-    engine.end_model_load("stt", "repo/a", ok=False)
+    engine.begin_model_load("stt")
+    engine.end_model_load("stt", ok=False)
     assert engine.events == [("stt", True), ("stt", False)]
-    assert engine.begin_model_load("stt", "repo/a") is True
+    assert not engine.loaded
+    assert engine.begin_model_load("stt") is True
 
 
 def test_stop_forgets_loaded(engine):
-    engine.begin_model_load("tts", "repo/a")
-    engine.end_model_load("tts", "repo/a", ok=True)
+    engine.begin_model_load("tts")
+    engine.end_model_load("tts", ok=True)
     engine.stop()
-    assert engine.begin_model_load("tts", "repo/a") is True
+    assert engine.begin_model_load("tts") is True
 
 
 def test_callback_errors_are_swallowed():
     def boom(role, started):
         raise RuntimeError("boom")
 
-    eng = Engine(on_model_loading=boom)
-    assert eng.begin_model_load("chat", "repo/a") is True
-    eng.end_model_load("chat", "repo/a", ok=True)
-    assert eng.begin_model_load("chat", "repo/a") is False
-
-
-def test_two_repos_same_role_share_one_notice(engine):
-    engine.begin_model_load("chat", "repo/a")
-    engine.begin_model_load("chat", "repo/b")
-    assert engine.events == [("chat", True)]
-    engine.end_model_load("chat", "repo/a", ok=True)
-    assert engine.events == [("chat", True)]
-    engine.end_model_load("chat", "repo/b", ok=True)
-    assert engine.events == [("chat", True), ("chat", False)]
+    eng = Engine("repo/a", on_model_loading=boom)
+    assert eng.begin_model_load("chat") is True
+    eng.end_model_load("chat", ok=True)
+    assert eng.begin_model_load("chat") is False
 
 
 def test_roles_are_independent(engine):
-    engine.begin_model_load("chat", "repo/a")
-    engine.begin_model_load("stt", "repo/s")
-    engine.end_model_load("chat", "repo/a", ok=True)
+    engine.begin_model_load("chat")
+    engine.begin_model_load("stt")
+    engine.end_model_load("chat", ok=True)
     assert engine.events == [("chat", True), ("stt", True), ("chat", False)]
+
+
+def test_busy_while_requests_or_loads(engine):
+    assert not engine.busy
+    engine.begin_request()
+    assert engine.busy
+    engine.end_request()
+    assert not engine.busy
+    engine.begin_model_load("chat")
+    assert engine.busy and engine.loading
+    engine.end_model_load("chat", ok=False)
+    assert not engine.busy
+
+
+def test_last_used_moves_with_requests(engine):
+    before = engine.last_used
+    engine.begin_request()
+    engine.end_request()
+    assert engine.last_used >= before
+
+
+def test_footprint_none_while_stopped(engine):
+    assert engine.footprint() is None
+
+
+def test_warm_loads_with_one_request(engine, monkeypatch):
+    sent = []
+    monkeypatch.setattr(engine, "ensure_running", lambda: "http://engine.test")
+    monkeypatch.setattr(engine, "_send_warmup", lambda base, request: sent.append(request) or True)
+    assert engine.warm("chat") is True
+    assert [r["json"]["model"] for r in sent] == ["repo/a"]
+    assert engine.loaded and engine.events == [("chat", True), ("chat", False)]
+    assert engine.warm("chat") is True
+    assert len(sent) == 1
