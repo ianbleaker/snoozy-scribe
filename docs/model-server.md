@@ -6,7 +6,9 @@ snoozy-scribe can host local models for other apps on the same Mac: chat, speech
 
 It is off by default. Set **Access** to **This Mac only** in **Settings… › Model Server**, or set `server.enabled: true` in `settings/config.yaml` under `~/Library/Application Support/snoozy-scribe/`. The Settings choice is saved and overrides the config. That section shows the server's state (off, idle, loading…, or running with the models' approximate size) and, while models are loaded, **Unload models**; the menu-bar status line adds "· Server on" while it runs.
 
-Turning it on only starts a small gateway. Models load on the first request (about 5-10 s) and unload after **Unload models after … minutes idle** in **Settings… › Model Server › Memory** (`server.idle_minutes`, default 10) with no requests, or from **Unload models**. The gateway keeps listening either way, so a client never has to start anything. While a request waits on a model load, the Mac shows a "Loading … model" notice (switchable per model kind in **Settings… › General › Loading notices**), so clients needn't show their own.
+Turning it on only starts a small gateway. Models load on the first request (about 5-10 s) and unload after **Default: unload after … minutes idle** in **Settings… › Model Server › Memory** (`server.idle_minutes`, default 10) with no requests, or from **Unload models**. The gateway keeps listening either way, so a client never has to start anything.
+
+Each role can have its own idle time under the default (`server.role_idle_minutes`, e.g. `{chat: never, stt: 60}`): one of a few durations, or **Never**, which keeps that model loaded until **Unload models** or the server goes off. The engine can only unload every model at once, so when some roles time out while others stay, it restarts and reloads the ones that stay with one tiny request each. Their requests wait a few seconds during that, and they re-read their next prompt in full (the prompt cache doesn't survive the restart). Nothing unloads while any request is in flight. While a request waits on a model load, the Mac shows a "Loading … model" notice (switchable per model kind in **Settings… › General › Loading notices**), so clients needn't show their own.
 
 ### Turning endpoints off
 
@@ -106,6 +108,7 @@ Everything else under `/v1/` goes to the engine (`mlx_vlm.server`), after the ro
 
 - `POST /v1/chat/completions`, JSON, OpenAI shape. `"stream": true` returns server-sent events, passed through as the engine produces them.
   The engine keeps recent prompts in memory, so a request that repeats an earlier one's messages and adds to the end (an agent's or chat's next turn) skips re-reading them: `usage.prompt_tokens_details.cached_tokens` says how many it reused. Editing or reordering an earlier message loses that, and the whole prompt is read again.
+  **Sampling defaults.** A `chat/completions` or `completions` request that sends none of `temperature`, `top_p` or `top_k` gets the model's own recommended values from its `generation_config.json` (none when that file asks for greedy decoding), with any per-model overrides from Settings › Model Server › Sampling on top, field by field. Send any one of the three to opt out: the request then keeps exactly what it sent. A request without a `seed` gets a random one, so identical requests give varied answers; send your own `seed` to make a reply repeatable.
 - `POST /v1/audio/transcriptions`, multipart: `file`, `model=stt`, plus the usual OpenAI fields. Returns `{"text": …}`. Whisper's output comes back as is: no vocabulary, filters or cleanup, unlike `/scribe/v1/dictations`. So this is the endpoint for keeping what the speaker actually said, grammar mistakes included (a language tutor, say); in testing it kept more of a learner's mistakes than the dictation path. `prompt` is passed to Whisper as text that came before the clip, which it continues rather than obeys: it steers style (punctuation, casing) and the spelling of names, not grammar, and an instruction in it does nothing.
 - `POST /v1/audio/speech`, JSON: `{"model": "tts", "input": …, "voice": "de_female", "response_format": "wav"}`. Returns audio bytes.
 
@@ -196,6 +199,35 @@ ID=$(curl -s "$URL/scribe/v1/transcriptions" -F path="$HOME/Downloads/craig.zip"
 curl -s "$URL/scribe/v1/transcriptions/$ID"            # poll until "done"
 curl -s -X DELETE "$URL/scribe/v1/transcriptions/$ID"  # cancel, or discard when finished
 ```
+
+## Serving stats
+
+Scribe keeps a record of each request its models serve, shown in **Settings… › Model Server › Status** and readable over the API. A record holds counts and timings only, never prompts, replies, audio or file names: the client, the role and model, the path, the HTTP status and how long it took; for chat, prompt, cached and completion tokens, time to first token, prefill and decode speed and peak memory; for speech to text, the clip's length; for text to speech, the input's length in characters. Dictation (hotkeys and `/scribe/v1/dictations`) records its Whisper and cleanup runs too. Requests the gateway refuses (a missing key, a turned-off endpoint, a model that isn't downloaded) aren't recorded, and nor are audio file transcription jobs.
+
+**Name your client** with an `X-Scribe-Client: <name>` header (up to 64 printable ASCII characters) so its requests show up under that name. Without it, Scribe uses the first word of the `User-Agent` (`python-httpx`, `curl`), else `unknown`. The header isn't passed on to the engine.
+
+**Streamed chat:** to count tokens on a stream, Scribe asks the engine for its usage event (`stream_options.include_usage`) when a `chat/completions` or `completions` stream doesn't, and removes that event from what it relays, so the stream you get is the one you asked for. Ask for `include_usage` yourself to receive it.
+
+`GET /scribe/v1/stats?period=session|all&client=&role=&model=` returns the figures. `session` (the default) counts from when Scribe started; `all` covers the whole history. The filters narrow `summary` and the breakdowns. `clients`, `roles` and `models` list what the period has seen. A figure nothing measured is `null`. Remote clients may read it, since it holds no content. There's no API to clear it; **Clear…** in Settings does that.
+
+```json
+{
+  "period": "all",
+  "session_start": 1797152136.96,
+  "summary": {
+    "requests": 1, "errors": 0,
+    "prompt_tokens": 29, "cached_tokens": 0, "cache_efficiency": 0.0, "completion_tokens": 8,
+    "avg_prefill_tok_s": 12.6, "avg_decode_tok_s": 42.2, "avg_ttft_s": 10.6,
+    "audio_s": null, "avg_rtf": null, "input_chars": null
+  },
+  "by_client": [{"name": "plan-check", "requests": 1, "...": "same fields as summary"}],
+  "by_role": [{"name": "chat", "requests": 1, "...": "same fields as summary"}],
+  "by_model": [{"name": "nokeepai/Qwen4-35B-A3B-Unbound-MLX-4bit", "requests": 1, "...": "same fields as summary"}],
+  "clients": ["plan-check"], "roles": ["chat"], "models": ["nokeepai/Qwen4-35B-A3B-Unbound-MLX-4bit"]
+}
+```
+
+`avg_rtf` is the speech-to-text real-time factor (processing time over clip length; lower is faster). A bad `period` answers 400 `invalid_request`.
 
 ## Errors
 

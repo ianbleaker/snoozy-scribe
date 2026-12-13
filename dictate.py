@@ -240,6 +240,7 @@ class DictateApp(rumps.App):
             None,
             # After the menu closes: showing it switches the activation policy.
             rumps.MenuItem("Transcribe Audio…", callback=lambda _s: self._after_menu(self._open_transcribe_window), key="t"),
+            rumps.MenuItem("Chat…", callback=lambda _s: self._after_menu(self._open_chat_window), key="k"),
             rumps.MenuItem("Settings…", callback=lambda _s: self._after_menu(self._open_settings_window), key=","),
             None,
             *self._release_items(),
@@ -283,6 +284,7 @@ class DictateApp(rumps.App):
         self._tap.start()
         self._settings_window = None
         self._transcribe_window = None
+        self._chat_window = None
         # Terminal runs skip this: their grants belong to Python, not the app.
         if running_as_bundle() and not all_granted():
             # NSApp isn't running until app.run(), so show on the first tick.
@@ -542,6 +544,14 @@ class DictateApp(rumps.App):
             )
         self._transcribe_window.show()
 
+    def _open_chat_window(self) -> None:
+        # Created once and kept, so the conversation survives closing it.
+        if self._chat_window is None:
+            from snoozy_scribe.chat_window import ChatWindow
+
+            self._chat_window = ChatWindow(on_open_settings=lambda: self._open_settings_window("Model Server"))
+        self._chat_window.show()
+
     def _open_settings_window(self, section: str | None = None, anchor: str | None = None) -> None:
         # Built on first open; kept, so sections keep their state.
         if self._settings_window is None:
@@ -762,19 +772,31 @@ class DictateApp(rumps.App):
         self._models = "unloaded"
 
     def dictate_api(
-        self, audio_path: Path, context: dict | None, cleanup: bool, language: str | None = None
+        self,
+        audio_path: Path,
+        context: dict | None,
+        cleanup: bool,
+        language: str | None = None,
+        client: str | None = None,
     ) -> concurrent.futures.Future:
         """Dictate an audio file for another app (the model server's
         /scribe/v1/dictations). Any thread. `language` (`auto` or a Whisper
-        language code) overrides the configured one for this clip. The future
+        language code) overrides the configured one for this clip. `client`
+        names the caller in the serving stats. The future
         resolves to {"raw", "clean", "used_fallback"}, or fails with
         DictationUnavailable, BadLanguage, BadAudio or AudioTooLong."""
         future: concurrent.futures.Future = concurrent.futures.Future()
-        self._clips.put(("api", (audio_path, cleanup, language, future), context))
+        self._clips.put(("api", (audio_path, cleanup, language, client, future), context))
         return future
 
     def _api_dictation(
-        self, audio_path: Path, cleanup: bool, language: str | None, future: concurrent.futures.Future, context
+        self,
+        audio_path: Path,
+        cleanup: bool,
+        language: str | None,
+        client: str | None,
+        future: concurrent.futures.Future,
+        context,
     ) -> None:
         """Worker thread. Never pastes, adds to History or changes the status."""
         from snoozy_scribe.dictation import pipeline
@@ -811,6 +833,7 @@ class DictateApp(rumps.App):
                 settings,
                 self._cleaner if cleanup else None,
                 context_line(context),
+                client=client or "unknown",
             )
         except Exception as e:
             log.exception("api dictation failed")
@@ -834,7 +857,13 @@ class DictateApp(rumps.App):
         from snoozy_scribe.dictation import pipeline
 
         raw, clean, used_fallback = pipeline.transcribe_and_clean(
-            audio, self._vocab.current_vocabs(), self._settings, self._cleaner, context_line(context)
+            audio,
+            self._vocab.current_vocabs(),
+            self._settings,
+            self._cleaner,
+            context_line(context),
+            client="Scribe dictation",
+            remote=False,
         )
         # The app only: the window title can be an email subject or a document name.
         log.info(

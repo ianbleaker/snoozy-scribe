@@ -36,7 +36,9 @@ class NumberField:
     """A short text field holding a number in [minimum, maximum].
 
     `on_commit(value)` runs when editing ends with a valid number; anything
-    else reverts to the last good value.
+    else reverts to the last good value. With `parse(text)` the field may be
+    empty: `parse` returns the value (None for empty) or raises ValueError,
+    replacing the range check, and `on_commit(None)` clears it.
     """
 
     def __init__(
@@ -48,8 +50,10 @@ class NumberField:
         maximum: float,
         integer: bool = True,
         width: float = 64,
+        parse: Callable[[str], float | int | None] | None = None,
     ) -> None:
         self._on_commit = on_commit
+        self._parse = parse
         self._min = minimum
         self._max = maximum
         self._integer = integer
@@ -75,6 +79,17 @@ class NumberField:
 
     def _commit(self) -> None:
         text = self.field.stringValue().strip()
+        if self._parse is not None:
+            try:
+                number = self._parse(text)
+            except ValueError:
+                self.set_value(self._value)
+                return
+            previous = self._value
+            self.set_value(number)
+            if number != previous:
+                self._on_commit(number)
+            return
         try:
             number = int(text) if self._integer else float(text)
         except ValueError:

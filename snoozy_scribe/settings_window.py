@@ -63,13 +63,6 @@ class Section(Protocol):
     # under it.
 
 
-class _FlippedView(AppKit.NSView):
-    """A document view that lays out from the top."""
-
-    def isFlipped(self):
-        return True
-
-
 def _panel():
     """The inset content panel over the glass."""
     box = AppKit.NSBox.alloc().init()
@@ -322,7 +315,7 @@ class SettingsWindow:
         floating = cocoa_ui.glass_button(action[0], lambda _s: action[1](), self._targets) if action else None
         # Room above the content for the floating button, so nothing sits under it at rest.
         top = SECTION_MARGIN + (floating.fittingSize().height + FLOATING_GAP if floating is not None else 0)
-        doc = _FlippedView.alloc().init()
+        doc = cocoa_ui.FlippedView.alloc().init()
         doc.setTranslatesAutoresizingMaskIntoConstraints_(False)
         view.setTranslatesAutoresizingMaskIntoConstraints_(False)
         doc.addSubview_(view)

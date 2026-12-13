@@ -347,6 +347,12 @@ server:
   # Models load on the first request and unload after this many minutes
   # with no requests. "Unload models" in the menu unloads them at once.
   idle_minutes: 10
+  # Per-role idle time, overriding idle_minutes for that role's model:
+  # minutes, or never to keep it loaded until you unload it or turn the
+  # server off. When some roles time out and others don't, the server
+  # restarts and briefly reloads the ones that stay. Settings › Model Server
+  # › Memory overrides these.
+  # role_idle_minutes: {chat: never, stt: 60}
   # The server's models live in the top-level model_cache_dir, like every
   # other model. server.model_cache_dir is still read when that is unset.
   # Download models in Settings… › Model Server; the server never downloads one
@@ -364,3 +370,13 @@ server:
   #   # doesn't load in the server.
   #   stt: mlx-community/whisper-large-v3-turbo-asr-fp16
   #   tts: mlx-community/Voxtral-4B-TTS-2603-mlx-4bit
+  # Sampling for chat requests that send none of temperature, top_p or
+  # top_k: each model's own generation_config.json values, with these
+  # per-model overrides on top (field by field). A client that sends any of
+  # the three keeps exactly what it sent. Keyed by repo id or local path.
+  # Settings › Model Server › Sampling overrides these, per model.
+  # sampling_overrides:
+  #   org/some-chat-model:
+  #     temperature: 0.7   # 0 to 2
+  #     top_p: 0.95        # above 0, up to 1
+  #     top_k: 20          # whole number, 0 to 1000

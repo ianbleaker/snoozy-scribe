@@ -1,0 +1,63 @@
+"""Dictation's serving-stats records (#168): one stt record per clip and a
+cleanup record when cleanup ran, none without a client."""
+
+import numpy as np
+import pytest
+
+from snoozy_scribe.dictation import pipeline
+from snoozy_scribe.server import stats
+from snoozy_scribe.server.stats import StatsStore
+
+
+class StubCleaner:
+    model_dir = "/cache/models--mlx-community--Qwen3-4B-Instruct-2507-4bit/snapshots/abc"
+    last_stats = None
+
+    def clean(self, raw, terms, app_context=None):
+        self.last_stats = {"prompt_tokens": 120, "generation_tokens": 8, "prompt_tps": 900.0, "generation_tps": 80.0}
+        return raw.capitalize() + ".", False
+
+
+@pytest.fixture
+def store(tmp_path, monkeypatch):
+    store = StatsStore(tmp_path / "requests.jsonl")
+    monkeypatch.setattr(stats, "store", lambda: store)
+    monkeypatch.setattr(pipeline, "transcribe_clip", lambda audio, vocabs, settings: "hello there")
+    return store
+
+
+SETTINGS = pipeline.PipelineSettings(
+    whisper_model_dir="/cache/models--mlx-community--whisper-large-v3-turbo/snapshots/abc",
+    language=None,
+    hallucination_patterns=[],
+    inline_fillers=[],
+    vad_min_silence_ms=0,
+    vad_min_speech_ms=0,
+)
+
+
+def test_records_stt_and_cleanup(store):
+    audio = np.zeros(32000, dtype=np.float32)
+    result = pipeline.transcribe_and_clean(audio, [], SETTINGS, StubCleaner(), client="Scribe dictation", remote=False)
+    assert result == ("hello there", "Hello there.", False)
+    stt, cleanup = store.load()
+    assert (stt["role"], stt["model"], stt["audio_s"], stt["client"]) == (
+        "stt",
+        "mlx-community/whisper-large-v3-turbo",
+        2.0,
+        "Scribe dictation",
+    )
+    assert stt["endpoint"] == "dictation" and stt["status"] == 200 and stt["remote"] is False
+    assert cleanup["role"] == "cleanup" and cleanup["model"] == "mlx-community/Qwen3-4B-Instruct-2507-4bit"
+    assert (cleanup["prompt_tokens"], cleanup["completion_tokens"]) == (120, 8)
+    assert (cleanup["prefill_tok_s"], cleanup["decode_tok_s"]) == (900.0, 80.0)
+
+
+def test_no_client_no_records(store):
+    pipeline.transcribe_and_clean(np.zeros(16000, dtype=np.float32), [], SETTINGS, StubCleaner())
+    assert store.load() == []
+
+
+def test_no_cleanup_record_without_cleaner(store):
+    pipeline.transcribe_and_clean(np.zeros(16000, dtype=np.float32), [], SETTINGS, None, client="x")
+    assert [r["role"] for r in store.load()] == ["stt"]

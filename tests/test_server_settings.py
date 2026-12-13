@@ -1,37 +1,8 @@
 """server/models.server_choice and update_server_state: state > config > default,
 with the stricter config checks for security switches kept."""
 
-import json
-
-import pytest
-import yaml
-
 from snoozy_scribe import paths
-from snoozy_scribe.dictation.state import STATE_PATH
 from snoozy_scribe.server import models
-
-
-@pytest.fixture
-def server():
-    """Write the `server` state and config sections; restores both files after."""
-    config_path = paths.DEFAULT_CONFIG_PATH
-    saved_config = config_path.read_text() if config_path.exists() else None
-    saved_state = STATE_PATH.read_text() if STATE_PATH.exists() else None
-
-    def write(state=None, config=None):
-        STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
-        STATE_PATH.write_text(json.dumps({"server": state} if state is not None else {}))
-        config_path.write_text(yaml.safe_dump({"server": config}) if config is not None else "{}\n")
-
-    yield write
-    if saved_config is None:
-        config_path.unlink(missing_ok=True)
-    else:
-        config_path.write_text(saved_config)
-    if saved_state is None:
-        STATE_PATH.unlink(missing_ok=True)
-    else:
-        STATE_PATH.write_text(saved_state)
 
 
 def test_state_beats_config(server):
@@ -118,3 +89,127 @@ def test_env_idle_minutes_beats_state(server, monkeypatch):
     server(state={"idle_minutes": 3})
     monkeypatch.setenv("SNOOZY_SERVER_IDLE_MINUTES", "0.5")
     assert models.idle_minutes() == 0.5
+
+
+def test_sampling_placeholder():
+    checkpoint = {"temperature": 1.0, "top_p": 0.95, "top_k": 20}
+    assert models.sampling_placeholder("temperature", checkpoint) == "1.0 from the model"
+    assert models.sampling_placeholder("top_p", checkpoint) == "0.95 from the model"
+    assert models.sampling_placeholder("top_k", checkpoint) == "20 from the model"
+    assert models.sampling_placeholder("top_k", {}) == "greedy"
+
+
+def test_parse_sampling():
+    assert models.parse_sampling("temperature", "  ") is None
+    assert models.parse_sampling("temperature", "0.7") == 0.7
+    assert models.parse_sampling("temperature", "0") == 0.0
+    assert models.parse_sampling("top_p", "1") == 1.0
+    assert models.parse_sampling("top_k", "40") == 40
+    for field, text in (
+        ("temperature", "2.5"),
+        ("temperature", "-1"),
+        ("temperature", "warm"),
+        ("top_p", "0"),
+        ("top_p", "1.1"),
+        ("top_k", "2.5"),
+        ("top_k", "1001"),
+        ("temperature", "nan"),
+    ):
+        try:
+            models.parse_sampling(field, text)
+        except ValueError:
+            continue
+        raise AssertionError(f"{field}={text!r} should be rejected")
+
+
+def test_role_idle_timeout_defaults_to_idle_minutes(server):
+    server(state={"idle_minutes": 3})
+    assert models.role_idle_timeout("chat") == 180
+
+
+def test_role_idle_timeout_from_config(server):
+    server(config={"role_idle_minutes": {"stt": 60}})
+    assert models.role_idle_timeout("stt") == 3600
+    assert models.role_idle_timeout("chat") == models.DEFAULT_IDLE_MINUTES * 60
+
+
+def test_role_idle_state_overrides_config(server):
+    server(state={"role_idle_minutes": {"chat": 5}}, config={"role_idle_minutes": {"chat": "never"}})
+    assert models.role_idle_timeout("chat") == 300
+
+
+def test_role_idle_never_is_none(server):
+    server(config={"role_idle_minutes": {"chat": "never"}})
+    assert models.role_idle_timeout("chat") is None
+
+
+def test_role_idle_bad_values_fall_back(server):
+    for bad in (-5, 0, "soon", True, None, [1]):
+        server(state={"idle_minutes": 7, "role_idle_minutes": {"chat": bad}})
+        assert models.role_idle_timeout("chat") == 420, bad
+
+
+def test_env_idle_changes_only_the_default(server, monkeypatch):
+    server(state={"role_idle_minutes": {"chat": 30}})
+    monkeypatch.setenv("SNOOZY_SERVER_IDLE_MINUTES", "1")
+    assert models.role_idle_timeout("chat") == 1800
+    assert models.role_idle_timeout("stt") == 60
+
+
+def test_set_role_idle_minutes(server):
+    server(state={"enabled": True})
+    models.set_role_idle_minutes("chat", "never")
+    models.set_role_idle_minutes("stt", 60)
+    assert models.server_state()["role_idle_minutes"] == {"chat": "never", "stt": 60}
+    models.set_role_idle_minutes("chat", None)
+    models.set_role_idle_minutes("stt", None)
+    assert "role_idle_minutes" not in models.server_state()
+    import pytest
+
+    with pytest.raises(ValueError):
+        models.set_role_idle_minutes("chat", -1)
+
+
+def _checkpoint_files(monkeypatch, files: dict):
+    """Fake the hub cache: {(repo, filename): json-able}."""
+    import json
+
+    import huggingface_hub
+
+    def fake(repo, filename, cache_dir=None):
+        if (repo, filename) not in files:
+            return None
+        path = paths.DATA_DIR / f"fake-{repo.replace('/', '-')}-{filename}"
+        path.write_text(json.dumps(files[(repo, filename)]))
+        return str(path)
+
+    monkeypatch.setattr(huggingface_hub, "try_to_load_from_cache", fake)
+
+
+def test_engine_cant_load_vlm_in_mlx_lm_layout(monkeypatch):
+    vlm = {"model_type": "qwen4_moe", "vision_config": {}}
+    _checkpoint_files(
+        monkeypatch,
+        {
+            ("org/lm-layout", "config.json"): vlm,
+            ("org/lm-layout", "model.safetensors.index.json"): {
+                "weight_map": {"model.layers.0.w": "a", "lm_head.w": "a"}
+            },
+            ("org/vlm-layout", "config.json"): vlm,
+            ("org/vlm-layout", "model.safetensors.index.json"): {
+                "weight_map": {"language_model.model.layers.0.w": "a", "vision_tower.w": "a"}
+            },
+            ("org/text", "config.json"): {"model_type": "qwen3"},
+            ("org/text", "model.safetensors.index.json"): {"weight_map": {"model.layers.0.w": "a"}},
+            ("org/no-index", "config.json"): vlm,
+        },
+    )
+    assert models.engine_cant_load("org/lm-layout") is True
+    assert models.engine_cant_load("org/vlm-layout") is False
+    assert models.engine_cant_load("org/text") is False
+    assert models.engine_cant_load("org/no-index") is False
+    assert models.engine_cant_load("org/uncached") is False
+    monkeypatch.setattr(models, "guess_role", lambda repo: "chat")
+    monkeypatch.setattr(models, "default_model", lambda role: "org/default")
+    monkeypatch.setattr(models, "added", lambda role: [])
+    assert models.role_choices("chat", ["org/lm-layout", "org/vlm-layout"]) == ["org/default", "org/vlm-layout"]

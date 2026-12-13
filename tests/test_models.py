@@ -34,3 +34,121 @@ def test_transcription_model():
 
     assert transcription_model({"whisper_model": "a/b"}) == "a/b"
     assert transcription_model({}) == DEFAULT_WHISPER_MODEL
+
+
+# server.models sampling defaults (#172): the checkpoint's generation_config.json,
+# the user's per-repo overrides on top.
+
+import json  # noqa: E402
+
+import huggingface_hub  # noqa: E402
+import pytest  # noqa: E402
+
+from snoozy_scribe.server import models as server_models  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _clear_checkpoint_cache():
+    server_models.checkpoint_sampling.cache_clear()
+    yield
+    server_models.checkpoint_sampling.cache_clear()
+
+
+def _checkpoint(tmp_path, config) -> str:
+    (tmp_path / "generation_config.json").write_text(json.dumps(config))
+    return str(tmp_path)
+
+
+def test_checkpoint_with_all_three_fields(tmp_path):
+    repo = _checkpoint(tmp_path, {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "do_sample": True})
+    assert server_models.checkpoint_sampling(repo) == {"temperature": 1.0, "top_p": 0.95, "top_k": 20}
+
+
+def test_checkpoint_read_from_hub_cache_only(tmp_path, monkeypatch):
+    path = tmp_path / "generation_config.json"
+    path.write_text(json.dumps({"temperature": 0.7}))
+    calls = []
+
+    def fake(repo, filename, cache_dir=None):
+        calls.append((repo, filename))
+        return str(path)
+
+    monkeypatch.setattr(huggingface_hub, "try_to_load_from_cache", fake)
+    assert server_models.checkpoint_sampling("org/model") == {"temperature": 0.7}
+    assert calls == [("org/model", "generation_config.json")]
+
+
+def test_do_sample_false_skips_checkpoint_but_override_applies(tmp_path, server):
+    repo = _checkpoint(tmp_path, {"do_sample": False, "temperature": 1.0})
+    server(state={"sampling_overrides": {repo: {"temperature": 0.6}}})
+    assert server_models.checkpoint_sampling(repo) == {}
+    assert server_models.effective_sampling(repo) == {"temperature": 0.6}
+
+
+def test_no_file(tmp_path, monkeypatch, server):
+    server()
+    assert server_models.checkpoint_sampling(str(tmp_path)) == {}
+    monkeypatch.setattr(huggingface_hub, "try_to_load_from_cache", lambda *a, **k: None)
+    assert server_models.checkpoint_sampling("org/missing") == {}
+    assert server_models.effective_sampling("org/missing") == {}
+
+
+def test_unreadable_or_odd_files_give_nothing(tmp_path, monkeypatch):
+    (tmp_path / "generation_config.json").write_text("not json")
+    assert server_models.checkpoint_sampling(str(tmp_path)) == {}
+
+    def boom(*_a, **_k):
+        raise ValueError("bad repo id")
+
+    monkeypatch.setattr(huggingface_hub, "try_to_load_from_cache", boom)
+    assert server_models.checkpoint_sampling("not a repo!!") == {}
+
+
+def test_non_numeric_and_bool_values_dropped(tmp_path):
+    repo = _checkpoint(tmp_path, {"temperature": "0.7", "top_p": True, "top_k": 40})
+    assert server_models.checkpoint_sampling(repo) == {"top_k": 40}
+
+
+def test_local_directory_path_is_read(tmp_path):
+    repo = _checkpoint(tmp_path, {"top_p": 0.8})
+    assert server_models.checkpoint_sampling(repo) == {"top_p": 0.8}
+
+
+def test_override_beats_checkpoint_for_one_field_only(tmp_path, server):
+    repo = _checkpoint(tmp_path, {"temperature": 1.0, "top_p": 0.95, "top_k": 20})
+    server(state={"sampling_overrides": {repo: {"temperature": 0.7}}})
+    assert server_models.effective_sampling(repo) == {"temperature": 0.7, "top_p": 0.95, "top_k": 20}
+
+
+def test_out_of_range_override_dropped(server):
+    server(state={"sampling_overrides": {"org/m": {"temperature": 3, "top_p": 0, "top_k": 2.5, "min_p": 0.1}}})
+    assert server_models.sampling_overrides("org/m") == {}
+    server(state={"sampling_overrides": {"org/m": {"temperature": 0, "top_p": 1, "top_k": 0}}})
+    assert server_models.sampling_overrides("org/m") == {"temperature": 0.0, "top_p": 1.0, "top_k": 0}
+
+
+def test_state_beats_config(server):
+    server(
+        state={"sampling_overrides": {"org/m": {"temperature": 0.6}}},
+        config={"sampling_overrides": {"org/m": {"temperature": 0.9, "top_k": 10}, "org/n": {"top_k": 5}}},
+    )
+    assert server_models.sampling_overrides("org/m") == {"temperature": 0.6}
+    assert server_models.sampling_overrides("org/n") == {"top_k": 5}
+
+
+def test_set_and_clear_override(server):
+    server(config={"sampling_overrides": {"org/m": {"top_k": 10}}})
+    server_models.set_sampling_override("org/m", "temperature", 0.7)
+    # The config's fields carry over into the new state entry.
+    assert server_models.sampling_overrides("org/m") == {"top_k": 10, "temperature": 0.7}
+    server_models.set_sampling_override("org/m", "temperature", None)
+    assert server_models.sampling_overrides("org/m") == {"top_k": 10}
+    with pytest.raises(ValueError):
+        server_models.set_sampling_override("org/m", "top_p", 0)
+
+
+def test_use_model_defaults_hides_config_overrides(server):
+    server(config={"sampling_overrides": {"org/m": {"top_k": 10}}})
+    server_models.set_sampling_override("org/m", "temperature", 0.7)
+    server_models.clear_sampling_overrides("org/m")
+    assert server_models.sampling_overrides("org/m") == {}

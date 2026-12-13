@@ -12,6 +12,7 @@ apply without a restart.
 
 from __future__ import annotations
 
+import functools
 import logging
 import os
 import secrets
@@ -177,6 +178,65 @@ def idle_minutes() -> float:
         return DEFAULT_IDLE_MINUTES
 
 
+NEVER = "never"
+
+
+def _role_minutes(value, role: str, source: str) -> float | str | None:
+    """A role_idle_minutes value: positive minutes or NEVER; None (with a
+    warning) for anything else."""
+    if value == NEVER:
+        return NEVER
+    if not isinstance(value, bool) and isinstance(value, (int, float)) and 0 < value < float("inf"):
+        return float(value)
+    log.warning("model server: ignoring role_idle_minutes.%s %r in %s", role, value, source)
+    return None
+
+
+def role_idle_minutes(role: str) -> float | str | None:
+    """`role`'s own idle setting (#164): minutes, NEVER, or None when it has
+    none (it uses idle_minutes()). Settings state > config.yaml."""
+    return server_choice(
+        ("role_idle_minutes", role),
+        lambda value: _role_minutes(value, role, "Settings"),
+        None,
+        config_coerce=lambda value: _role_minutes(value, role, "config.yaml"),
+    )
+
+
+def role_idle_timeout(role: str) -> float | None:
+    """Seconds `role`'s model may sit idle before it unloads; None = never.
+    A role without a valid value of its own uses idle_minutes()."""
+    value = role_idle_minutes(role)
+    if value == NEVER:
+        return None
+    if value is None:
+        return idle_minutes() * 60
+    return value * 60
+
+
+def set_role_idle_minutes(role: str, value: float | str | None) -> None:
+    """Save `role`'s idle setting: minutes or NEVER; None removes it (use
+    the default)."""
+    if role not in ROLES:
+        raise ValueError(f"unknown role {role!r}")
+    if value is not None and _role_minutes(value, role, "Settings") is None:
+        raise ValueError(f"invalid idle minutes for {role}: {value!r}")
+
+    def change(saved: dict) -> None:
+        roles = saved.get("role_idle_minutes")
+        roles = roles if isinstance(roles, dict) else {}
+        if value is None:
+            roles.pop(role, None)
+        else:
+            roles[role] = value
+        if roles:
+            saved["role_idle_minutes"] = roles
+        else:
+            saved.pop("role_idle_minutes", None)
+
+    update_server_state(change)
+
+
 def allow_over_memory() -> bool:
     """Whether to load models over MEMORY_LIMIT: Settings choice > config.yaml > no."""
     return server_choice("allow_over_memory", bool, False, config_coerce=_is_true)
@@ -276,11 +336,42 @@ def guess_role(repo: str) -> str | None:
     return "chat" if model_type else None
 
 
+def _cached_json(repo: str, filename: str):
+    """A cached repo file's JSON, or None (not cached, unreadable)."""
+    import json
+
+    from huggingface_hub import try_to_load_from_cache
+
+    try:
+        found = try_to_load_from_cache(repo, filename, cache_dir=cache_dir()[0])
+        return json.loads(Path(found).read_text()) if isinstance(found, str) else None
+    except Exception:
+        return None
+
+
+def engine_cant_load(repo: str) -> bool:
+    """Whether a cached checkpoint is a vision-language model whose weights
+    are in mlx-lm's text-only layout (every key under `model.` or
+    `lm_head`). mlx_vlm rejects all of its tensors, as with
+    mlx-community/Qwen4-35B-A3B-4bit (converted with an mlx-lm PR); its own
+    conversions put them under `language_model.`/`vision_tower.`. Anything
+    it can't tell counts as loadable."""
+    config = _cached_json(repo, "config.json")
+    if not isinstance(config, dict) or "vision_config" not in config:
+        return False
+    index = _cached_json(repo, "model.safetensors.index.json")
+    weights = index.get("weight_map") if isinstance(index, dict) else None
+    if not isinstance(weights, dict) or not weights:
+        return False
+    return all(key.split(".", 1)[0] in ("model", "lm_head") for key in weights)
+
+
 def role_choices(role: str, cached_repos) -> list[str]:
     """`role`'s popup entries, before None and Other: the default, cached
-    repos guessed to serve it, then the user's added ids. No duplicates."""
+    repos guessed to serve it (minus checkpoints the engine can't load),
+    then the user's added ids. No duplicates."""
     choices = [default_model(role)]
-    choices += [repo for repo in cached_repos if guess_role(repo) == role]
+    choices += [repo for repo in cached_repos if guess_role(repo) == role and not engine_cant_load(repo)]
     choices += added(role)
     return list(dict.fromkeys(choices))
 
@@ -311,6 +402,159 @@ def assigned(role: str) -> str | None:
     if isinstance(config_models, dict) and config_models.get(role):
         return str(config_models[role])
     return default_model(role)
+
+
+# Sampling defaults (#172): what the gateway fills in when a chat request
+# sends none of these. Each field's valid range, and whether it's an integer.
+SAMPLING_FIELDS: dict[str, tuple[float, float, bool]] = {
+    "temperature": (0.0, 2.0, False),
+    "top_p": (0.0, 1.0, False),
+    "top_k": (0, 1000, True),
+}
+
+
+def _sampling_value(field: str, value) -> float | int | None:
+    """`value` as a valid `field` value, or None. Bools and non-numbers are
+    rejected; top_p must be above 0, the others may be 0."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    low, high, integer = SAMPLING_FIELDS[field]
+    if integer:
+        if value != int(value):
+            return None
+        value = int(value)
+    else:
+        value = float(value)
+    if not low <= value <= high or (field == "top_p" and value == 0):
+        return None
+    return value
+
+
+@functools.lru_cache(maxsize=64)
+def checkpoint_sampling(repo: str) -> dict:
+    """The sampling the checkpoint's generation_config.json recommends:
+    whichever of SAMPLING_FIELDS it sets to a valid number. A Hub repo is read
+    from the cache only (never downloaded), a local path from its folder.
+    Missing, unreadable or non-object files, and `"do_sample": false` (the
+    authors asked for greedy), give {}. Memoized per repo."""
+    import json
+
+    try:
+        local = Path(repo).expanduser()
+        if local.is_dir():
+            found = local / "generation_config.json"
+            if not found.is_file():
+                return {}
+        else:
+            from huggingface_hub import try_to_load_from_cache
+
+            cached = try_to_load_from_cache(repo, "generation_config.json", cache_dir=cache_dir()[0])
+            if not isinstance(cached, str):
+                return {}
+            found = Path(cached)
+        config = json.loads(found.read_text())
+    except Exception as e:  # any odd repo string or file must not fail a request
+        log.info("model server: no sampling defaults for %s: %s", repo, e)
+        return {}
+    if not isinstance(config, dict) or config.get("do_sample") is False:
+        return {}
+    sampling = {}
+    for field in SAMPLING_FIELDS:
+        value = _sampling_value(field, config.get(field))
+        if value is not None:
+            sampling[field] = value
+    return sampling
+
+
+def _overrides(value, repo: str, source: str) -> dict:
+    if not isinstance(value, dict):
+        log.warning("model server: ignoring sampling_overrides for %s in %s: not a mapping", repo, source)
+        return {}
+    valid = {}
+    for field, raw in value.items():
+        checked = _sampling_value(field, raw) if field in SAMPLING_FIELDS else None
+        if checked is None:
+            log.warning("model server: ignoring sampling override %s=%r for %s in %s", field, raw, repo, source)
+        else:
+            valid[field] = checked
+    return valid
+
+
+def sampling_overrides(repo: str) -> dict:
+    """The user's sampling overrides for `repo` (Settings state > config.yaml
+    `server.sampling_overrides`, per repo). Invalid fields are logged and
+    dropped."""
+    return server_choice(
+        ("sampling_overrides", repo),
+        lambda value: _overrides(value, repo, "Settings"),
+        {},
+        config_coerce=lambda value: _overrides(value, repo, "config.yaml"),
+    )
+
+
+def set_sampling_override(repo: str, field: str, value: float | int | None) -> None:
+    """Set (or with None, clear) one sampling override for `repo`. Clearing
+    the last one keeps an empty entry, so config.yaml's overrides for the repo
+    don't come back."""
+    if field not in SAMPLING_FIELDS:
+        raise ValueError(f"unknown sampling field {field!r}")
+    if value is not None and _sampling_value(field, value) is None:
+        raise ValueError(f"invalid {field}: {value!r}")
+
+    def change(saved: dict) -> None:
+        overrides = saved.get("sampling_overrides")
+        if not isinstance(overrides, dict):
+            overrides = {}
+        entry = overrides.get(repo)
+        entry = dict(entry) if isinstance(entry, dict) else sampling_overrides(repo)
+        if value is None:
+            entry.pop(field, None)
+        else:
+            entry[field] = _sampling_value(field, value)
+        overrides[repo] = entry
+        saved["sampling_overrides"] = overrides
+
+    update_server_state(change)
+
+
+def clear_sampling_overrides(repo: str) -> None:
+    """Drop every override for `repo` ("Use model defaults"), config's too."""
+
+    def change(saved: dict) -> None:
+        overrides = saved.get("sampling_overrides")
+        if not isinstance(overrides, dict):
+            overrides = {}
+        overrides[repo] = {}
+        saved["sampling_overrides"] = overrides
+
+    update_server_state(change)
+
+
+def sampling_placeholder(field: str, checkpoint: dict) -> str:
+    """A Sampling field's placeholder in Settings: the checkpoint's value
+    ("1.0 from the model"), or "greedy" when it sets none."""
+    value = checkpoint.get(field)
+    return "greedy" if value is None else f"{value} from the model"
+
+
+def parse_sampling(field: str, text: str) -> float | int | None:
+    """A Sampling field's text as an override: None when empty (use the
+    checkpoint), else the value. ValueError when it isn't valid."""
+    text = text.strip()
+    if not text:
+        return None
+    _low, _high, integer = SAMPLING_FIELDS[field]
+    number = int(text) if integer else float(text)
+    value = _sampling_value(field, number)
+    if value is None:
+        raise ValueError(f"invalid {field}: {text!r}")
+    return value
+
+
+def effective_sampling(repo: str) -> dict:
+    """The sampling a request without any gets: per field, the user's
+    override, else the checkpoint's value, else nothing."""
+    return {**checkpoint_sampling(repo), **sampling_overrides(repo)}
 
 
 # Repos the app is downloading right now (from Settings).
