@@ -102,6 +102,52 @@ class NumberField:
             self._on_commit(number)
 
 
+class TextSetting:
+    """A text field committed when editing ends. An empty value, or one
+    `validate` rejects (an inline warning under it, cleared on the next
+    edit), reverts to the last good value. `view` holds both."""
+
+    def __init__(self, on_commit: Callable[[str], None], targets: list, validate=None, width: float = 260) -> None:
+        self._on_commit = on_commit
+        self._validate = validate
+        self._value = ""
+        self._warning, self._warning_text = warning_line()
+        self._warning_text.setLineBreakMode_(AppKit.NSLineBreakByWordWrapping)
+        self._warning_text.setMaximumNumberOfLines_(0)
+        self._warning_text.setPreferredMaxLayoutWidth_(width - 16)
+        self._delegate = cocoa_ui.Delegate(text_changed=lambda _n: set_warning(self._warning, self._warning_text, None))
+        targets.append(self._delegate)
+        self.field = cocoa_ui.text_field(delegate=self._delegate)
+        self.field.setTranslatesAutoresizingMaskIntoConstraints_(False)
+        self.field.widthAnchor().constraintEqualToConstant_(width).setActive_(True)
+        target = cocoa_ui.ActionTarget(lambda _s: self._commit())
+        targets.append(target)
+        self.field.setTarget_(target)
+        self.field.setAction_("perform:")
+        # The action fires on Return and on losing focus after an edit.
+        self.field.cell().setSendsActionOnEndEditing_(True)
+        self.view = cocoa_ui.stack([self.field, self._warning], spacing=4)
+
+    def set_value(self, value) -> None:
+        self._value = value if isinstance(value, str) else ""
+        self.field.setStringValue_(self._value)
+
+    def _commit(self) -> None:
+        text = self.field.stringValue()
+        if text == self._value:
+            return
+        if not text.strip():
+            self.set_value(self._value)
+            return
+        error = self._validate(text) if self._validate is not None else None
+        if error:
+            self.set_value(self._value)
+            set_warning(self._warning, self._warning_text, error)
+            return
+        self._value = text
+        self._on_commit(text)
+
+
 def parse_lines(text: str) -> list[str]:
     """One entry per line: each stripped, empty lines dropped, order and
     duplicates kept."""

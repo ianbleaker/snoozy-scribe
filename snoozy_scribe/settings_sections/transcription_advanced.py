@@ -9,14 +9,9 @@ write. Main thread only.
 
 from __future__ import annotations
 
-from collections.abc import Callable
-
-import AppKit
-
 from snoozy_scribe import cocoa_ui, settings_store
 from snoozy_scribe.config import setting
-from snoozy_scribe.settings_sections.controls import ListField, NumberField, advanced_area
-from snoozy_scribe.settings_sections.model_picker import set_warning, warning_line
+from snoozy_scribe.settings_sections.controls import ListField, NumberField, TextSetting, advanced_area
 from snoozy_scribe.text_filters import compile_hallucination_patterns
 
 CLEANUP = "transcript_cleanup"
@@ -37,52 +32,6 @@ def validate_line_format(value: str) -> str | None:
     return None
 
 
-class _TextSetting:
-    """A text field committed when editing ends. An empty value, or one
-    `validate` rejects (an inline warning under it, cleared on the next
-    edit), reverts to the last good value. `view` holds both."""
-
-    def __init__(self, on_commit: Callable[[str], None], targets: list, validate=None, width: float = 260) -> None:
-        self._on_commit = on_commit
-        self._validate = validate
-        self._value = ""
-        self._warning, self._warning_text = warning_line()
-        self._warning_text.setLineBreakMode_(AppKit.NSLineBreakByWordWrapping)
-        self._warning_text.setMaximumNumberOfLines_(0)
-        self._warning_text.setPreferredMaxLayoutWidth_(width - 16)
-        self._delegate = cocoa_ui.Delegate(text_changed=lambda _n: set_warning(self._warning, self._warning_text, None))
-        targets.append(self._delegate)
-        self.field = cocoa_ui.text_field(delegate=self._delegate)
-        self.field.setTranslatesAutoresizingMaskIntoConstraints_(False)
-        self.field.widthAnchor().constraintEqualToConstant_(width).setActive_(True)
-        target = cocoa_ui.ActionTarget(lambda _s: self._commit())
-        targets.append(target)
-        self.field.setTarget_(target)
-        self.field.setAction_("perform:")
-        # The action fires on Return and on losing focus after an edit.
-        self.field.cell().setSendsActionOnEndEditing_(True)
-        self.view = cocoa_ui.stack([self.field, self._warning], spacing=4)
-
-    def set_value(self, value) -> None:
-        self._value = value if isinstance(value, str) else ""
-        self.field.setStringValue_(self._value)
-
-    def _commit(self) -> None:
-        text = self.field.stringValue()
-        if text == self._value:
-            return
-        if not text.strip():
-            self.set_value(self._value)
-            return
-        error = self._validate(text) if self._validate is not None else None
-        if error:
-            self.set_value(self._value)
-            set_warning(self._warning, self._warning_text, error)
-            return
-        self._value = text
-        self._on_commit(text)
-
-
 class TranscriptionAdvanced:
     """`view` is the Advanced disclosure; call `refresh(config)` with the
     effective config whenever settings change."""
@@ -91,7 +40,7 @@ class TranscriptionAdvanced:
         self._targets = targets
         self._numbers: list[tuple[NumberField, str, str | None]] = []
         self._lists: list[tuple[ListField, str]] = []
-        self._texts: list[tuple[_TextSetting, str]] = []
+        self._texts: list[tuple[TextSetting, str]] = []
         self.view = advanced_area(self._build(), self._reset, targets)
 
     # --- build ---------------------------------------------------------------
@@ -114,7 +63,7 @@ class TranscriptionAdvanced:
         return cocoa_ui.row(title, field.view)
 
     def _text(self, title: str, key: str, validate=None):
-        field = _TextSetting(lambda v: settings_store.set_override(key, v), self._targets, validate)
+        field = TextSetting(lambda v: settings_store.set_override(key, v), self._targets, validate)
         self._texts.append((field, key))
         return cocoa_ui.row(title, field.view)
 
