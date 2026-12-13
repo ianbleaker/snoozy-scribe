@@ -32,6 +32,7 @@ from snoozy_scribe.settings_sections.model_picker import (
 log = logging.getLogger(__name__)
 
 ROLE_LABELS = {"chat": "Chat", "stt": "Speech to text", "tts": "Text to speech"}
+SAMPLING_LABELS = {"temperature": "Temperature", "top_p": "Top P", "top_k": "Top K"}
 
 
 ACCESS_OFF = "off"
@@ -185,12 +186,95 @@ class ModelServerSection:
         )
 
         self._column = cocoa_ui.stack(
-            [server_group, roles_group, memory_group, self._advanced_area()], spacing=cocoa_ui.SECTION_SPACING, fill=True
+            [server_group, roles_group, memory_group, self._sampling_group(), self._advanced_area()],
+            spacing=cocoa_ui.SECTION_SPACING,
+            fill=True,
         )
         self._refresh_server()
         self._refresh_roles()
         self._refresh_advanced()
         return self._column
+
+    def _sampling_group(self):
+        """Per-model sampling overrides (#172) for the chat role's downloaded
+        models; an empty field uses the checkpoint's value."""
+        t = self._targets
+        self._sampling_repo: str | None = None
+        self._sampling_model = cocoa_ui.popup([], lambda _s: self._sampling_picked(), t, 300)
+        self._sampling_fields: dict[str, NumberField] = {}
+        rows = [cocoa_ui.row("Model", self._sampling_model)]
+        for field, (low, high, integer) in models.SAMPLING_FIELDS.items():
+            number = NumberField(
+                lambda v, f=field: self._set_sampling(f, v),
+                t,
+                minimum=low,
+                maximum=high,
+                integer=integer,
+                width=150,
+                parse=lambda text, f=field: models.parse_sampling(f, text),
+            )
+            self._sampling_fields[field] = number
+            rows.append(cocoa_ui.row(SAMPLING_LABELS[field], number.field))
+        self._sampling_reset = cocoa_ui.button("Use model defaults", lambda _s: self._clear_sampling(), t)
+        rows.append(cocoa_ui.row("", self._sampling_reset))
+        return cocoa_ui.group(
+            rows,
+            heading="Sampling",
+            help="Applies when a client sends no sampling settings. Clients that send their own keep them.",
+        )
+
+    def _sampling_choices(self) -> list[str]:
+        downloaded = [
+            repo for repo in models.role_choices("chat", self._status.cached_ids()) if self._status.downloaded(repo)
+        ]
+        assigned = models.assigned("chat")
+        if assigned in downloaded:
+            downloaded.remove(assigned)
+            downloaded.insert(0, assigned)
+        return downloaded
+
+    def _refresh_sampling(self) -> None:
+        choices = self._sampling_choices()
+        popup = self._sampling_model
+        popup.removeAllItems()
+        for repo in choices:
+            popup.addItemWithTitle_(repo)
+            popup.lastItem().setRepresentedObject_(repo)
+        if self._sampling_repo not in choices:
+            self._sampling_repo = choices[0] if choices else None
+        if self._sampling_repo is None:
+            popup.addItemWithTitle_("No chat models downloaded")
+            popup.setEnabled_(False)
+        else:
+            popup.setEnabled_(True)
+            popup.selectItemAtIndex_(popup.indexOfItemWithRepresentedObject_(self._sampling_repo))
+        self._refresh_sampling_fields()
+
+    def _refresh_sampling_fields(self) -> None:
+        repo = self._sampling_repo
+        checkpoint = models.checkpoint_sampling(repo) if repo else {}
+        overrides = models.sampling_overrides(repo) if repo else {}
+        for field, number in self._sampling_fields.items():
+            number.field.setPlaceholderString_(models.sampling_placeholder(field, checkpoint) if repo else "")
+            number.set_value(overrides.get(field))
+            number.field.setEnabled_(repo is not None)
+        self._sampling_reset.setEnabled_(bool(overrides))
+
+    def _sampling_picked(self) -> None:
+        self._sampling_repo = self._sampling_model.selectedItem().representedObject()
+        self._refresh_sampling_fields()
+
+    def _set_sampling(self, field: str, value) -> None:
+        if self._sampling_repo is None:
+            return
+        models.set_sampling_override(self._sampling_repo, field, value)
+        self._refresh_sampling_fields()
+
+    def _clear_sampling(self) -> None:
+        if self._sampling_repo is None:
+            return
+        models.clear_sampling_overrides(self._sampling_repo)
+        self._refresh_sampling_fields()
 
     def _advanced_area(self):
         t = self._targets
@@ -335,6 +419,7 @@ class ModelServerSection:
         for name, box in self._scribe_boxes.items():
             box.setState_(AppKit.NSControlStateValueOn if models.endpoint_enabled(name) else AppKit.NSControlStateValueOff)
         self._refresh_memory()
+        self._refresh_sampling()
 
     def _has_override(self, role: str) -> bool:
         saved = models.server_state().get("models")

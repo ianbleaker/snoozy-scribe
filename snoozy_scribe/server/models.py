@@ -440,6 +440,27 @@ def clear_sampling_overrides(repo: str) -> None:
     update_server_state(change)
 
 
+def sampling_placeholder(field: str, checkpoint: dict) -> str:
+    """A Sampling field's placeholder in Settings: the checkpoint's value
+    ("1.0 from the model"), or "greedy" when it sets none."""
+    value = checkpoint.get(field)
+    return "greedy" if value is None else f"{value} from the model"
+
+
+def parse_sampling(field: str, text: str) -> float | int | None:
+    """A Sampling field's text as an override: None when empty (use the
+    checkpoint), else the value. ValueError when it isn't valid."""
+    text = text.strip()
+    if not text:
+        return None
+    _low, _high, integer = SAMPLING_FIELDS[field]
+    number = int(text) if integer else float(text)
+    value = _sampling_value(field, number)
+    if value is None:
+        raise ValueError(f"invalid {field}: {text!r}")
+    return value
+
+
 def effective_sampling(repo: str) -> dict:
     """The sampling a request without any gets: per field, the user's
     override, else the checkpoint's value, else nothing."""

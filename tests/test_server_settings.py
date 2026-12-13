@@ -88,3 +88,34 @@ def test_env_idle_minutes_beats_state(server, monkeypatch):
     server(state={"idle_minutes": 3})
     monkeypatch.setenv("SNOOZY_SERVER_IDLE_MINUTES", "0.5")
     assert models.idle_minutes() == 0.5
+
+
+def test_sampling_placeholder():
+    checkpoint = {"temperature": 1.0, "top_p": 0.95, "top_k": 20}
+    assert models.sampling_placeholder("temperature", checkpoint) == "1.0 from the model"
+    assert models.sampling_placeholder("top_p", checkpoint) == "0.95 from the model"
+    assert models.sampling_placeholder("top_k", checkpoint) == "20 from the model"
+    assert models.sampling_placeholder("top_k", {}) == "greedy"
+
+
+def test_parse_sampling():
+    assert models.parse_sampling("temperature", "  ") is None
+    assert models.parse_sampling("temperature", "0.7") == 0.7
+    assert models.parse_sampling("temperature", "0") == 0.0
+    assert models.parse_sampling("top_p", "1") == 1.0
+    assert models.parse_sampling("top_k", "40") == 40
+    for field, text in (
+        ("temperature", "2.5"),
+        ("temperature", "-1"),
+        ("temperature", "warm"),
+        ("top_p", "0"),
+        ("top_p", "1.1"),
+        ("top_k", "2.5"),
+        ("top_k", "1001"),
+        ("temperature", "nan"),
+    ):
+        try:
+            models.parse_sampling(field, text)
+        except ValueError:
+            continue
+        raise AssertionError(f"{field}={text!r} should be rejected")
