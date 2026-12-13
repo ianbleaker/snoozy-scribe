@@ -36,17 +36,23 @@ class Delegate(AppKit.NSObject):
     """Window and text-field delegate forwarding to optional Python callables.
 
     `should_close() -> bool` (default True), `will_close()`,
-    `text_changed(notification)` (a text field or NSTextView edit) and
-    `text_did_end(notification)` (an NSTextView losing focus after an edit).
+    `text_changed(notification)` (a text field or NSTextView edit),
+    `text_did_end(notification)` (an NSTextView losing focus after an edit)
+    and `became_key()` (the window gained focus).
     """
 
-    def __new__(cls, should_close=None, will_close=None, text_changed=None, text_did_end=None):
+    def __new__(cls, should_close=None, will_close=None, text_changed=None, text_did_end=None, became_key=None):
         delegate = cls.alloc().init()
         delegate._should_close = should_close
         delegate._will_close = will_close
         delegate._text_changed = text_changed
         delegate._text_did_end = text_did_end
+        delegate._became_key = became_key
         return delegate
+
+    def windowDidBecomeKey_(self, _notification):
+        if self._became_key is not None:
+            self._became_key()
 
     def windowShouldClose_(self, _sender):
         return True if self._should_close is None else bool(self._should_close())
