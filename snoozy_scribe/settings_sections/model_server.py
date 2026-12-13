@@ -29,6 +29,7 @@ from snoozy_scribe.settings_sections.controls import ListField, NumberField, adv
 from snoozy_scribe.settings_sections.model_picker import (
     ModelPickerRow,
     ModelStatus,
+    short,
 )
 
 log = logging.getLogger(__name__)
@@ -62,6 +63,12 @@ def idle_item_key(value) -> str:
 
 
 SAMPLING_LABELS = {"temperature": "Temperature", "top_p": "Top P", "top_k": "Top K"}
+
+
+def engine_detail(row: dict) -> str:
+    """An engine row's secondary line: roles, state and memory (#165)."""
+    roles = ", ".join(ROLE_LABELS[role] for role in row["roles"]) or "no role"
+    return f"{roles} · {row['state']} · {format_gb(row['memory_bytes'])}"
 
 
 ACCESS_OFF = "off"
@@ -104,6 +111,11 @@ class ModelServerSection:
         # the main thread; a newer serial drops an older read.
         self._stats_repeater = cocoa_ui.Repeater(5.0, self._refresh_stats)
         self._stats_serial = 0
+        # Running engines (#165): the same 5 s refresh, read off the main
+        # thread. Their buttons' targets are replaced on every rebuild.
+        self._engines_repeater = cocoa_ui.Repeater(5.0, self._refresh_engines)
+        self._engines_serial = 0
+        self._engine_targets: list = []
         # A pinned role whose model was downloading pins once it lands (#165).
         self._last_download = self._downloader.active_repo
         self._downloader.add_listener(self._download_changed)
@@ -174,6 +186,8 @@ class ModelServerSection:
         self._copy_pin = cocoa_ui.button("Copy", lambda _s: self._copy(self._server.lan_pin()), t)
         export = cocoa_ui.button("Export…", lambda _s: self._export_certificate(), t)
         self._pin_row = cocoa_ui.row("Certificate", self._pin, self._copy_pin, export)
+        # One row per running engine, rebuilt by _engines_loaded.
+        self._engine_list = cocoa_ui.stack([], spacing=8)
         server_group = cocoa_ui.group(
             [
                 cocoa_ui.row("Access", self._access),
@@ -181,6 +195,7 @@ class ModelServerSection:
                 self._key_row,
                 self._pin_row,
                 cocoa_ui.row(self._status_label, self._unload),
+                self._engine_list,
             ],
             heading="Model server",
             help="Serves the models below to other apps. They load on the first request. Opening it to the local "
@@ -237,6 +252,7 @@ class ModelServerSection:
             spacing=cocoa_ui.SECTION_SPACING,
             fill=True,
         )
+        cocoa_ui.set_row_hidden(self._engine_list, True)
         self._refresh_server()
         self._refresh_roles()
         self._refresh_advanced()
@@ -494,10 +510,12 @@ class ModelServerSection:
         self._status.rescan()
         self._refresh_stats()
         self._stats_repeater.start()
+        self._engines_repeater.start()
 
     def did_hide(self) -> None:
         self._shown = False
         self._stats_repeater.stop()
+        self._engines_repeater.stop()
         self._server.remove_listener(self._refresh_server)
         self._status.remove_listener(self._status_changed)
 
@@ -582,7 +600,49 @@ class ModelServerSection:
         self._idle.set_value(models.idle_minutes())
         self._refresh_role_idle()
         self._status_label.setStringValue_(self._server.status_label())
-        self._unload.setHidden_(self._server.engine_state != "running")
+        self._refresh_engines()
+
+    def _refresh_engines(self) -> None:
+        """Main thread: read the running engines on a worker (#165)."""
+        self._engines_serial += 1
+        serial = self._engines_serial
+
+        def work() -> None:
+            try:
+                rows = self._server.engines()
+            except Exception:
+                log.exception("model server: couldn't read the running engines")
+                return
+            callAfter(self._engines_loaded, serial, rows)
+
+        threading.Thread(target=work, name="engines-read", daemon=True).start()
+
+    def _engines_loaded(self, serial: int, rows: list[dict]) -> None:
+        if serial != self._engines_serial:
+            return
+        for view in list(self._engine_list.arrangedSubviews()):
+            self._engine_list.removeArrangedSubview_(view)
+            view.removeFromSuperview()
+        targets: list = []
+        for row in rows:
+            name = cocoa_ui.label(short(row["model"]))
+            name.setToolTip_(row["model"])
+            detail = cocoa_ui.label(engine_detail(row), size=11, secondary=True)
+            if row["pinned"]:
+                action = cocoa_ui.label("kept loaded", secondary=True)
+            else:
+                action = cocoa_ui.button(
+                    "Unload", lambda _s, model=row["model"]: self._server.unload_model(model), targets
+                )
+            line = cocoa_ui.row(cocoa_ui.stack([name, detail], spacing=2), action)
+            self._engine_list.addArrangedSubview_(line)
+            line.setTranslatesAutoresizingMaskIntoConstraints_(False)
+            line.widthAnchor().constraintEqualToAnchor_(self._engine_list.widthAnchor()).setActive_(True)
+        self._engine_targets = targets
+        cocoa_ui.set_row_hidden(self._engine_list, not rows)
+        # "Unload models" stops the unpinned engines: hidden when there are none.
+        self._unload.setHidden_(not any(not row["pinned"] for row in rows))
+        self._status_label.setStringValue_(self._server.status_label())
 
     def _endpoint_changed(self, name: str, on: bool) -> None:
         models.set_endpoint_enabled(name, on)
