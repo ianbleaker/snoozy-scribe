@@ -32,8 +32,8 @@ ROLES = ("chat", "stt", "tts")
 
 DEFAULT_PORT = 52710
 DEFAULT_IDLE_MINUTES = 10
-# Refuse to start the engine when the assigned models add up to more than
-# this share of RAM, unless server.allow_over_memory is true.
+# The engines' memory limit as a share of RAM (pool admission, #165),
+# unless server.allow_over_memory is true.
 MEMORY_LIMIT = 0.75
 # The larger chat default needs a Mac with at least this much RAM.
 LARGE_CHAT_RAM = 32 * 1024**3
@@ -650,13 +650,6 @@ def downloaded_size(repo: str) -> int:
         if cached.repo_id == repo:
             return cached.size_on_disk
     return 0
-
-
-def memory_check(repos) -> tuple[int, int, bool]:
-    """(cached bytes of `repos`, RAM bytes, whether they exceed MEMORY_LIMIT of RAM)."""
-    total = sum(downloaded_size(repo) for repo in dict.fromkeys(r for r in repos if r))
-    ram = ram_bytes()
-    return total, ram, total > ram * MEMORY_LIMIT
 
 
 def voices(tts_repo: str | None, lang: str | None = None) -> list[str]:
