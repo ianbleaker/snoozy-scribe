@@ -35,8 +35,8 @@ log = logging.getLogger(__name__)
 
 ROLE_LABELS = {"chat": "Chat", "stt": "Speech to text", "tts": "Text to speech"}
 IDLE_ROLE_LABELS = {"chat": "Chat model", "stt": "Speech-to-text model", "tts": "Text-to-speech model"}
-# Per-role idle choices (#164): minutes with their titles; "default" and
-# models.NEVER are the other two items.
+# Per-role idle choices (#164): minutes with their titles; "default",
+# models.NEVER and models.PINNED (#165) are the other items.
 IDLE_CHOICES = [
     (5, "After 5 minutes"),
     (15, "After 15 minutes"),
@@ -56,8 +56,8 @@ def idle_item_key(value) -> str:
     """A per-role idle popup item's key for a stored value (None: default)."""
     if value is None:
         return IDLE_DEFAULT
-    if value == models.NEVER:
-        return models.NEVER
+    if value in (models.NEVER, models.PINNED):
+        return value
     return f"{float(value):g}"
 
 
@@ -219,9 +219,10 @@ class ModelServerSection:
                 cocoa_ui.row(self._allow),
             ],
             heading="Memory",
-            help=f"The server refuses to load models over {models.MEMORY_LIMIT:.0%} of RAM unless allowed. A role set "
-            "to Never keeps its model in memory until you unload it or turn the server off. Unloading one role "
-            "briefly reloads the others.",
+            help=f"Over {models.MEMORY_LIMIT:.0%} of RAM, models can't all stay loaded at once, so they unload each "
+            "other or are refused, unless allowed. A role set to Never keeps its model in memory until you unload it "
+            "or turn the server off. A pinned model loads when the server starts and is never unloaded for memory "
+            "or idleness.",
         )
 
         self._column = cocoa_ui.stack(
@@ -344,9 +345,10 @@ class ModelServerSection:
             value = models.role_idle_minutes(role)
             items = [(f"Default ({default})", IDLE_DEFAULT), *((title, str(m)) for m, title in IDLE_CHOICES)]
             key = idle_item_key(value)
-            if key not in {k for _t, k in items} and key != models.NEVER:
+            if key not in {k for _t, k in items} and key not in (models.NEVER, models.PINNED):
                 items.append((f"After {key} minutes", key))
             items.append(("Never", models.NEVER))
+            items.append(("Keep loaded (pinned)", models.PINNED))
             popup.removeAllItems()
             for title, item_key in items:
                 popup.addItemWithTitle_(title)
@@ -357,8 +359,8 @@ class ModelServerSection:
         key = popup.selectedItem().representedObject()
         if key == IDLE_DEFAULT:
             value = None
-        elif key == models.NEVER:
-            value = models.NEVER
+        elif key in (models.NEVER, models.PINNED):
+            value = key
         else:
             value = float(key)
             value = int(value) if value == int(value) else value
