@@ -23,6 +23,7 @@ import Foundation
 from PyObjCTools.AppHelper import callAfter
 
 from snoozy_scribe import chat_client, cocoa_ui, identity
+from snoozy_scribe.settings_sections.model_picker import set_warning, warning_line
 
 WINDOW_SIZE = (640, 720)
 MIN_SIZE = (480, 420)
@@ -117,13 +118,20 @@ class _AssistantTurn:
         self.answer = _wrapping_label("")
         self.stats = _wrapping_label("", size=11, secondary=True)
         self.stats.setHidden_(True)
-        self.error = _wrapping_label("", size=12)
-        self.error.setTextColor_(AppKit.NSColor.systemRedColor())
-        self.error.setHidden_(True)
+        # The shared inline warning line (orange, with the triangle), wrapping.
+        self.error, self.error_text = warning_line()
+        self.error_text.setLineBreakMode_(AppKit.NSLineBreakByWordWrapping)
+        self.error_text.setMaximumNumberOfLines_(0)
+        self.error_text.setContentCompressionResistancePriority_forOrientation_(
+            AppKit.NSLayoutPriorityDefaultLow, AppKit.NSLayoutConstraintOrientationHorizontal
+        )
         self.view = cocoa_ui.stack([self.thinking, self.answer, self.stats, self.error], spacing=6, fill=True)
 
     def labels(self) -> list:
-        return [self.thinking_text, self.answer, self.stats, self.error]
+        return [self.thinking_text, self.answer, self.stats, self.error_text]
+
+    def show_error(self, message: str) -> None:
+        set_warning(self.error, self.error_text, message)
 
 
 class ChatWindow:
@@ -182,7 +190,7 @@ class ChatWindow:
         window.setDelegate_(self._delegate)
         self._window = window
 
-        # Toolbar: model, reasoning, New Chat.
+        # Toolbar: model, reasoning, New chat.
         self._model = cocoa_ui.popup([], None, t, 280)
         self._model.setToolTip_(MODEL_TOOLTIP)
         self._effort = cocoa_ui.popup([(title, value) for title, value in chat_client.EFFORTS], None, t, 90)
@@ -196,7 +204,7 @@ class ChatWindow:
                 cocoa_ui.label("Reasoning"),
                 self._effort,
                 spacer,
-                cocoa_ui.button("New Chat", lambda _s: self._new_chat(), t),
+                cocoa_ui.button("New chat", lambda _s: self._new_chat(), t),
             ],
             vertical=False,
             spacing=8,
@@ -323,7 +331,7 @@ class ChatWindow:
         box.setTitlePosition_(AppKit.NSNoTitle)
         box.setBorderWidth_(0)
         box.setCornerRadius_(BUBBLE_RADIUS)
-        box.setFillColor_(AppKit.NSColor.quaternaryLabelColor())
+        box.setFillColor_(AppKit.NSColor.quaternarySystemFillColor())
         box.setContentViewMargins_((BUBBLE_PADDING, BUBBLE_PADDING))
         box.setContentView_(label)
         return box, label
@@ -484,8 +492,7 @@ class ChatWindow:
         if serial != self._serial or turn is None:
             return
         # The user message stays on screen but isn't sent again.
-        turn.error.setStringValue_(message)
-        turn.error.setHidden_(False)
+        turn.show_error(message)
         self._end_turn()
         self._check_server()
 
