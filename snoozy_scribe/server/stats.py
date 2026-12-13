@@ -400,3 +400,53 @@ def report(records: list[dict], period: str = "session", client=None, role=None,
         "roles": seen("role"),
         "models": seen("model"),
     }
+
+
+# --- Settings › Model Server › Status ------------------------------------------
+
+DASH = "—"
+
+
+def _count(value) -> str:
+    return DASH if value is None else f"{int(round(value)):,}"
+
+
+def _one(value, unit: str) -> str:
+    return DASH if value is None else f"{value:,.1f} {unit}"
+
+
+def format_summary(summary: dict) -> list[tuple[str, str]]:
+    """The Status group's figure rows (label, value): thousands separators,
+    one decimal for speeds and seconds, a whole percent for cache
+    efficiency, and an em dash for anything not measured."""
+    errors = summary.get("errors") or 0
+    requests = _count(summary.get("requests"))
+    if errors:
+        requests += f" ({errors:,} error{'s' if errors != 1 else ''})"
+    prompt = _count(summary.get("prompt_tokens"))
+    if summary.get("prompt_tokens") is not None and summary.get("cached_tokens") is not None:
+        efficiency = summary.get("cache_efficiency")
+        share = f", {efficiency:.0%}" if efficiency is not None else ""
+        prompt += f" ({_count(summary['cached_tokens'])} cached{share})"
+    audio = _one(summary.get("audio_s"), "s")
+    if summary.get("audio_s") is not None and summary.get("avg_rtf") is not None:
+        audio += f" (real-time factor {summary['avg_rtf']:.2f})"
+    return [
+        ("Requests", requests),
+        ("Prompt tokens", prompt),
+        ("Completion tokens", _count(summary.get("completion_tokens"))),
+        ("Prefill", _one(summary.get("avg_prefill_tok_s"), "tok/s")),
+        ("Decode", _one(summary.get("avg_decode_tok_s"), "tok/s")),
+        ("Time to first token", _one(summary.get("avg_ttft_s"), "s")),
+        ("Audio transcribed", audio),
+        ("Speech characters", _count(summary.get("input_chars"))),
+    ]
+
+
+def format_client(name: str, summary: dict) -> str:
+    """One "By client" line: requests and decode speed."""
+    requests = summary.get("requests") or 0
+    line = f"{name}: {requests:,} request{'s' if requests != 1 else ''}"
+    if summary.get("avg_decode_tok_s") is not None:
+        line += f", decode {summary['avg_decode_tok_s']:,.1f} tok/s"
+    return line

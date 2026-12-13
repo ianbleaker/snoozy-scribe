@@ -187,7 +187,8 @@ def test_stats_shape(stats_client):
     assert set(body) == keys
     assert body["period"] == "all" and body["session_start"] == stats.SESSION_START
     assert body["summary"]["requests"] == 4 and body["summary"]["errors"] == 1
-    assert body["by_client"][0] == {"name": "Wordsmith", **body["by_client"][0]} and body["by_client"][0]["requests"] == 2
+    top = body["by_client"][0]
+    assert top["name"] == "Wordsmith" and top["requests"] == 2
     assert body["clients"] == ["Wordsmith", "agent", "old"]
     assert body["roles"] == ["chat", "stt"] and body["models"] == ["m1", "m2", "w"]
 

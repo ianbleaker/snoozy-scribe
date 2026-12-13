@@ -229,3 +229,47 @@ def test_over_limit_json_gives_no_usage():
     tap = JSONUsageTap(limit=50)
     assert run(tap, [body[:40], body[40:]]) == body
     assert tap.usage is None
+
+
+# --- Status formatting --------------------------------------------------------
+
+from snoozy_scribe.server.stats import format_client, format_summary  # noqa: E402
+
+
+def test_format_summary_full():
+    summary = {
+        "requests": 1234,
+        "errors": 1,
+        "prompt_tokens": 12345,
+        "cached_tokens": 10000,
+        "cache_efficiency": 0.81,
+        "completion_tokens": 999,
+        "avg_prefill_tok_s": 65.04,
+        "avg_decode_tok_s": 42.0,
+        "avg_ttft_s": 0.83,
+        "audio_s": 123.45,
+        "avg_rtf": 0.123,
+        "input_chars": 1500,
+    }
+    assert dict(format_summary(summary)) == {
+        "Requests": "1,234 (1 error)",
+        "Prompt tokens": "12,345 (10,000 cached, 81%)",
+        "Completion tokens": "999",
+        "Prefill": "65.0 tok/s",
+        "Decode": "42.0 tok/s",
+        "Time to first token": "0.8 s",
+        "Audio transcribed": "123.5 s (real-time factor 0.12)",
+        "Speech characters": "1,500",
+    }
+
+
+def test_format_summary_nulls_are_dashes():
+    rows = dict(format_summary(stats.summarize([])))
+    assert rows["Requests"] == "0"
+    assert all(value == "—" for label, value in rows.items() if label != "Requests")
+
+
+def test_format_client():
+    line = format_client("Wordsmith", {"requests": 2, "avg_decode_tok_s": 41.96})
+    assert line == "Wordsmith: 2 requests, decode 42.0 tok/s"
+    assert format_client("curl", {"requests": 1, "avg_decode_tok_s": None}) == "curl: 1 request"

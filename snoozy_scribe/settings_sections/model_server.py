@@ -15,12 +15,14 @@ views or writes the state file. Main thread only, except where noted.
 from __future__ import annotations
 
 import logging
+import threading
 from urllib.parse import urlsplit
 
 import AppKit
+from PyObjCTools.AppHelper import callAfter
 
 from snoozy_scribe import cocoa_ui
-from snoozy_scribe.server import models
+from snoozy_scribe.server import models, stats
 from snoozy_scribe.server.controller import ServerController
 from snoozy_scribe.sysutil import format_gb
 from snoozy_scribe.settings_sections.controls import ListField, NumberField, advanced_area
@@ -98,6 +100,10 @@ class ModelServerSection:
         self._targets: list = []
         self._rows: dict[str, ModelPickerRow] = {}
         self._shown = False
+        # Serving stats (#168): refreshed every 5 s while shown, read off
+        # the main thread; a newer serial drops an older read.
+        self._stats_repeater = cocoa_ui.Repeater(5.0, self._refresh_stats)
+        self._stats_serial = 0
 
     # --- build ---------------------------------------------------------------
 
@@ -214,7 +220,14 @@ class ModelServerSection:
         )
 
         self._column = cocoa_ui.stack(
-            [server_group, roles_group, memory_group, self._sampling_group(), self._advanced_area()],
+            [
+                server_group,
+                roles_group,
+                self._status_group(),
+                memory_group,
+                self._sampling_group(),
+                self._advanced_area(),
+            ],
             spacing=cocoa_ui.SECTION_SPACING,
             fill=True,
         )
@@ -222,6 +235,99 @@ class ModelServerSection:
         self._refresh_roles()
         self._refresh_advanced()
         return self._column
+
+    def _status_group(self):
+        """Serving stats (#168): a period, three filters, the figures, the
+        busiest clients and Clear…."""
+        t = self._targets
+        self._stats_period = cocoa_ui.popup(
+            [("Session", "session"), ("All time", "all")], lambda _s: self._refresh_stats(), t, 100
+        )
+        filters = (("client", "All clients", 120), ("role", "All roles", 100), ("model", "All models", 140))
+        self._stats_filters = {
+            key: cocoa_ui.popup([(title, None)], lambda _s: self._refresh_stats(), t, width)
+            for key, title, width in filters
+        }
+        figure_font = AppKit.NSFont.monospacedDigitSystemFontOfSize_weight_(13, AppKit.NSFontWeightRegular)
+        self._stats_values = {}
+        rows = [cocoa_ui.row("", self._stats_period, *self._stats_filters.values())]
+        for title, _value in stats.format_summary(stats.summarize([])):
+            value = cocoa_ui.label("", secondary=True)
+            value.setFont_(figure_font)
+            self._stats_values[title] = value
+            rows.append(cocoa_ui.row(title, value))
+        self._stats_clients = cocoa_ui.stack([], spacing=2)
+        self._stats_clients.setAlignment_(AppKit.NSLayoutAttributeTrailing)
+        rows.append(cocoa_ui.row("By client", self._stats_clients))
+        rows.append(cocoa_ui.row("", cocoa_ui.button("Clear…", lambda _s: self._clear_stats(), t)))
+        return cocoa_ui.group(
+            rows,
+            heading="Status",
+            help="How the models served: counts and timings only, never prompts or replies. Session counts from "
+            "when Scribe started. Apps name themselves with the X-Scribe-Client header.",
+        )
+
+    def _stats_query(self) -> dict:
+        query = {"period": self._stats_period.selectedItem().representedObject()}
+        for key, popup in self._stats_filters.items():
+            query[key] = popup.selectedItem().representedObject() if popup.selectedItem() else None
+        return query
+
+    def _refresh_stats(self) -> None:
+        """Main thread: read and add up the stats file on a worker."""
+        self._stats_serial += 1
+        serial, query = self._stats_serial, self._stats_query()
+
+        def work() -> None:
+            try:
+                report = stats.report(stats.store().load(), **query)
+            except Exception:
+                log.exception("model server: couldn't read the serving stats")
+                return
+            callAfter(self._stats_loaded, serial, report)
+
+        threading.Thread(target=work, name="stats-read", daemon=True).start()
+
+    def _stats_loaded(self, serial: int, report: dict) -> None:
+        if serial != self._stats_serial:
+            return
+        for key, plural in (("client", "clients"), ("role", "roles"), ("model", "models")):
+            popup = self._stats_filters[key]
+            chosen = popup.selectedItem().representedObject() if popup.selectedItem() else None
+            title = popup.itemTitleAtIndex_(0)
+            values = report[plural]
+            if chosen is not None and chosen not in values:
+                values = [*values, chosen]
+            popup.removeAllItems()
+            popup.addItemWithTitle_(title)
+            popup.lastItem().setRepresentedObject_(None)
+            for value in values:
+                popup.addItemWithTitle_(value)
+                popup.lastItem().setRepresentedObject_(value)
+            index = popup.indexOfItemWithRepresentedObject_(chosen) if chosen is not None else 0
+            popup.selectItemAtIndex_(max(index, 0))
+        for title, value in stats.format_summary(report["summary"]):
+            self._stats_values[title].setStringValue_(value)
+        for view in list(self._stats_clients.arrangedSubviews()):
+            self._stats_clients.removeArrangedSubview_(view)
+            view.removeFromSuperview()
+        lines = [stats.format_client(row["name"], row) for row in report["by_client"][:5]] or [stats.DASH]
+        for line in lines:
+            self._stats_clients.addArrangedSubview_(cocoa_ui.label(line, secondary=True))
+
+    def _clear_stats(self) -> None:
+        if cocoa_ui.ask_yes_no(
+            "Clear the serving stats?",
+            "Every recorded request is deleted, for this session and all time.",
+            yes_title="Clear",
+            no_title="Cancel",
+            destructive=True,
+        ):
+            try:
+                stats.store().clear()
+            except OSError as e:
+                cocoa_ui.alert("Couldn't clear the stats", str(e))
+            self._refresh_stats()
 
     def _default_idle_changed(self, minutes) -> None:
         models.update_server_state(lambda saved: saved.__setitem__("idle_minutes", minutes))
@@ -378,9 +484,12 @@ class ModelServerSection:
         self._status.add_listener(self._status_changed)
         self._refresh_server()
         self._status.rescan()
+        self._refresh_stats()
+        self._stats_repeater.start()
 
     def did_hide(self) -> None:
         self._shown = False
+        self._stats_repeater.stop()
         self._server.remove_listener(self._refresh_server)
         self._status.remove_listener(self._status_changed)
 
