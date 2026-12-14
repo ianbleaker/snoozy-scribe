@@ -7,7 +7,8 @@
 # Relative paths in this file resolve against
 # ~/Library/Application Support/snoozy-scribe/, not the current directory.
 
-# mlx-whisper model repo (Hugging Face). Larger/non-quantized models are
+# Audio file transcription's mlx-whisper model repo (Hugging Face; dictation
+# picks its own in Settings › Dictation). Larger/non-quantized models are
 # slower but more accurate. Can be overridden per-run with
 # `transcribe.py --model <repo-id>`. The fp16 turbo model avoided a
 # repetition-hallucination failure mode the 4-bit quantized version hit, at
@@ -242,10 +243,11 @@ dictation:
   # selected text still works, and other apps can still dictate through the
   # model server). The switch in Settings… › Dictation overrides this.
   hotkey_dictation: true
-  # The Whisper model loads on first use (a dictation hotkey, a dictation
-  # from another app through the model server, or "Fix last dictation…"),
-  # and on wake or screen unlock, then unloads after this many minutes with
-  # no use, or never to keep it loaded (and load it at launch).
+  # The Whisper model runs in its own engine process. It loads on first use
+  # (a dictation hotkey, a dictation from another app through the model
+  # server, or "Fix last dictation…"), and on wake or screen unlock, then
+  # unloads after this many minutes with no use, or never to keep it loaded
+  # from launch.
   idle_minutes: 15
   # The cleanup model runs in its own engine process; it unloads after this
   # many minutes with no dictation, or never to keep it loaded from launch.

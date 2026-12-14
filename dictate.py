@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """snoozy-scribe menu-bar dictation app.
 
-Hold the hotkey, speak, release: the clip is transcribed with mlx-whisper,
-cleaned up by a small local model (on an engine child, #196), and pasted into the frontmost app. See
+Hold the hotkey, speak, release: the clip is transcribed by Whisper and
+cleaned up by a small local model (each on an engine child, #196, #204), and pasted into the frontmost app. See
 README.md ("Using it").
 
 Threads: rumps owns the main thread. The hotkey tap runs on its own thread
 and only enqueues events. A control thread opens and closes the mic. One
-worker thread runs all MLX work (warm-up, Whisper, cleanup) so it's
-serialized. UI changes from other threads go through `callAfter`.
+worker thread runs the dictation pipeline (warm-up, Whisper, cleanup) so
+it's serialized; the models themselves run in engine children. UI changes from other threads go through `callAfter`.
 """
 
 from __future__ import annotations
@@ -273,7 +273,7 @@ class DictateApp(rumps.App):
             _toast = self._toasts.show_message
         else:
             init_notifications()
-        # Hotkey events -> control thread (mic); clips -> worker thread (MLX).
+        # Hotkey events -> control thread (mic); clips -> worker thread (pipeline).
         self._control: queue.Queue = queue.Queue()
         self._clips: queue.Queue = queue.Queue()
         threading.Thread(target=self._control_loop, name="dictate-control", daemon=True).start()
@@ -760,7 +760,7 @@ class DictateApp(rumps.App):
         callAfter(self._set_status, "transcribing")
         self._clips.put(("clip", audio, self._context))
 
-    # --- worker thread: all MLX work ---------------------------------------
+    # --- worker thread: the dictation pipeline -----------------------------
 
     def _worker_loop(self) -> None:
         # Models load on the first item that needs them and unload after
@@ -1122,11 +1122,12 @@ def main() -> None:
         run_once(args.once)
         return
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
-    # mlx_whisper opens a tqdm bar on every transcribe (even with verbose=None),
-    # and tqdm's default lock includes a multiprocessing RLock. The app quits
-    # through AppKit, which skips Python finalization, so that semaphore is
-    # never unlinked and resource_tracker logs it as leaked. Nothing here uses
-    # multiprocessing, so a thread lock is enough.
+    # tqdm bars (model downloads; mlx_whisper's, when dictation ran it
+    # in-process before #204) use tqdm's default lock, which includes a
+    # multiprocessing RLock. The app quits through AppKit, which skips Python
+    # finalization, so that semaphore is never unlinked and resource_tracker
+    # logs it as leaked. Nothing here uses multiprocessing, so a thread lock
+    # is enough.
     import tqdm
 
     tqdm.tqdm.set_lock(threading.RLock())
