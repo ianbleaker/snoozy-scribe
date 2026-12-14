@@ -554,7 +554,9 @@ class Pool:
                 entry.removed = True
                 owners = self._pinned.get(engine.model)
                 if entry.ran and owners:
-                    respawn = (engine.model, owners[0])
+                    # Scribe's pin first: it warms with cleanup's prefix
+                    # and its load is no one's toast (#201).
+                    respawn = (engine.model, SCRIBE_OWNER if SCRIBE_OWNER in owners else owners[0])
         if respawn is not None:
             self._respawn(*respawn)
         self._notify_change()

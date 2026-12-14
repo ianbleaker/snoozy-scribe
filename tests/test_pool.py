@@ -383,3 +383,12 @@ def test_scribe_pin_and_restart_warm_with_the_cleanup_prefix(pool):
     assert engine(pool, "a").warms[0]["json"]["messages"][0]["content"] == "prompt 2"
     pool.pin("b", "chat")
     assert engine(pool, "b").warms[0]["json"]["messages"] == [{"role": "user", "content": "hi"}]
+
+
+def test_restart_of_a_shared_pin_warms_for_scribe(pool):
+    """A model a role pinned before Scribe restarts as Scribe's, with its prefix (#201)."""
+    pool.pin("a", "chat")
+    pool.keep_for_scribe("a", None, warm_messages=lambda: [{"role": "system", "content": "clean"}])
+    crash(pool, "a")
+    assert engine(pool, "a").warms[0]["json"]["messages"] == [{"role": "system", "content": "clean"}]
+    assert pool.owners("a") == ["chat", pool_module.SCRIBE_OWNER]
