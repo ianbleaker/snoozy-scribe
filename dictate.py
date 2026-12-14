@@ -211,7 +211,7 @@ class DictateApp(rumps.App):
         self._cleaner = None
         # time.monotonic() of the last "cleanup is unavailable" notice.
         self._cleanup_notice_at: float | None = None
-        self._idle_seconds = 60 * float(setting(config, "idle_minutes", "dictation"))
+        self._idle_seconds = whisper_idle_seconds(config)
         self._app_context = bool(setting(config, "app_context", "dictation"))
         self._context: dict | None = None
         # Newest first: dicts with raw, clean, used_fallback. Memory only.
@@ -269,6 +269,9 @@ class DictateApp(rumps.App):
         self._clips: queue.Queue = queue.Queue()
         threading.Thread(target=self._control_loop, name="dictate-control", daemon=True).start()
         threading.Thread(target=self._worker_loop, name="dictate-worker", daemon=True).start()
+        if self._idle_seconds is None:
+            # Whisper on "Never": load it now and keep it.
+            self._clips.put(("load", "preload", None))
         self._tap = HotkeyTap(
             config_hotkeys(config)["hotkey"],
             on_hold_start=lambda: self._hotkey_event("start", None),
@@ -701,7 +704,9 @@ class DictateApp(rumps.App):
 
     def _worker_loop(self) -> None:
         # Models load on the first item that needs them and unload after
-        # idle_minutes with no items; each item restarts that wait.
+        # idle_minutes with no items (never on "never": no timeout); each
+        # item restarts that wait. The cleanup engine's lifetime is the
+        # pool's (cleanup_idle_minutes, #196), not this loop's.
         while True:
             try:
                 kind, payload, context = self._clips.get(timeout=self._idle_seconds)
@@ -753,7 +758,7 @@ class DictateApp(rumps.App):
         old_models = self._model_choices(self._config)
         old_cleanup = self._cleanup_choice(self._config)
         self._config = config
-        self._idle_seconds = 60 * float(setting(config, "idle_minutes", "dictation"))
+        self._idle_seconds = whisper_idle_seconds(config)
         self._app_context = bool(setting(config, "app_context", "dictation"))
         size = int(setting(config, "history_size", "dictation"))
         if size != self._history.maxlen:
@@ -802,9 +807,13 @@ class DictateApp(rumps.App):
         return True
 
     def _unload_models(self) -> None:
-        """Drop the models and return their memory. Worker thread only."""
+        """Drop Whisper and return its memory, and the cleanup client.
+        Worker thread only. The cleanup engine stays: its lifetime is the
+        pool's (#196)."""
         from snoozy_scribe.dictation import pipeline
 
+        if self._cleaner is not None:
+            self._cleaner.close()
         # References go first so unload()'s gc and cache clear can free them.
         self._cleaner = None
         self._settings = None
@@ -966,11 +975,18 @@ def run_once(wav_path: str) -> None:
         print(f"CLEAN: {clean}" + ("  (fallback used)" if used_fallback else ""))
 
 
+def whisper_idle_seconds(config: dict) -> float | None:
+    """`dictation.idle_minutes` in seconds; None for "never"."""
+    from snoozy_scribe.models import dictation_idle_seconds
+
+    return dictation_idle_seconds(setting(config, "idle_minutes", "dictation"))
+
+
 def cleanup_idle_seconds(config: dict) -> float | None:
     """`dictation.cleanup_idle_minutes` in seconds; None for "never"."""
-    dictation = config.get("dictation") if isinstance(config.get("dictation"), dict) else {}
-    value = dictation.get("cleanup_idle_minutes", 15)
-    return None if value == "never" else 60 * float(value)
+    from snoozy_scribe.models import dictation_idle_seconds
+
+    return dictation_idle_seconds(setting(config, "cleanup_idle_minutes", "dictation"))
 
 
 def load_cleaner(config: dict, pool):

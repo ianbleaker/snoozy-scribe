@@ -242,11 +242,15 @@ dictation:
   # selected text still works, and other apps can still dictate through the
   # model server). The switch in Settings… › Dictation overrides this.
   hotkey_dictation: true
-  # The Whisper and cleanup models load on first use (a dictation hotkey,
-  # a dictation from another app through the model server, or "Fix last
-  # dictation…"), and on wake or screen unlock, then unload after this many
-  # minutes with no use.
+  # The Whisper model loads on first use (a dictation hotkey, a dictation
+  # from another app through the model server, or "Fix last dictation…"),
+  # and on wake or screen unlock, then unloads after this many minutes with
+  # no use, or never to keep it loaded (and load it at launch).
   idle_minutes: 15
+  # The cleanup model runs in its own engine process; it unloads after this
+  # many minutes with no dictation, or never to keep it loaded from launch.
+  # Settings › Dictation › Memory sets both.
+  cleanup_idle_minutes: 15
   # Whether to run the cleanup model after Whisper. false pastes the
   # regex-cleaned transcript as-is.
   cleanup: true

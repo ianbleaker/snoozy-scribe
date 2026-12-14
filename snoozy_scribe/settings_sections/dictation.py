@@ -31,6 +31,8 @@ from snoozy_scribe.dictation.hotkeys import display_binding
 from snoozy_scribe.dictation.overlay import HEIGHT, Pill
 from snoozy_scribe.dictation.vocab_state import get_selected_vocabularies, set_vocabulary_selected
 from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
+from snoozy_scribe.server.models import NEVER
+from snoozy_scribe.settings_sections.model_server import IDLE_CHOICES
 from snoozy_scribe.settings_sections.controls import (
     ListField,
     NumberField,
@@ -92,6 +94,16 @@ def _dictation(key: str, default=None):
 def _dictation_setting(key: str):
     """An effective dictation value, else its config.DEFAULTS entry."""
     return setting(settings_store.effective_config_or_empty(), key, SECTION)
+
+
+def idle_popup_key(value) -> str:
+    """A Memory idle popup's item key for a stored value: "never", or its
+    minutes ("15", "7.5"). A value that's neither shows as the default."""
+    if value == NEVER:
+        return NEVER
+    if not isinstance(value, bool) and isinstance(value, (int, float)) and value > 0:
+        return f"{float(value):g}"
+    return f"{float(setting({}, 'idle_minutes', SECTION)):g}"
 
 
 def _has_override(key: str) -> bool:
@@ -258,20 +270,47 @@ class DictationSection:
 
     def _memory_group(self):
         t = self._targets
-        self._idle = NumberField(
-            lambda v: settings_store.set_override("idle_minutes", v, SECTION), t, minimum=1, maximum=1440
-        )
+        # Whisper (in-process) and the cleanup engine (#196) idle out
+        # independently; each popup is "<key>" in the dictation section.
+        self._idle_popups = {
+            key: cocoa_ui.popup([], lambda s, k=key: self._idle_picked(k, s), t, 200)
+            for key in ("idle_minutes", "cleanup_idle_minutes")
+        }
         self._history = NumberField(
             lambda v: settings_store.set_override("history_size", v, SECTION), t, minimum=1, maximum=200
         )
         return cocoa_ui.group(
             [
-                cocoa_ui.row("Unload models after", self._idle.field, cocoa_ui.label("minutes idle", secondary=True)),
+                cocoa_ui.row("Unload speech model after", self._idle_popups["idle_minutes"]),
+                cocoa_ui.row("Unload cleanup model after", self._idle_popups["cleanup_idle_minutes"]),
                 cocoa_ui.row("Recent Dictations keeps", self._history.field, cocoa_ui.label("entries", secondary=True)),
             ],
             heading="Memory",
-            help="Recent Dictations live in memory only.",
+            help="Unload times count from the last dictation. Recent Dictations live in memory only.",
         )
+
+    def _refresh_idle(self) -> None:
+        for key, popup in self._idle_popups.items():
+            value = _dictation_setting(key)
+            items = [(title, f"{minutes:g}") for minutes, title in IDLE_CHOICES]
+            selected = idle_popup_key(value)
+            if selected not in {k for _t, k in items} and selected != NEVER:
+                items.append((f"After {selected} minutes", selected))
+            items.append(("Never", NEVER))
+            popup.removeAllItems()
+            for title, item_key in items:
+                popup.addItemWithTitle_(title)
+                popup.lastItem().setRepresentedObject_(item_key)
+            popup.selectItemAtIndex_(popup.indexOfItemWithRepresentedObject_(selected))
+
+    def _idle_picked(self, key: str, popup) -> None:
+        picked = popup.selectedItem().representedObject()
+        if picked == NEVER:
+            value = NEVER
+        else:
+            value = float(picked)
+            value = int(value) if value == int(value) else value
+        settings_store.set_override(key, value, SECTION)
 
     def _advanced_area(self):
         t = self._targets
@@ -407,7 +446,7 @@ class DictationSection:
         set_on(self._cleanup, bool(_dictation_setting("cleanup")))
         set_on(self._context, bool(_dictation_setting("app_context")))
         set_on(self._overlay, bool(_dictation("overlay", True)))
-        self._idle.set_value(_dictation_setting("idle_minutes"))
+        self._refresh_idle()
         self._history.set_value(_dictation_setting("history_size"))
         self._refresh_filler_languages(config)
         self._load_fillers()
