@@ -367,3 +367,28 @@ def test_snapshot_marks_the_scribe_engine(pool):
     pool.keep_for_scribe("a", None)
     pool.acquire("b", None, CLIENT).release()
     assert {row["model"]: row["scribe"] for row in pool.snapshot()} == {"a": True, "b": False}
+
+
+def test_scribe_pin_and_restart_warm_with_the_cleanup_prefix(pool):
+    """A Scribe pin and its crash restart warm with the caller's messages,
+    read afresh each time; a role pin still warms with "hi" (#201)."""
+    prompts = iter(["prompt 1", "prompt 2"])
+
+    def messages():
+        return [{"role": "system", "content": next(prompts)}, {"role": "user", "content": "hi"}]
+
+    pool.keep_for_scribe("a", None, warm_messages=messages)
+    assert engine(pool, "a").warms[0]["json"]["messages"][0]["content"] == "prompt 1"
+    crash(pool, "a")
+    assert engine(pool, "a").warms[0]["json"]["messages"][0]["content"] == "prompt 2"
+    pool.pin("b", "chat")
+    assert engine(pool, "b").warms[0]["json"]["messages"] == [{"role": "user", "content": "hi"}]
+
+
+def test_restart_of_a_shared_pin_warms_for_scribe(pool):
+    """A model a role pinned before Scribe restarts as Scribe's, with its prefix (#201)."""
+    pool.pin("a", "chat")
+    pool.keep_for_scribe("a", None, warm_messages=lambda: [{"role": "system", "content": "clean"}])
+    crash(pool, "a")
+    assert engine(pool, "a").warms[0]["json"]["messages"] == [{"role": "system", "content": "clean"}]
+    assert pool.owners("a") == ["chat", pool_module.SCRIBE_OWNER]

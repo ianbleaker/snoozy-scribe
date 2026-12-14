@@ -31,6 +31,8 @@ def test_warmup_requests():
         "voice": "casual_male",
     }
     assert "voice" not in warmup_request("tts", "org/tts", [])["json"]
+    messages = [{"role": "system", "content": "Clean this."}, {"role": "user", "content": "hi"}]
+    assert warmup_request("cleanup", "org/llm", [], messages)["json"]["messages"] == messages
 
 
 # --- the pool's idle rule (#165) ---------------------------------------------

@@ -411,6 +411,8 @@ class Pool:
         self._pinned: dict[str, list[str]] = {}
         # Scribe's own model and its idle timeout (None: never), or None.
         self._scribe: tuple[str, float | None] | None = None
+        # The chat messages a Scribe pin warms with (its prompt prefix), or None.
+        self._scribe_warm: Callable[[], list[dict]] | None = None
         # model -> when its pinned engine was restarted after a crash.
         self._respawns: dict[str, list[float]] = {}
         # Per role, engines with a load in progress (decision 12).
@@ -552,7 +554,9 @@ class Pool:
                 entry.removed = True
                 owners = self._pinned.get(engine.model)
                 if entry.ran and owners:
-                    respawn = (engine.model, owners[0])
+                    # Scribe's pin first: it warms with cleanup's prefix
+                    # and its load is no one's toast (#201).
+                    respawn = (engine.model, SCRIBE_OWNER if SCRIBE_OWNER in owners else owners[0])
         if respawn is not None:
             self._respawn(*respawn)
         self._notify_change()
@@ -622,8 +626,9 @@ class Pool:
                 owners.append(role)
         self._notify_change()
         entry.room.wait()
+        warm = self._scribe_warm if role == SCRIBE_OWNER else None
         try:
-            return entry.engine.warm(role)
+            return entry.engine.warm(role, warm() if warm is not None else None)
         except EngineStartError:
             self._start_failed(entry)
             raise
@@ -670,12 +675,21 @@ class Pool:
         scribe = self._scribe
         return scribe[0] if scribe is not None else None
 
-    def keep_for_scribe(self, model: str | None, idle_seconds: float | None) -> None:
+    def keep_for_scribe(
+        self,
+        model: str | None,
+        idle_seconds: float | None,
+        warm_messages: Callable[[], list[dict]] | None = None,
+    ) -> None:
         """Record Scribe's own model and its idle timeout. None idle ("Never")
         pins it under SCRIBE_OWNER, starting it now; otherwise it's an
         ordinary engine, started on first use. `model=None` forgets it. A
         model Scribe no longer uses is stopped unless a role pin holds it.
-        Blocks (a pin warms the model); a pin failure is logged."""
+        `warm_messages` returns what the pin and a crash restart warm with
+        (called each time, so a prompt edit applies), so the engine caches
+        cleanup's prompt prefix (#201). Blocks (a pin warms the model); a pin
+        failure is logged."""
+        self._scribe_warm = warm_messages
         with self._lock:
             old = self.scribe_model
             self._scribe = (model, idle_seconds) if model else None

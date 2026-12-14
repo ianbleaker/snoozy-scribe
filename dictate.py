@@ -30,7 +30,7 @@ from PyObjCTools.AppHelper import callAfter
 from snoozy_scribe import identity, paths, settings_store
 from snoozy_scribe.dictation import updater
 from snoozy_scribe.dictation.appearance import AppearanceSettings
-from snoozy_scribe.dictation.cleanup import CleanupUnavailable
+from snoozy_scribe.dictation.cleanup import CleanupUnavailable, warm_up_messages
 from snoozy_scribe.dictation.context import context_line, frontmost_context
 from snoozy_scribe.dictation.clipboard import copy_selection, paste_text, secure_input_active, set_clipboard_text
 from snoozy_scribe.dictation.hotkey_bindings import HotkeyBindings, config_hotkeys, hotkey_dictation_enabled
@@ -230,6 +230,10 @@ class DictateApp(rumps.App):
         )
         # Loading kinds whose start was shown, so each end matches its start.
         self._loading_shown: set[str] = set()
+        # The worker item in progress's loading notice ("dictation" or
+        # "preload"), or None; and the kind a cleanup engine load took.
+        self._item_notice: str | None = None
+        self._cleanup_load_kind = "preload"
         # Settings model downloads; one child process at a time.
         self._downloader = Downloader()
         self._dictate_item = rumps.MenuItem("Start Dictation", callback=lambda _s: self._control.put(("toggle", True)))
@@ -399,7 +403,13 @@ class DictateApp(rumps.App):
         or one notification when the overlay is off, if its Loading notices
         switch is on."""
         if kind == SCRIBE_OWNER:
-            kind = "dictation"
+            # The cleanup engine loads for the worker item in progress (a
+            # dictation, or the wake/unlock preload); with none it's a pin
+            # (launch, settings, crash restart) no one waits on (#201). The
+            # start's kind also ends it.
+            if started:
+                self._cleanup_load_kind = self._item_notice or "preload"
+            kind = self._cleanup_load_kind
         if started:
             if not setting(self._config, f"loading_{kind}", "notifications"):
                 return
@@ -644,7 +654,7 @@ class DictateApp(rumps.App):
                     from snoozy_scribe.models import resolve_model_path
 
                     resolve_model_path(model)
-                pool.keep_for_scribe(model, idle)
+                pool.keep_for_scribe(model, idle, warm_messages=warm_up_messages)
             except Exception:
                 log.exception("couldn't set up the cleanup engine")
 
@@ -722,6 +732,7 @@ class DictateApp(rumps.App):
                         self._unload_models()
                     continue
                 notice = "preload" if kind == "load" and payload == "preload" else "dictation"
+                self._item_notice = notice
                 if kind in MODEL_ITEM_KINDS and not self._ensure_loaded(
                     show_status=kind in ("load", "fix"), notice=notice
                 ):
@@ -736,6 +747,7 @@ class DictateApp(rumps.App):
                 log.exception("dictation failed")
                 callAfter(notify, f"Dictation failed; see {LOG_PATH_DISPLAY}.")
             finally:
+                self._item_notice = None
                 # A clip queued behind this item keeps its "transcribing"
                 # status, and an API dictation never touches it.
                 if kind != "api" and not self._recorder.recording and self._clips.empty():
