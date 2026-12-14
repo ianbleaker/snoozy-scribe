@@ -278,6 +278,10 @@ class DictateApp(rumps.App):
         self._clips: queue.Queue = queue.Queue()
         threading.Thread(target=self._control_loop, name="dictate-control", daemon=True).start()
         threading.Thread(target=self._worker_loop, name="dictate-worker", daemon=True).start()
+        if self._idle_seconds is None:
+            # Speech on "Never": its engine is pinned; build the clients now
+            # so the menu-bar glyph says ready from launch.
+            self._clips.put(("load", "preload", None))
         self._tap = HotkeyTap(
             config_hotkeys(config)["hotkey"],
             on_hold_start=lambda: self._hotkey_event("start", None),
@@ -834,6 +838,9 @@ class DictateApp(rumps.App):
             self._apply_cleanup_engine()
         if self._speech_choice(config) != old_speech:
             self._apply_speech_engine()
+            if self._idle_seconds is None:
+                # After any unload queued above; a no-op when ready.
+                self._clips.put(("load", "preload", None))
 
     def _resting_status(self) -> str:
         return "ready" if self._models == "ready" else "idle"
