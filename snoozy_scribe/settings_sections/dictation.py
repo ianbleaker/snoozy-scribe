@@ -117,8 +117,8 @@ def _base_dictation() -> dict:
 
 
 def _whisper_default() -> str:
-    """Dictation's model with no override: config.yaml's dictation.whisper_model,
-    else its whisper_model, else the default."""
+    """Dictation's speech model with no override: config.yaml's
+    dictation.whisper_model, else Model Server's speech-to-text default."""
     return local_models.dictation_models(settings_store.base_config())[0]
 
 
@@ -215,13 +215,11 @@ class DictationSection:
         return row
 
     def _models_group(self):
-        row = self._model_row(
-            "Whisper model", "whisper_model", lambda: [repo for _label, repo in local_models.WHISPER_CHOICES], _whisper_default
-        )
+        row = self._model_row("Model", "whisper_model", local_models.dictation_speech_choices, _whisper_default)
         return cocoa_ui.group(
             [row.view],
             heading="Speech model",
-            help="Separate from Transcription's model. Models load on first use.",
+            help="Separate from Transcription's model. Same list as Model Server's speech-to-text models.",
         )
 
     def _cleanup_group(self):
