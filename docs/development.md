@@ -99,7 +99,7 @@ When a resolve fails because a pin in the constraints file conflicts with a new 
 
 The model server's dependencies (`mlx-vlm`, `mlx-audio[tts]`, with fastapi, uvicorn, httpx, opencv, scipy and datasets) took `.venv` from 488MB to 1.1GB.
 
-Jinja2 and MarkupSafe stay in the lock: transformers (pulled in by mlx-lm) needs jinja2 to render the dictation cleanup model's chat template.
+Jinja2 and MarkupSafe stay in the lock: transformers (pulled in by mlx-vlm) needs jinja2 to render chat templates, the cleanup model's included. mlx-lm left the lock with #196 (cleanup runs on an mlx-vlm engine), taking protobuf with it.
 
 Then rebuild `.venv` from the lock: `rm -rf .venv && python3.14 -m venv .venv && .venv/bin/pip install --require-hashes --no-deps -r requirements.lock`. `pip check` will report that mlx-whisper requires torch and numba, which are not installed — that's expected.
 

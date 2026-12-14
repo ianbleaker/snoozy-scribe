@@ -86,7 +86,7 @@ Config keys:
 .venv/bin/python clean_transcript.py ~/Documents/snoozy-scribe/transcripts/<title>.md
 ```
 
-An optional second pass over a finished transcript, using the same local model as dictation cleanup (no network calls once it's downloaded). For each line the model either drops it (content-free lines and false starts the speaker restarts) or lightly edits it: punctuation, capitalization, um/uh, stutters. It never rephrases. Per-line guards keep the original whenever a rewrite drifts or a long line would be dropped.
+An optional second pass over a finished transcript, using the same local model as dictation cleanup (no network calls once it's downloaded). It runs the model in its own engine process, whether or not the app is running, and stops it when it finishes; with the app running, the model is loaded a second time while it works. For each line the model either drops it (content-free lines and false starts the speaker restarts) or lightly edits it: punctuation, capitalization, um/uh, stutters. It never rephrases. Per-line guards keep the original whenever a rewrite drifts or a long line would be dropped.
 
 It writes two files next to the input, overwriting any from an earlier run:
 
@@ -97,7 +97,7 @@ A long transcript (about 2,000 lines) takes several minutes. `--config <path>` u
 
 Config keys, all optional, under `transcript_cleanup:` (all set in Settings › Transcription: `model` in Transcript cleanup, the rest under Advanced):
 
-- `model` — mlx-lm instruct model. Defaults to dictation's default cleanup model.
+- `model` — the instruct model (a Hugging Face repo id or a local folder). Defaults to dictation's default cleanup model.
 - `chunk_lines` — lines per model call. Defaults to `30`.
 - `min_similarity` — a rewrite less similar than this to the original is discarded. Defaults to `0.8`.
 - `max_drop_words` — a line with more words than this is never dropped. Defaults to `6`. A line ending in `?` is never dropped either.
