@@ -10,7 +10,7 @@ import pytest
 
 from snoozy_scribe import local_llm
 from snoozy_scribe.local_llm import LocalLLM, max_tokens_for, stats_from_reply
-from snoozy_scribe.server.pool import SCRIBE, SCRIBE_OWNER
+from snoozy_scribe.server.pool import SCRIBE, SCRIBE_CLEANUP
 
 REPLY = {
     "choices": [{"message": {"role": "assistant", "content": "Hello there."}}],
@@ -65,7 +65,7 @@ def test_posts_a_greedy_non_thinking_request(make_llm):
     llm, pool, sent = make_llm()
     messages = [{"role": "user", "content": "hi"}]
     assert llm.generate(messages, max_tokens=40) == "Hello there."
-    assert pool.acquired == [("org/model", SCRIBE_OWNER, SCRIBE)]
+    assert pool.acquired == [("org/model", SCRIBE_CLEANUP, SCRIBE)]
     request = sent[0]
     assert str(request.url) == "http://engine.test/v1/chat/completions"
     body = httpx.Response(200, content=request.content).json()

@@ -43,7 +43,7 @@ from snoozy_scribe.dictation.vocab_state import VocabState
 from snoozy_scribe.server.controller import ServerController
 from snoozy_scribe.server.errors import AudioTooLong, BadAudio, BadLanguage, DictationUnavailable
 from snoozy_scribe.server.download import Downloader
-from snoozy_scribe.server.pool import SCRIBE_OWNER
+from snoozy_scribe.server.pool import SCRIBE_CLEANUP
 from snoozy_scribe.config import ConfigError, setting
 from snoozy_scribe.settings_store import effective_config
 from snoozy_scribe.vocabulary import (
@@ -402,7 +402,7 @@ class DictateApp(rumps.App):
         started or finished loading. Main thread. Shows a toast for the load,
         or one notification when the overlay is off, if its Loading notices
         switch is on."""
-        if kind == SCRIBE_OWNER:
+        if kind == SCRIBE_CLEANUP:
             # The cleanup engine loads for the worker item in progress (a
             # dictation, or the wake/unlock preload); with none it's a pin
             # (launch, settings, crash restart) no one waits on (#201). The
@@ -654,7 +654,7 @@ class DictateApp(rumps.App):
                     from snoozy_scribe.models import resolve_model_path
 
                     resolve_model_path(model)
-                pool.keep_for_scribe(model, idle, warm_messages=warm_up_messages)
+                pool.keep_for_scribe(SCRIBE_CLEANUP, model, idle, warm_messages=warm_up_messages)
             except Exception:
                 log.exception("couldn't set up the cleanup engine")
 

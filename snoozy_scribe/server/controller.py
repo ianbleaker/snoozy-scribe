@@ -203,8 +203,8 @@ class ServerController:
         gateway = self._gateway
 
         def work() -> None:
-            # Scribe's own cleanup may still run on it (#196).
-            if old_model and old_model != self.pool.scribe_model:
+            # Scribe's own dictation models may still run on it (#196, #204).
+            if old_model and old_model not in self.pool.scribe_models().values():
                 self.pool.stop(old_model)
             gateway.pin_roles()
 
