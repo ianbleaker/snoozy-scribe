@@ -643,7 +643,8 @@ class DictateApp(rumps.App):
                     TranscriptionSection(status, open_transcribe=self._open_transcribe_window),
                     VocabularySection(),
                     ModelServerSection(self._server, status),
-                ]
+                ],
+                appearance=self._appearance,
             )
         self._settings_window.show(section, anchor)
 
