@@ -203,15 +203,6 @@ def test_loaded_engine_is_not_a_load_again(pool):
     assert pool.events == [("chat", True), ("chat", False)]
 
 
-def test_unexpected_exit_leaves_the_map_and_keeps_the_pin(pool):
-    pool.pin("a", "chat")
-    engine(pool, "a")._set_state("stopped")
-    assert "a" not in pool._engines
-    assert pool.pinned() == {"a": "chat"}
-    pool.acquire("a", None, CLIENT).release()
-    assert pool.snapshot()[0]["pinned"] is True
-
-
 def test_stop_forgets_the_pin(pool):
     pool.pin("a", "chat")
     pool.stop("a")
@@ -321,3 +312,52 @@ def test_scribe_never_to_minutes_unpins(pool):
     pool.keep_for_scribe("a", None)
     pool.keep_for_scribe("a", 300.0)
     assert pool.pinned() == {} and list(pool._engines) == ["a"]
+
+
+# -- crash respawn (#196) ------------------------------------------------
+
+
+def test_respawn_window_edges():
+    assert pool_module.respawn_allowed([], 1000.0)
+    assert pool_module.respawn_allowed([900.0, 950.0], 1000.0)
+    assert not pool_module.respawn_allowed([800.0, 900.0, 950.0], 1000.0)
+    # exactly 300 s ago is outside the window
+    assert pool_module.respawn_allowed([700.0, 900.0, 950.0], 1000.0)
+    assert not pool_module.respawn_allowed([700.1, 900.0, 950.0], 1000.0)
+
+
+def crash(pool, model):
+    """Report the pinned engine stopped on its own, then wait for its restart."""
+    old = engine(pool, model)
+    threads = set(threading.enumerate())
+    old._set_state("stopped")
+    for thread in set(threading.enumerate()) - threads:
+        thread.join(2)
+    return old
+
+
+def test_crashed_pinned_engine_is_repinned(pool):
+    pool.pin("a", "chat")
+    old = crash(pool, "a")
+    assert engine(pool, "a") is not old and engine(pool, "a").running
+    assert pool.snapshot()[0]["pinned"] is True
+
+
+def test_fourth_crash_in_the_window_is_not_repinned(pool):
+    pool.keep_for_scribe("a", None)
+    for _ in range(3):
+        crash(pool, "a")
+        assert "a" in pool._engines
+    crash(pool, "a")
+    assert "a" not in pool._engines
+    assert pool.owners("a") == [pool_module.SCRIBE_OWNER]
+    pool.acquire("a", None, SCRIBE).release()  # its next request re-pins it
+    assert pool.snapshot()[0]["pinned"] is True
+
+
+def test_failed_start_is_not_respawned(pool):
+    pool.pin("a", "chat")
+    pool.stop("a")
+    FakeEngine.fail_start.add("a")
+    pool.keep_for_scribe("a", None)  # logged, not raised
+    assert "a" not in pool._engines

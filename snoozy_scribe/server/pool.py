@@ -49,6 +49,10 @@ MEMORY_RETRY_AFTER = 10
 # How often the idle watcher checks; an unload lands within this of its timeout.
 IDLE_CHECK_SECONDS = 5.0
 
+# A pinned engine that crashes is restarted at most this often (#196).
+RESPAWN_LIMIT = 3
+RESPAWN_WINDOW_SECONDS = 300.0
+
 # Request priorities, from the caller (never from a header): Scribe's own
 # in-process callers before every HTTP client.
 SCRIBE = 0
@@ -250,6 +254,14 @@ def idle_expired(now: float, busy: bool, last_used: float, timeout: float | None
     return not busy and timeout is not None and now - last_used >= timeout
 
 
+def respawn_allowed(history: list[float], now: float) -> bool:
+    """Whether a crashed pinned engine may restart now, given when it was
+    restarted before (`history`, time.monotonic): at most RESPAWN_LIMIT in
+    any RESPAWN_WINDOW_SECONDS."""
+    recent = [t for t in history if now - t < RESPAWN_WINDOW_SECONDS]
+    return len(recent) < RESPAWN_LIMIT
+
+
 def estimate_bytes(model: str) -> int:
     """`model`'s size on disk: a local folder's files, a downloaded repo's
     cache, else 0."""
@@ -273,6 +285,9 @@ class _Entry:
         self.order = next(self._ids)
         # Set once it left the map (stopped, evicted, failed to start).
         self.removed = False
+        # Set once its child reached running (so an exit is a crash, not a
+        # failed start).
+        self.ran = False
         # Set when the engines evicted to make room for it have exited.
         self.room = threading.Event()
         self.room.set()
@@ -396,6 +411,8 @@ class Pool:
         self._pinned: dict[str, list[str]] = {}
         # Scribe's own model and its idle timeout (None: never), or None.
         self._scribe: tuple[str, float | None] | None = None
+        # model -> when its pinned engine was restarted after a crash.
+        self._respawns: dict[str, list[float]] = {}
         # Per role, engines with a load in progress (decision 12).
         self._loads: dict[str, int] = {}
         self._idle_stop = threading.Event()
@@ -522,15 +539,42 @@ class Pool:
     # -- engine callbacks ------------------------------------------------
 
     def _engine_changed(self, engine: Engine, state: str) -> None:
-        if state == "stopped":
-            with self._lock:
-                entry = self._engines.get(engine.model)
-                if entry is not None and entry.engine is engine and not engine.busy:
-                    # Exited on its own (a crash): leaves the map. A pinned
-                    # model stays recorded, so its next request re-pins it.
-                    del self._engines[engine.model]
-                    entry.removed = True
+        respawn = None
+        with self._lock:
+            entry = self._engines.get(engine.model)
+            ours = entry is not None and entry.engine is engine
+            if ours and state == "running":
+                entry.ran = True
+            elif ours and state == "stopped" and not engine.busy:
+                # Exited on its own (a crash): leaves the map. A pinned
+                # model stays recorded and restarts (decision 6, #196).
+                del self._engines[engine.model]
+                entry.removed = True
+                owners = self._pinned.get(engine.model)
+                if entry.ran and owners:
+                    respawn = (engine.model, owners[0])
+        if respawn is not None:
+            self._respawn(*respawn)
         self._notify_change()
+
+    def _respawn(self, model: str, owner: str) -> None:
+        """Restart a crashed pinned engine on a thread, within the limit."""
+        now = time.monotonic()
+        with self._lock:
+            history = self._respawns.setdefault(model, [])
+            if not respawn_allowed(history, now):
+                log.warning("model server: %s keeps crashing, not restarting it", model)
+                return
+            history[:] = [t for t in history if now - t < RESPAWN_WINDOW_SECONDS] + [now]
+        log.info("model server: the engine for %s exited, restarting it", model)
+
+        def work() -> None:
+            try:
+                self._pin(model, owner)
+            except (PoolError, EngineStartError) as e:
+                log.warning("model server: couldn't restart %s: %s", model, e)
+
+        threading.Thread(target=work, name="engine-respawn", daemon=True).start()
 
     def _engine_loading(self, role: str, started: bool) -> None:
         with self._lock:
@@ -564,7 +608,12 @@ class Pool:
         """Keep `model` loaded for `role` (a role or SCRIBE_OWNER): start its
         engine and warm it. Never evicted or idled out. Blocks; returns
         whether the warm-up loaded it. Raises MemoryBusy, MemoryNever or
-        EngineStartError."""
+        EngineStartError. Resets the crash-restart limit."""
+        with self._lock:
+            self._respawns.pop(model, None)
+        return self._pin(model, role)
+
+    def _pin(self, model: str, role: str) -> bool:
         estimate = None if model in self._engines else self.estimate(model)
         with self._lock:
             entry, _created = self._find_or_admit(model, estimate)
