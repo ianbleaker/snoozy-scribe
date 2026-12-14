@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 from snoozy_scribe.dictation import pipeline
+from snoozy_scribe.dictation.cleanup import CleanupUnavailable
 from snoozy_scribe.server import stats
 from snoozy_scribe.server.stats import StatsStore
 
@@ -68,4 +69,24 @@ def test_no_client_no_records(store):
 
 def test_no_cleanup_record_without_cleaner(store):
     pipeline.transcribe_and_clean(np.zeros(16000, dtype=np.float32), [], SETTINGS, None, client="x")
+    assert [r["role"] for r in store.load()] == ["stt"]
+
+
+class DownCleaner:
+    def clean(self, raw, terms, app_context=None):
+        raise CleanupUnavailable("engine down")
+
+
+def test_unavailable_cleanup_yields_raw_and_no_cleanup_record(store):
+    calls = []
+    result = pipeline.transcribe_and_clean(
+        np.zeros(16000, dtype=np.float32),
+        [],
+        SETTINGS,
+        DownCleaner(),
+        client="x",
+        on_cleanup_unavailable=lambda: calls.append(1),
+    )
+    assert result == ("hello there", "hello there", True)
+    assert calls == [1]
     assert [r["role"] for r in store.load()] == ["stt"]

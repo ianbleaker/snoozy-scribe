@@ -20,6 +20,7 @@ import queue
 import shutil
 import sys
 import threading
+import time
 from collections import deque
 from pathlib import Path
 
@@ -29,6 +30,7 @@ from PyObjCTools.AppHelper import callAfter
 from snoozy_scribe import identity, paths, settings_store
 from snoozy_scribe.dictation import updater
 from snoozy_scribe.dictation.appearance import AppearanceSettings
+from snoozy_scribe.dictation.cleanup import CleanupUnavailable
 from snoozy_scribe.dictation.context import context_line, frontmost_context
 from snoozy_scribe.dictation.clipboard import copy_selection, paste_text, secure_input_active, set_clipboard_text
 from snoozy_scribe.dictation.hotkey_bindings import HotkeyBindings, config_hotkeys, hotkey_dictation_enabled
@@ -69,6 +71,8 @@ LOADING_TEXT = {
     "dictation": "Loading dictation models…",
     "preload": "Loading dictation models…",
 }
+# The "cleanup is unavailable" notice shows at most once in this many seconds.
+CLEANUP_NOTICE_SECONDS = 600
 # Settings changed a model: drop the loaded ones so the next item loads the new ones.
 UNLOAD_ITEM = "unload"
 # Longest dictation the model server accepts: a long clip would hold up
@@ -205,6 +209,8 @@ class DictateApp(rumps.App):
         self._models = "unloaded"
         self._settings = None
         self._cleaner = None
+        # time.monotonic() of the last "cleanup is unavailable" notice.
+        self._cleanup_notice_at: float | None = None
         self._idle_seconds = 60 * float(setting(config, "idle_minutes", "dictation"))
         self._app_context = bool(setting(config, "app_context", "dictation"))
         self._context: dict | None = None
@@ -780,7 +786,7 @@ class DictateApp(rumps.App):
         try:
             self._settings = pipeline.load_settings(self._config)
             pipeline.warm_up(self._settings)
-            self._cleaner = load_cleaner(self._config)
+            self._cleaner = load_cleaner(self._config, self._server.pool)
             if self._cleaner is not None:
                 self._cleaner.warm_up()
         except Exception:
@@ -885,9 +891,21 @@ class DictateApp(rumps.App):
         raw = apply_vocabulary(raw, merged)
         clean = raw
         if self._cleaner is not None and raw:
-            clean, _ = self._cleaner.clean(raw, list(merged))
+            try:
+                clean, _ = self._cleaner.clean(raw, list(merged))
+            except CleanupUnavailable:
+                self._cleanup_unavailable()
         set_clipboard_text(clean)
         callAfter(notify, "Corrected text copied")
+
+    def _cleanup_unavailable(self) -> None:
+        """Cleanup couldn't run, so raw text was pasted: say so, at most once
+        per CLEANUP_NOTICE_SECONDS. Any thread."""
+        now = time.monotonic()
+        if self._cleanup_notice_at is not None and now - self._cleanup_notice_at < CLEANUP_NOTICE_SECONDS:
+            return
+        self._cleanup_notice_at = now
+        callAfter(notify, f"Cleanup is unavailable; pasted the raw transcript. See {LOG_PATH_DISPLAY}.")
 
     def _process(self, audio, context: dict | None) -> None:
         from snoozy_scribe.dictation import pipeline
@@ -900,6 +918,7 @@ class DictateApp(rumps.App):
             context_line(context),
             client="Scribe dictation",
             remote=False,
+            on_cleanup_unavailable=self._cleanup_unavailable,
         )
         # The app only: the window title can be an email subject or a document name.
         log.info(
@@ -931,8 +950,17 @@ def run_once(wav_path: str) -> None:
     settings = pipeline.load_settings(config)
     vocabs = VocabState(notify=print).current_vocabs()
     audio = pipeline.decode_audio_file(Path(wav_path))
-    cleaner = load_cleaner(config)
-    raw, clean, used_fallback = pipeline.transcribe_and_clean(audio, vocabs, settings, cleaner)
+    # Its own engine child on a private pool, stopped on the way out (#196).
+    from snoozy_scribe.server.pool import Pool
+
+    pool = Pool()
+    try:
+        cleaner = load_cleaner(config, pool)
+        raw, clean, used_fallback = pipeline.transcribe_and_clean(audio, vocabs, settings, cleaner)
+        if cleaner is not None:
+            cleaner.close()
+    finally:
+        pool.shutdown()
     print(f"RAW: {raw}")
     if cleaner is not None:
         print(f"CLEAN: {clean}" + ("  (fallback used)" if used_fallback else ""))
@@ -945,13 +973,18 @@ def cleanup_idle_seconds(config: dict) -> float | None:
     return None if value == "never" else 60 * float(value)
 
 
-def load_cleaner(config: dict):
-    """The cleanup model, or None when `dictation.cleanup` is false."""
+def load_cleaner(config: dict, pool):
+    """The cleanup model on `pool`'s engine for it, or None when
+    `dictation.cleanup` is false. Downloads the model first if needed."""
     from snoozy_scribe.dictation.cleanup import Cleaner
     from snoozy_scribe.models import dictation_models, resolve_model_path
 
     repo = dictation_models(config)[1]
-    return None if repo is None else Cleaner(resolve_model_path(repo))
+    if repo is None:
+        return None
+    resolve_model_path(repo)
+    # The repo id, not the snapshot path: the same engine as a chat role on it.
+    return Cleaner(pool, repo)
 
 
 def main() -> None:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import gc
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -18,6 +19,7 @@ from mlx_whisper.transcribe import ModelHolder
 
 from snoozy_scribe import audio_decode, silero
 from snoozy_scribe.config import per_language, setting
+from snoozy_scribe.dictation.cleanup import CleanupUnavailable
 from snoozy_scribe.dictation.recorder import SAMPLE_RATE
 from snoozy_scribe.models import dictation_models, resolve_model_path
 from snoozy_scribe.server import stats
@@ -170,10 +172,13 @@ def transcribe_and_clean(
     *,
     client: str | None = None,
     remote: bool | None = None,
+    on_cleanup_unavailable: Callable[[], None] | None = None,
 ) -> tuple[str, str, bool]:
     """Transcribe a clip, then clean it with `cleaner` (a dictation Cleaner;
     None skips cleanup). Returns (raw, clean, used_fallback); clean is raw
-    when cleanup is skipped or there is no text.
+    when cleanup is skipped or there is no text. When the cleaner can't run
+    (CleanupUnavailable), clean is raw with used_fallback set, and
+    `on_cleanup_unavailable` is called.
 
     With `client`, the Whisper run (and the cleanup run, when there is one)
     go into the serving stats (#168): counts and timings only."""
@@ -185,7 +190,12 @@ def transcribe_and_clean(
     if cleaner is None or not raw:
         return raw, raw, False
     started = time.perf_counter()
-    clean, used_fallback = cleaner.clean(raw, list(merge_vocabularies(vocabs)), app_context)
+    try:
+        clean, used_fallback = cleaner.clean(raw, list(merge_vocabularies(vocabs)), app_context)
+    except CleanupUnavailable:
+        if on_cleanup_unavailable is not None:
+            on_cleanup_unavailable()
+        return raw, raw, True
     if client is not None:
         figures = getattr(cleaner, "last_stats", None) or {}
         _record(

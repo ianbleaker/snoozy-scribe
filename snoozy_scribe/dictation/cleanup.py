@@ -7,17 +7,39 @@ read on every call, so edits apply without restarting the app.
 A small instruct model sometimes *responds* to a dictated question instead of
 cleaning it up. The guard falls back to the regex-cleaned raw text whenever
 the output looks like it isn't a light edit of the input.
+
+The model runs on an engine child in the model server's pool (#196). When it
+can't (the engine won't start or the call fails), `clean` raises
+CleanupUnavailable and the caller keeps the raw text.
 """
 
 from __future__ import annotations
 
+import logging
 import shutil
 import subprocess
+
+import httpx
 
 from snoozy_scribe import paths
 
 # DEFAULT_CLEANUP_MODEL is re-exported for dictate.py's load_cleaner().
-from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL, LocalLLM, _words, load_prompt, word_similarity
+from snoozy_scribe.local_llm import (
+    DEFAULT_CLEANUP_MODEL,
+    LocalLLM,
+    _words,
+    load_prompt,
+    max_tokens_for,
+    word_similarity,
+)
+from snoozy_scribe.server.engine import EngineStartError
+from snoozy_scribe.server.pool import PoolError
+
+log = logging.getLogger(__name__)
+
+
+class CleanupUnavailable(Exception):
+    """The cleanup model couldn't run (its engine or the call failed)."""
 
 
 def guard_fails(raw: str, cleaned: str) -> bool:
@@ -40,27 +62,37 @@ def build_user_message(raw: str, terms: list[str], app_context: str | None) -> s
 
 
 class Cleaner(LocalLLM):
-    """The dictation cleanup model. Not thread-safe: run all calls (like all
-    MLX work) on one thread."""
+    """The dictation cleanup model, on a pool engine."""
+
+    def _generate(self, messages: list[dict], max_tokens: int) -> str:
+        try:
+            return self.generate(messages, max_tokens)
+        except (PoolError, EngineStartError, httpx.HTTPError) as e:
+            log.warning("cleanup unavailable: %s", getattr(e, "message", None) or e)
+            raise CleanupUnavailable(str(e)) from e
 
     def warm_up(self) -> None:
-        # Sends the cleanup system prompt, so its prefix is cached at load and
-        # the first dictation skips it.
-        self.generate(
-            [{"role": "system", "content": load_prompt("dictation-cleanup")}, {"role": "user", "content": "hi"}],
-            max_tokens=1,
-        )
+        """Send the cleanup system prompt, so the engine caches its prefix
+        and the first dictation skips it. A failure is logged: dictation
+        still runs, pasting raw text."""
+        try:
+            self._generate(
+                [{"role": "system", "content": load_prompt("dictation-cleanup")}, {"role": "user", "content": "hi"}],
+                max_tokens=1,
+            )
+        except CleanupUnavailable:
+            pass
 
     def clean(self, raw: str, terms: list[str], app_context: str | None = None) -> tuple[str, bool]:
-        """Return (text, used_fallback). `raw` is the regex-cleaned transcript."""
+        """Return (text, used_fallback). `raw` is the regex-cleaned transcript.
+        Raises CleanupUnavailable."""
         if not raw.strip():
             return "", False
         messages = [
             {"role": "system", "content": load_prompt("dictation-cleanup")},
             {"role": "user", "content": build_user_message(raw, terms, app_context)},
         ]
-        max_tokens = 2 * len(self.tokenizer.encode(raw)) + 32
-        cleaned = self.generate(messages, max_tokens)
+        cleaned = self._generate(messages, max_tokens_for(raw))
         if guard_fails(raw, cleaned):
             return raw, True
         if cleaned == "EMPTY":
