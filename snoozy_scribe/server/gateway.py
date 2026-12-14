@@ -56,6 +56,7 @@ from snoozy_scribe.server.pool import (
     MAX_ENGINES,
     MEMORY_RETRY_AFTER,
     QUEUE_RETRY_AFTER,
+    SCRIBE_OWNER,
     MemoryBusy,
     MemoryNever,
     Pool,
@@ -523,7 +524,9 @@ def create_app(
 
 
 class Gateway:
-    """The gateway server plus the engine pool it owns.
+    """The gateway server, serving from an engine pool it's handed (the
+    app's ServerController owns it, #196, so Scribe's own cleanup engine
+    outlives a gateway stop or restart).
 
     It always serves plain HTTP on 127.0.0.1 for this Mac's apps. With LAN
     access on it also serves HTTPS on every IPv4 interface at `lan_port`,
@@ -531,23 +534,22 @@ class Gateway:
     Both listeners share one app, so the API key and endpoint switches apply
     to both.
 
-    on_change(engine_state) fires from any thread when an engine starts or
-    stops (the pool's aggregate state); the caller marshals it to its UI
-    thread. on_model_loading(role, started) fires from any thread when the
-    first load for a role starts and when the last one finishes. `dictate`
-    is the app's dictation hook for /scribe/v1/dictations (None: not hosted
-    by the app).
+    The pool's owner calls `engines_changed()` from its on_change, so
+    server.json's engine pids stay current. on_change(engine_state) fires
+    from any thread when pinning a role changes or fails; the caller
+    marshals it to its UI thread. `dictate` is the app's dictation hook for
+    /scribe/v1/dictations (None: not hosted by the app).
     """
 
     def __init__(
         self,
+        pool: Pool,
         on_change: Callable[[str], None] | None = None,
         dictate: Callable | None = None,
-        on_model_loading: Callable[[str, bool], None] | None = None,
     ) -> None:
         self.on_change = on_change
         self.dictate = dictate
-        self.pool = Pool(on_change=self._engine_changed, on_model_loading=on_model_loading)
+        self.pool = pool
         # role -> why pinning its model at start failed (#165).
         self.pin_errors: dict[str, str] = {}
         self.port: int | None = None
@@ -580,11 +582,10 @@ class Gateway:
             if self.running:
                 self._write_discovery()
 
-    def _engine_changed(self, state: str) -> None:
+    def engines_changed(self) -> None:
+        """An engine started, stopped or left: rewrite server.json's pids."""
         if self.running:
             self._write_discovery()
-        if self.on_change is not None:
-            self.on_change(state)
 
     @staticmethod
     def _loopback_taken(port: int) -> bool:
@@ -713,23 +714,23 @@ class Gateway:
 
     def pin_roles(self) -> None:
         """Pin each pinned role's downloaded model (#165), and stop keeping
-        loaded any pinned model no role pins any more. Blocks (warm-ups);
-        failures are logged and kept in `pin_errors`, and the gateway still
-        serves."""
+        loaded any pinned model no role pins any more (Scribe's own pin is
+        never touched). Blocks (warm-ups); failures are logged and kept in
+        `pin_errors`, and the gateway still serves."""
         wanted: dict[str, str] = {}
         for role in models.ROLES:
             repo = models.assigned(role)
             if models.role_pinned(role) and repo and models.is_downloaded(repo):
                 wanted.setdefault(repo, role)
         for repo in set(self.pool.pinned()) - set(wanted):
-            self.pool.unpin(repo)
+            if set(self.pool.owners(repo)) - {SCRIBE_OWNER}:
+                self.pool.unpin(repo)
         for role in models.ROLES:
             if not models.role_pinned(role):
                 self.pin_errors.pop(role, None)
-        current = self.pool.pinned()
         running = {row["model"] for row in self.pool.snapshot()}
         for repo, role in wanted.items():
-            if current.get(repo) == role and repo in running:
+            if role in self.pool.owners(repo) and repo in running:
                 continue
             try:
                 self.pool.pin(repo, role)
@@ -754,7 +755,8 @@ class Gateway:
                 sock.close()
 
     def stop(self) -> None:
-        """Stop serving, stop the engine and remove server.json. Idempotent."""
+        """Stop serving, stop every engine but Scribe's own and remove
+        server.json. Idempotent."""
         servers, thread = self._servers, self._thread
         self._servers, self._thread = [], None
         self._advertiser.stop()
@@ -762,7 +764,7 @@ class Gateway:
             server.should_exit = True
         if thread is not None:
             thread.join(timeout=5)
-        self.pool.shutdown()
+        self.pool.stop_all_but_scribe()
         discovery.remove()
         if servers:
             log.info("model server: gateway stopped")
