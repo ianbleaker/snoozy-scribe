@@ -104,3 +104,10 @@ def test_warm_loads_with_one_request(engine, monkeypatch):
     assert engine.loaded and engine.events == [("chat", True), ("chat", False)]
     assert engine.warm("chat") is True
     assert len(sent) == 1
+
+
+def test_dictation_stt_owner_warms_like_stt():
+    from snoozy_scribe.server.engine import warmup_request
+    from snoozy_scribe.server.pool import SCRIBE_STT
+
+    assert warmup_request(SCRIBE_STT, "repo/w", []) == warmup_request("stt", "repo/w", [])

@@ -43,7 +43,7 @@ from snoozy_scribe.dictation.vocab_state import VocabState
 from snoozy_scribe.server.controller import ServerController
 from snoozy_scribe.server.errors import AudioTooLong, BadAudio, BadLanguage, DictationUnavailable
 from snoozy_scribe.server.download import Downloader
-from snoozy_scribe.server.pool import SCRIBE_CLEANUP
+from snoozy_scribe.server.pool import SCRIBE_CLEANUP, SCRIBE_OWNERS
 from snoozy_scribe.config import ConfigError, setting
 from snoozy_scribe.settings_store import effective_config
 from snoozy_scribe.vocabulary import (
@@ -231,9 +231,11 @@ class DictateApp(rumps.App):
         # Loading kinds whose start was shown, so each end matches its start.
         self._loading_shown: set[str] = set()
         # The worker item in progress's loading notice ("dictation" or
-        # "preload"), or None; and the kind a cleanup engine load took.
+        # "preload"), or None; the kind each Scribe engine owner's load took;
+        # and per kind, the loads in progress (a toast ends with its last).
         self._item_notice: str | None = None
-        self._cleanup_load_kind = "preload"
+        self._scribe_load_kinds: dict[str, str] = {}
+        self._loading_counts: dict[str, int] = {}
         # Settings model downloads; one child process at a time.
         self._downloader = Downloader()
         self._dictate_item = rumps.MenuItem("Start Dictation", callback=lambda _s: self._control.put(("toggle", True)))
@@ -398,18 +400,33 @@ class DictateApp(rumps.App):
             notify(text)
 
     def _model_loading(self, kind: str, started: bool) -> None:
-        """A model of `kind` (a LOADING_TEXT key, or the pool's cleanup owner)
-        started or finished loading. Main thread. Shows a toast for the load,
-        or one notification when the overlay is off, if its Loading notices
-        switch is on."""
-        if kind == SCRIBE_CLEANUP:
-            # The cleanup engine loads for the worker item in progress (a
-            # dictation, or the wake/unlock preload); with none it's a pin
-            # (launch, settings, crash restart) no one waits on (#201). The
-            # start's kind also ends it.
+        """A model of `kind` (a LOADING_TEXT key, or one of the pool's Scribe
+        owners) started or finished loading. Main thread. Shows a toast for
+        the load, or one notification when the overlay is off, if its Loading
+        notices switch is on. Loads of one kind share a toast, which ends
+        when the last of them does."""
+        if kind in SCRIBE_OWNERS:
+            # A Scribe engine (cleanup, speech) loads for the worker item in
+            # progress (a dictation, or the wake/unlock preload); with none
+            # it's a pin (launch, settings, crash restart) no one waits on
+            # (#201). The start's kind also ends it.
             if started:
-                self._cleanup_load_kind = self._item_notice or "preload"
-            kind = self._cleanup_load_kind
+                self._scribe_load_kinds[kind] = self._item_notice or "preload"
+                kind = self._scribe_load_kinds[kind]
+            elif kind in self._scribe_load_kinds:
+                kind = self._scribe_load_kinds.pop(kind)
+            else:
+                return
+        count = self._loading_counts.get(kind, 0)
+        if started:
+            self._loading_counts[kind] = count + 1
+            if count:
+                return
+        else:
+            if count > 1:
+                self._loading_counts[kind] = count - 1
+                return
+            self._loading_counts.pop(kind, None)
         if started:
             if not setting(self._config, f"loading_{kind}", "notifications"):
                 return
