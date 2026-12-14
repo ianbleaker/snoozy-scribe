@@ -116,8 +116,9 @@ def silent_wav(seconds: float = 0.5) -> bytes:
 
 def warmup_request(role: str, repo: str, voices: list[str]) -> dict:
     """The minimal request that loads `repo` for `role` (a pinned model):
-    `method`, `path` and either `json` or `data` plus `files`."""
-    if role == "chat":
+    `method`, `path` and either `json` or `data` plus `files`. "cleanup"
+    (Scribe's own cleanup model, #196) warms like chat."""
+    if role in ("chat", "cleanup"):
         body = {"model": repo, "messages": [{"role": "user", "content": "hi"}], "max_tokens": 1}
         return {"method": "POST", "path": "/v1/chat/completions", "json": body}
     if role == "stt":

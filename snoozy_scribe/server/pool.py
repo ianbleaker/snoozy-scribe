@@ -5,8 +5,9 @@ Every request reaches an engine through `Pool.route`/`Pool.acquire`, which
 finds the model's engine or admits a new one (evicting idle engines in LRU
 order, or refusing at once when the model can't fit), then queues the
 request on that engine's priority slots. Pinned models (a role's idle
-choice "pinned") start with the server and are never evicted or idled out.
-An idle watcher stops unpinned engines after their role's idle timeout.
+choice "pinned", or Scribe's own cleanup model on "Never", #196) start at
+once and are never evicted or idled out. An idle watcher stops unpinned
+engines after their idle timeout.
 """
 
 from __future__ import annotations
@@ -52,6 +53,10 @@ IDLE_CHECK_SECONDS = 5.0
 # in-process callers before every HTTP client.
 SCRIBE = 0
 CLIENT = 1
+
+# The pin owner (and load-notice role) of Scribe's own cleanup model (#196).
+# Not a client-facing role: never in models.ROLES.
+SCRIBE_OWNER = "cleanup"
 
 
 class EngineView(NamedTuple):
@@ -386,8 +391,11 @@ class Pool:
         self._engines: dict[str, _Entry] = {}
         # Evicted or stopped engines until they exit: still counted.
         self._stopping: list[_Entry] = []
-        # model -> the role it's pinned for.
-        self._pinned: dict[str, str] = {}
+        # model -> its pin owners in pin order (roles, or SCRIBE_OWNER); a
+        # model is pinned while it has any.
+        self._pinned: dict[str, list[str]] = {}
+        # Scribe's own model and its idle timeout (None: never), or None.
+        self._scribe: tuple[str, float | None] | None = None
         # Per role, engines with a load in progress (decision 12).
         self._loads: dict[str, int] = {}
         self._idle_stop = threading.Event()
@@ -553,13 +561,16 @@ class Pool:
     # -- pinning ---------------------------------------------------------
 
     def pin(self, model: str, role: str) -> bool:
-        """Keep `model` loaded for `role`: start its engine and warm it.
-        Never evicted or idled out. Blocks; returns whether the warm-up
-        loaded it. Raises MemoryBusy, MemoryNever or EngineStartError."""
+        """Keep `model` loaded for `role` (a role or SCRIBE_OWNER): start its
+        engine and warm it. Never evicted or idled out. Blocks; returns
+        whether the warm-up loaded it. Raises MemoryBusy, MemoryNever or
+        EngineStartError."""
         estimate = None if model in self._engines else self.estimate(model)
         with self._lock:
             entry, _created = self._find_or_admit(model, estimate)
-            self._pinned[model] = role
+            owners = self._pinned.setdefault(model, [])
+            if role not in owners:
+                owners.append(role)
         self._notify_change()
         entry.room.wait()
         try:
@@ -568,27 +579,85 @@ class Pool:
             self._start_failed(entry)
             raise
 
-    def unpin(self, model: str) -> None:
-        """Make `model`'s engine an ordinary one, under its idle timeout."""
+    def unpin(self, model: str, owner: str | None = None) -> None:
+        """Drop `owner`'s pin on `model` (None: every role's, never Scribe's).
+        With no owner left the engine becomes an ordinary one, under its idle
+        timeout."""
         with self._lock:
-            self._pinned.pop(model, None)
+            self._drop_owner(model, owner)
             entry = self._engines.get(model)
         if entry is not None:
             entry.engine.touch()
             self._start_idle_watcher()
         self._notify_change()
 
+    def _drop_owner(self, model: str, owner: str | None) -> None:
+        """Caller holds _lock."""
+        owners = self._pinned.get(model)
+        if owners is None:
+            return
+        if owner is None:
+            owners[:] = [o for o in owners if o == SCRIBE_OWNER]
+        elif owner in owners:
+            owners.remove(owner)
+        if not owners:
+            del self._pinned[model]
+
     def pinned(self) -> dict[str, str]:
-        """model -> the role it's pinned for."""
+        """model -> the first owner it's pinned for."""
         with self._lock:
-            return dict(self._pinned)
+            return {model: owners[0] for model, owners in self._pinned.items()}
+
+    def owners(self, model: str) -> list[str]:
+        """Everything pinning `model`, in pin order."""
+        with self._lock:
+            return list(self._pinned.get(model, []))
+
+    # -- Scribe's own model (#196) ---------------------------------------
+
+    @property
+    def scribe_model(self) -> str | None:
+        """The model Scribe's cleanup runs on, or None (cleanup off)."""
+        scribe = self._scribe
+        return scribe[0] if scribe is not None else None
+
+    def keep_for_scribe(self, model: str | None, idle_seconds: float | None) -> None:
+        """Record Scribe's own model and its idle timeout. None idle ("Never")
+        pins it under SCRIBE_OWNER, starting it now; otherwise it's an
+        ordinary engine, started on first use. `model=None` forgets it. A
+        model Scribe no longer uses is stopped unless a role pin holds it.
+        Blocks (a pin warms the model); a pin failure is logged."""
+        with self._lock:
+            old = self.scribe_model
+            self._scribe = (model, idle_seconds) if model else None
+            if old is not None and (old != model or idle_seconds is not None):
+                self._drop_owner(old, SCRIBE_OWNER)
+            stop_old = old is not None and old != model and old not in self._pinned
+        if stop_old:
+            self._stop_if_unpinned(old)
+        elif old is not None:
+            self.unpin(old, SCRIBE_OWNER)
+        if model is not None and idle_seconds is None:
+            try:
+                self.pin(model, SCRIBE_OWNER)
+            except (PoolError, EngineStartError) as e:
+                log.warning("model server: couldn't keep %s loaded for cleanup: %s", model, e)
+
+    def _stop_if_unpinned(self, model: str) -> None:
+        with self._lock:
+            entry = self._engines.get(model)
+            if entry is None or model in self._pinned:
+                return
+            self._remove([entry])
+        self._stop_entries([entry])
 
     # -- stopping --------------------------------------------------------
 
     def stop(self, model: str) -> None:
-        """Stop `model`'s engine and forget its pin. Blocks."""
+        """Stop `model`'s engine and forget its role pins (Scribe's stays, so
+        its next use pins it again). Blocks."""
         with self._lock:
-            self._pinned.pop(model, None)
+            self._drop_owner(model, None)
             entry = self._engines.get(model)
             if entry is None:
                 return
@@ -599,6 +668,18 @@ class Pool:
         """Stop every engine not pinned ("Unload models"). Blocks."""
         with self._lock:
             entries = [e for e in self._engines.values() if e.model not in self._pinned]
+            self._remove(entries)
+        if entries:
+            self._stop_entries(entries)
+
+    def stop_all_but_scribe(self) -> None:
+        """Stop every engine except Scribe's own model's, and forget every
+        role pin (the gateway closed; it re-pins when it opens). Blocks."""
+        with self._lock:
+            for model in list(self._pinned):
+                self._drop_owner(model, None)
+            scribe = self.scribe_model
+            entries = [e for e in self._engines.values() if e.model != scribe]
             self._remove(entries)
         if entries:
             self._stop_entries(entries)
@@ -659,11 +740,14 @@ class Pool:
 
     # -- idle unload -----------------------------------------------------
 
-    @staticmethod
-    def idle_timeout(model: str) -> float | None:
-        """Decision 8: the timeout of the role `model` is assigned to (the
-        longest if several), else the default idle time."""
+    def idle_timeout(self, model: str) -> float | None:
+        """Decision 8: the timeout of the role `model` is assigned to and of
+        Scribe's use of it (#196), the longest if several (None if any is
+        None), else the default idle time."""
         timeouts = [models.role_idle_timeout(role) for role in models.ROLES if models.assigned(role) == model]
+        scribe = self._scribe
+        if scribe is not None and scribe[0] == model:
+            timeouts.append(scribe[1])
         if not timeouts:
             return models.idle_minutes() * 60
         if None in timeouts:
