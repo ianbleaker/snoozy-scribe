@@ -71,6 +71,14 @@ def dictation_speech_choices() -> list[str]:
     return server_models.role_choices("stt", [r.repo_id for r in server_models.cached_repos()])
 
 
+def dictation_speech_unavailable(model: str) -> str | None:
+    """The notice when `model` isn't one of dictation_speech_choices() (an
+    mlx-whisper repo, say: it's rejected, never mapped, #204), else None."""
+    if model in dictation_speech_choices():
+        return None
+    return f"Speech model {model} isn't available; pick one in Settings › Dictation."
+
+
 def dictation_idle_seconds(value, default_minutes: float = 15) -> float | None:
     """A dictation idle setting (`idle_minutes`, `cleanup_idle_minutes`) in
     seconds: positive minutes, or None for "never". Anything else is

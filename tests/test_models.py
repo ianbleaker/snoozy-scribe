@@ -1,7 +1,7 @@
 """models.dictation_models: which speech and cleanup repos dictation loads."""
 
 from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
-from snoozy_scribe.models import DEFAULT_WHISPER_MODEL, WHISPER_CHOICES, dictation_models, dictation_speech_choices
+from snoozy_scribe.models import DEFAULT_WHISPER_MODEL, WHISPER_CHOICES, dictation_models, dictation_speech_choices, dictation_speech_unavailable
 from snoozy_scribe.server.models import default_model
 
 
@@ -226,3 +226,13 @@ def test_idle_junk_is_the_default(value, caplog):
 
 def test_cleanup_idle_defaults_to_15_minutes():
     assert DEFAULTS["dictation"]["cleanup_idle_minutes"] == 15
+
+
+def test_speech_model_outside_the_choices_is_unavailable(monkeypatch):
+    import snoozy_scribe.models as local_models
+
+    monkeypatch.setattr(local_models, "dictation_speech_choices", lambda: ["org/whisper-asr"])
+    assert dictation_speech_unavailable("org/whisper-asr") is None
+    assert dictation_speech_unavailable("mlx-community/whisper-large-v3-turbo") == (
+        "Speech model mlx-community/whisper-large-v3-turbo isn't available; pick one in Settings › Dictation."
+    )

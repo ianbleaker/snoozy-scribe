@@ -246,7 +246,7 @@ def activate_runtime(runtime: Path) -> None:
 def required_models() -> list[str]:
     """The dictation models config.yaml needs.
 
-    Dictation's Whisper and cleanup models (models.dictation_models).
+    Dictation's speech and cleanup models (models.dictation_models).
     Audio file transcription models still download on first use. Needs the
     runtime on sys.path (yaml).
     """
