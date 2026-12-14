@@ -143,7 +143,10 @@ def warmup_request(role: str, repo: str, voices: list[str], messages: list[dict]
 
 class Engine:
     """One mlx_vlm.server child for one `model`. Thread-safe; on_change(state)
-    and on_model_loading(role, started) fire from any thread."""
+    and on_model_loading(role, started) fire from any thread. on_busy(busy)
+    fires when `busy` flips, with the engine's lock held so the flips arrive
+    in order: it must not block or take another lock that could wait on
+    this engine."""
 
     def __init__(
         self,
@@ -154,6 +157,7 @@ class Engine:
         self.model = model
         self.on_change = on_change
         self.on_model_loading = on_model_loading
+        self.on_busy: Callable[[bool], None] | None = None
         self._start_lock = threading.Lock()
         self._lock = threading.Lock()
         self._proc: subprocess.Popen | None = None
@@ -165,6 +169,8 @@ class Engine:
         self._requests = 0
         self._loaded = False
         self._loading: dict[str, int] = {}
+        # `busy` as last reported to on_busy. Guarded by _lock.
+        self._was_busy = False
 
     # -- state -----------------------------------------------------------
 
@@ -194,7 +200,22 @@ class Engine:
     def busy(self) -> bool:
         """A request queued or in flight, a load in progress, or starting."""
         with self._lock:
-            return self._requests > 0 or bool(self._loading) or self._state == "starting"
+            return self._busy_locked()
+
+    def _busy_locked(self) -> bool:
+        return self._requests > 0 or bool(self._loading) or self._state == "starting"
+
+    def _report_busy(self) -> None:
+        with self._lock:
+            busy = self._busy_locked()
+            if busy == self._was_busy:
+                return
+            self._was_busy = busy
+            if self.on_busy is not None:
+                try:
+                    self.on_busy(busy)
+                except Exception:
+                    log.exception("model server: on_busy failed")
 
     @property
     def last_used(self) -> float:
@@ -210,6 +231,7 @@ class Engine:
         with self._lock:
             changed = state != self._state
             self._state = state
+        self._report_busy()
         if changed and self.on_change is not None:
             try:
                 self.on_change(state)
@@ -226,11 +248,13 @@ class Engine:
         """A request was routed here; the engine is busy until it ends."""
         with self._lock:
             self._requests += 1
+        self._report_busy()
         self.touch()
 
     def end_request(self) -> None:
         with self._lock:
             self._requests = max(0, self._requests - 1)
+        self._report_busy()
         self.touch()
 
     # -- model loads -----------------------------------------------------
@@ -245,6 +269,7 @@ class Engine:
                 return False
             first = self._loading.get(role, 0) == 0
             self._loading[role] = self._loading.get(role, 0) + 1
+        self._report_busy()
         if first:
             self._notify_loading(role, True)
         return True
@@ -262,6 +287,7 @@ class Engine:
             if ok:
                 self._loaded = True
             last = count <= 0
+        self._report_busy()
         if last:
             self._notify_loading(role, False)
 

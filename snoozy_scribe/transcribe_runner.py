@@ -18,6 +18,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from snoozy_scribe import paths
+from snoozy_scribe.activity import MODELS
 from snoozy_scribe.sysutil import stop_process
 
 PROGRESS_EVENT_PREFIX = "@@PROGRESS@@ "
@@ -131,6 +132,8 @@ class TranscribeRun:
             text=True,
             bufsize=1,
         )
+        # Counted as model work (the menu bar's writing quill) until it exits.
+        MODELS.begin()
         threading.Thread(target=self._read_output, args=(self._proc,), daemon=True).start()
 
     def terminate(self) -> None:
@@ -158,12 +161,15 @@ class TranscribeRun:
             daemon=True,
         )
         stderr_reader.start()
-        for line in proc.stdout:
-            line = line.rstrip("\n")
-            if line.startswith(PROGRESS_EVENT_PREFIX):
-                self._on_event(json.loads(line[len(PROGRESS_EVENT_PREFIX):]))
-            else:
-                self._on_line(line)
-        returncode = proc.wait()
+        try:
+            for line in proc.stdout:
+                line = line.rstrip("\n")
+                if line.startswith(PROGRESS_EVENT_PREFIX):
+                    self._on_event(json.loads(line[len(PROGRESS_EVENT_PREFIX):]))
+                else:
+                    self._on_line(line)
+            returncode = proc.wait()
+        finally:
+            MODELS.end()
         stderr_reader.join()
         self._on_exit(returncode, list(stderr_tail))
