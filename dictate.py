@@ -2,7 +2,7 @@
 """snoozy-scribe menu-bar dictation app.
 
 Hold the hotkey, speak, release: the clip is transcribed with mlx-whisper,
-cleaned up by a small mlx-lm model, and pasted into the frontmost app. See
+cleaned up by a small local model (on an engine child, #196), and pasted into the frontmost app. See
 README.md ("Using it").
 
 Threads: rumps owns the main thread. The hotkey tap runs on its own thread
