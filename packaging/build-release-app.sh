@@ -129,13 +129,13 @@ echo "Compiling bytecode"
 "$PYTHON" -m compileall -q -j 0 --invalidation-mode unchecked-hash \
     "$PY_HOME/lib/python$PYTHON_MINOR" "$RES/app" "$RES/bootstrap" >/dev/null
 
-# 6. The asset catalog: the lilac accent (used when the system accent is
+# 6. The asset catalog: the app icon (the Lilac feather), the lilac accent (used when the system accent is
 # Multicolor) and the pill colours, as make-app.sh compiles them. actool
 # comes with full Xcode only; unlike the dev build, a release without it
 # fails rather than shipping the system accent and fallback colours.
 echo "Compiling the asset catalog"
 xcrun actool "$REPO_DIR/snoozy_scribe/defaults/Assets.xcassets" --compile "$RES" \
-    --platform macosx --minimum-deployment-target "$MIN_MACOS" --app-icon none \
+    --platform macosx --minimum-deployment-target "$MIN_MACOS" --app-icon AppIcon \
     --output-partial-info-plist /dev/null >/dev/null \
     || { echo "error: actool failed; the release build needs full Xcode (sudo xcode-select -s /Applications/Xcode.app)" >&2; exit 1; }
 
@@ -152,6 +152,11 @@ cat > "$CONTENTS/Info.plist" <<EOF
     <string>$BUNDLE_ID</string>
     <key>CFBundleExecutable</key>
     <string>$APP_NAME</string>
+    <!-- The Lilac feather (Assets.xcassets/AppIcon, compiled by actool below). -->
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>CFBundleIconName</key>
+    <string>AppIcon</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
