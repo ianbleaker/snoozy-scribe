@@ -24,19 +24,24 @@ from PyObjCTools.AppHelper import callAfter
 from snoozy_scribe import cocoa_ui
 from snoozy_scribe.server import models, stats
 from snoozy_scribe.server.controller import ServerController
+from snoozy_scribe.server.pool import MAX_ENGINES
 from snoozy_scribe.sysutil import format_gb
 from snoozy_scribe.settings_sections.controls import ListField, NumberField, advanced_area
 from snoozy_scribe.settings_sections.model_picker import (
     ModelPickerRow,
     ModelStatus,
+    fill,
+    set_warning,
+    short,
+    warning_line,
 )
 
 log = logging.getLogger(__name__)
 
 ROLE_LABELS = {"chat": "Chat", "stt": "Speech to text", "tts": "Text to speech"}
 IDLE_ROLE_LABELS = {"chat": "Chat model", "stt": "Speech-to-text model", "tts": "Text-to-speech model"}
-# Per-role idle choices (#164): minutes with their titles; "default" and
-# models.NEVER are the other two items.
+# Per-role idle choices (#164): minutes with their titles; "default",
+# models.NEVER and models.PINNED (#165) are the other items.
 IDLE_CHOICES = [
     (5, "After 5 minutes"),
     (15, "After 15 minutes"),
@@ -56,12 +61,18 @@ def idle_item_key(value) -> str:
     """A per-role idle popup item's key for a stored value (None: default)."""
     if value is None:
         return IDLE_DEFAULT
-    if value == models.NEVER:
-        return models.NEVER
+    if value in (models.NEVER, models.PINNED):
+        return value
     return f"{float(value):g}"
 
 
 SAMPLING_LABELS = {"temperature": "Temperature", "top_p": "Top P", "top_k": "Top K"}
+
+
+def engine_detail(row: dict) -> str:
+    """An engine row's secondary line: roles, state and memory (#165)."""
+    roles = ", ".join(ROLE_LABELS[role] for role in row["roles"]) or "no role"
+    return f"{roles} · {row['state']} · {format_gb(row['memory_bytes'])}"
 
 
 ACCESS_OFF = "off"
@@ -104,6 +115,14 @@ class ModelServerSection:
         # the main thread; a newer serial drops an older read.
         self._stats_repeater = cocoa_ui.Repeater(5.0, self._refresh_stats)
         self._stats_serial = 0
+        # Running engines (#165): the same 5 s refresh, read off the main
+        # thread, into one fixed row per possible engine.
+        self._engines_repeater = cocoa_ui.Repeater(5.0, self._refresh_engines)
+        self._engines_serial = 0
+        self._engine_slots: list[dict] = []
+        # A pinned role whose model was downloading pins once it lands (#165).
+        self._last_download = self._downloader.active_repo
+        self._downloader.add_listener(self._download_changed)
 
     # --- build ---------------------------------------------------------------
 
@@ -112,6 +131,8 @@ class ModelServerSection:
             self._assign(role, repo)
 
         def other(repo):
+            old = models.assigned(role)
+
             def change(saved):
                 added = saved.get("added") if isinstance(saved.get("added"), dict) else {}
                 repos = [r for r in added.get(role, []) if r != repo]
@@ -122,7 +143,7 @@ class ModelServerSection:
                 saved["models"] = assigned
 
             models.update_server_state(change)
-            self._reassigned()
+            self._reassigned(role, old)
 
         return ModelPickerRow(
             ROLE_LABELS[role],
@@ -169,6 +190,20 @@ class ModelServerSection:
         self._copy_pin = cocoa_ui.button("Copy", lambda _s: self._copy(self._server.lan_pin()), t)
         export = cocoa_ui.button("Export…", lambda _s: self._export_certificate(), t)
         self._pin_row = cocoa_ui.row("Certificate", self._pin, self._copy_pin, export)
+        # One row per running engine (at most MAX_ENGINES), filled by
+        # _engines_loaded and hidden while unused.
+        for _ in range(MAX_ENGINES):
+            slot = {"model": None}
+            slot["name"] = cocoa_ui.label("")
+            slot["detail"] = cocoa_ui.label("", size=11, secondary=True)
+            slot["kept"] = cocoa_ui.label("kept loaded", secondary=True)
+            slot["unload"] = cocoa_ui.button(
+                "Unload", lambda _s, slot=slot: slot["model"] and self._server.unload_model(slot["model"]), t
+            )
+            slot["row"] = cocoa_ui.row(
+                cocoa_ui.stack([slot["name"], slot["detail"]], spacing=2), slot["kept"], slot["unload"]
+            )
+            self._engine_slots.append(slot)
         server_group = cocoa_ui.group(
             [
                 cocoa_ui.row("Access", self._access),
@@ -176,6 +211,7 @@ class ModelServerSection:
                 self._key_row,
                 self._pin_row,
                 cocoa_ui.row(self._status_label, self._unload),
+                *(slot["row"] for slot in self._engine_slots),
             ],
             heading="Model server",
             help="Serves the models below to other apps. They load on the first request. Opening it to the local "
@@ -206,17 +242,26 @@ class ModelServerSection:
         self._role_idle = {
             role: cocoa_ui.popup([], lambda s, r=role: self._role_idle_picked(r, s), t, 200) for role in models.ROLES
         }
+        # Why a pinned role's model couldn't be kept loaded (#165).
+        self._pin_warnings = {role: warning_line() for role in models.ROLES}
+        role_idle_rows = []
+        for role, popup in self._role_idle.items():
+            top = cocoa_ui.row(IDLE_ROLE_LABELS[role], popup)
+            cell = cocoa_ui.stack([top, self._pin_warnings[role][0]], spacing=6)
+            fill(top, cell)
+            role_idle_rows.append(cell)
         memory_group = cocoa_ui.group(
             [
                 cocoa_ui.row("Default: unload after", self._idle.field, cocoa_ui.label("minutes idle", secondary=True)),
-                *(cocoa_ui.row(IDLE_ROLE_LABELS[role], popup) for role, popup in self._role_idle.items()),
+                *role_idle_rows,
                 cocoa_ui.row(self._memory),
                 cocoa_ui.row(self._allow),
             ],
             heading="Memory",
-            help=f"The server refuses to load models over {models.MEMORY_LIMIT:.0%} of RAM unless allowed. A role set "
-            "to Never keeps its model in memory until you unload it or turn the server off. Unloading one role "
-            "briefly reloads the others.",
+            help=f"Over {models.MEMORY_LIMIT:.0%} of RAM, models can't all stay loaded at once, so they unload each "
+            "other or are refused, unless allowed. A role set to Never keeps its model in memory until you unload it "
+            "or turn the server off. A pinned model loads when the server starts and is never unloaded for memory "
+            "or idleness.",
         )
 
         self._column = cocoa_ui.stack(
@@ -231,6 +276,8 @@ class ModelServerSection:
             spacing=cocoa_ui.SECTION_SPACING,
             fill=True,
         )
+        for slot in self._engine_slots:
+            cocoa_ui.set_row_hidden(slot["row"], True)
         self._refresh_server()
         self._refresh_roles()
         self._refresh_advanced()
@@ -339,26 +386,32 @@ class ModelServerSection:
             value = models.role_idle_minutes(role)
             items = [(f"Default ({default})", IDLE_DEFAULT), *((title, str(m)) for m, title in IDLE_CHOICES)]
             key = idle_item_key(value)
-            if key not in {k for _t, k in items} and key != models.NEVER:
+            if key not in {k for _t, k in items} and key not in (models.NEVER, models.PINNED):
                 items.append((f"After {key} minutes", key))
             items.append(("Never", models.NEVER))
+            items.append(("Keep loaded (pinned)", models.PINNED))
             popup.removeAllItems()
             for title, item_key in items:
                 popup.addItemWithTitle_(title)
                 popup.lastItem().setRepresentedObject_(item_key)
             popup.selectItemAtIndex_(popup.indexOfItemWithRepresentedObject_(key))
+            error = self._server.pin_error(role) if key == models.PINNED else None
+            line, text = self._pin_warnings[role]
+            set_warning(line, text, f"Couldn't keep it loaded: {error}" if error else None)
+            text.setToolTip_(error)
 
     def _role_idle_picked(self, role: str, popup) -> None:
         key = popup.selectedItem().representedObject()
         if key == IDLE_DEFAULT:
             value = None
-        elif key == models.NEVER:
-            value = models.NEVER
+        elif key in (models.NEVER, models.PINNED):
+            value = key
         else:
             value = float(key)
             value = int(value) if value == int(value) else value
         if value != models.role_idle_minutes(role):
             models.set_role_idle_minutes(role, value)
+            self._server.refresh_pins()
         self._refresh_role_idle()
 
     def _sampling_group(self):
@@ -486,10 +539,12 @@ class ModelServerSection:
         self._status.rescan()
         self._refresh_stats()
         self._stats_repeater.start()
+        self._engines_repeater.start()
 
     def did_hide(self) -> None:
         self._shown = False
         self._stats_repeater.stop()
+        self._engines_repeater.stop()
         self._server.remove_listener(self._refresh_server)
         self._status.remove_listener(self._status_changed)
 
@@ -574,14 +629,55 @@ class ModelServerSection:
         self._idle.set_value(models.idle_minutes())
         self._refresh_role_idle()
         self._status_label.setStringValue_(self._server.status_label())
-        self._unload.setHidden_(self._server.engine_state != "running")
+        self._refresh_engines()
+
+    def _refresh_engines(self) -> None:
+        """Main thread: read the running engines on a worker (#165)."""
+        self._engines_serial += 1
+        serial = self._engines_serial
+
+        def work() -> None:
+            try:
+                rows = self._server.engines()
+            except Exception:
+                log.exception("model server: couldn't read the running engines")
+                return
+            callAfter(self._engines_loaded, serial, rows)
+
+        threading.Thread(target=work, name="engines-read", daemon=True).start()
+
+    def _engines_loaded(self, serial: int, rows: list[dict]) -> None:
+        if serial != self._engines_serial:
+            return
+        for index, slot in enumerate(self._engine_slots):
+            row = rows[index] if index < len(rows) else None
+            slot["model"] = row["model"] if row else None
+            cocoa_ui.set_row_hidden(slot["row"], row is None)
+            if row is None:
+                continue
+            slot["name"].setStringValue_(short(row["model"]))
+            slot["name"].setToolTip_(row["model"])
+            slot["detail"].setStringValue_(engine_detail(row))
+            slot["kept"].setHidden_(not row["pinned"])
+            slot["unload"].setHidden_(row["pinned"])
+        # "Unload models" stops the unpinned engines: hidden when there are none.
+        self._unload.setHidden_(not any(not row["pinned"] for row in rows))
+        self._status_label.setStringValue_(self._server.status_label())
 
     def _endpoint_changed(self, name: str, on: bool) -> None:
         models.set_endpoint_enabled(name, on)
-        # mlx_vlm keeps every loaded model resident: drop one just turned off.
-        if not on and name in models.ROLES and self._server.engine_state != "stopped":
-            self._server.unload()
+        if name in models.ROLES:
+            # Turned off: stop that role's model's engine, unless another
+            # role still serves it (#165). Either way, pins follow.
+            repo = models.assigned(name)
+            stop = not on and repo and not self._still_served(repo)
+            self._server.replace_model(repo if stop else None)
         self._refresh_roles()
+
+    @staticmethod
+    def _still_served(repo: str) -> bool:
+        """Whether an enabled role is assigned `repo`."""
+        return any(models.assigned(r) == repo and models.endpoint_enabled(r) for r in models.ROLES)
 
     def _refresh_roles(self) -> None:
         for row in self._rows.values():
@@ -629,22 +725,34 @@ class ModelServerSection:
 
     # --- actions -------------------------------------------------------------
 
-    def _reassigned(self) -> None:
-        # mlx_vlm keeps every loaded model resident: drop the old set.
-        if self._server.engine_state != "stopped":
-            self._server.unload()
+    def _reassigned(self, role: str, old_model: str | None) -> None:
+        """`role` moved off `old_model`: stop only that model's engine, unless
+        another role still serves it (#165), then pin per the new choice."""
+        stop = old_model and old_model != models.assigned(role) and not self._still_served(old_model)
+        self._server.replace_model(old_model if stop else None)
         self._refresh_roles()
 
+    def _download_changed(self) -> None:
+        active = self._downloader.active_repo
+        if active != self._last_download:
+            finished, self._last_download = self._last_download is not None and active is None, active
+            if finished:
+                self._server.refresh_pins()
+
     def _assign(self, role: str, repo: str | None) -> None:
+        old = models.assigned(role)
+
         def change(saved):
             assigned = saved.get("models") if isinstance(saved.get("models"), dict) else {}
             assigned[role] = repo
             saved["models"] = assigned
 
         models.update_server_state(change)
-        self._reassigned()
+        self._reassigned(role, old)
 
     def _reset(self, role: str) -> None:
+        old = models.assigned(role)
+
         def change(saved):
             assigned = saved.get("models")
             if isinstance(assigned, dict):
@@ -653,7 +761,7 @@ class ModelServerSection:
                     saved.pop("models")
 
         models.update_server_state(change)
-        self._reassigned()
+        self._reassigned(role, old)
 
     def _allow_changed(self) -> None:
         allowed = self._allow.state() == AppKit.NSControlStateValueOn

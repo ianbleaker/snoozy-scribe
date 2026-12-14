@@ -4,7 +4,7 @@ TestClient; no request here reaches engine.ensure_running."""
 import pytest
 from fastapi.testclient import TestClient
 
-from snoozy_scribe.server.engine import Engine
+from snoozy_scribe.server.pool import Pool
 from snoozy_scribe.server.gateway import create_app, resolve_model
 
 ALLOWED = "http://localhost:3000"
@@ -12,7 +12,7 @@ EVIL = "https://evil.example"
 
 
 def client(base_url: str = "http://127.0.0.1") -> TestClient:
-    return TestClient(create_app(Engine(), None, api_key=None, allowed_origins=[ALLOWED + "/"]), base_url=base_url)
+    return TestClient(create_app(Pool(), None, api_key=None, allowed_origins=[ALLOWED + "/"]), base_url=base_url)
 
 
 def code(response) -> str | None:

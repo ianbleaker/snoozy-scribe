@@ -392,11 +392,10 @@ class GeneralSection:
         ):
             return
         assigned_roles = [role for role in models.ROLES if models.assigned(role) == repo]
-        stop = bool(assigned_roles) and self._server.engine_state != "stopped"
 
         def work() -> None:
-            if stop:
-                self._server.stop_engine()
+            # Its engine, if one runs, whether or not a role uses it (#165).
+            self._server.stop_model(repo)
             try:
                 models.delete_repo(repo)
                 error = None

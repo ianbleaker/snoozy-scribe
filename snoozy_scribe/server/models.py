@@ -32,8 +32,8 @@ ROLES = ("chat", "stt", "tts")
 
 DEFAULT_PORT = 52710
 DEFAULT_IDLE_MINUTES = 10
-# Refuse to start the engine when the assigned models add up to more than
-# this share of RAM, unless server.allow_over_memory is true.
+# The engines' memory limit as a share of RAM (pool admission, #165),
+# unless server.allow_over_memory is true.
 MEMORY_LIMIT = 0.75
 # The larger chat default needs a Mac with at least this much RAM.
 LARGE_CHAT_RAM = 32 * 1024**3
@@ -179,13 +179,15 @@ def idle_minutes() -> float:
 
 
 NEVER = "never"
+# Never idles out, loads when the server starts and is never evicted (#165).
+PINNED = "pinned"
 
 
 def _role_minutes(value, role: str, source: str) -> float | str | None:
-    """A role_idle_minutes value: positive minutes or NEVER; None (with a
-    warning) for anything else."""
-    if value == NEVER:
-        return NEVER
+    """A role_idle_minutes value: positive minutes, NEVER or PINNED; None
+    (with a warning) for anything else."""
+    if value in (NEVER, PINNED):
+        return value
     if not isinstance(value, bool) and isinstance(value, (int, float)) and 0 < value < float("inf"):
         return float(value)
     log.warning("model server: ignoring role_idle_minutes.%s %r in %s", role, value, source)
@@ -193,7 +195,7 @@ def _role_minutes(value, role: str, source: str) -> float | str | None:
 
 
 def role_idle_minutes(role: str) -> float | str | None:
-    """`role`'s own idle setting (#164): minutes, NEVER, or None when it has
+    """`role`'s own idle setting (#164): minutes, NEVER, PINNED, or None when it has
     none (it uses idle_minutes()). Settings state > config.yaml."""
     return server_choice(
         ("role_idle_minutes", role),
@@ -207,16 +209,22 @@ def role_idle_timeout(role: str) -> float | None:
     """Seconds `role`'s model may sit idle before it unloads; None = never.
     A role without a valid value of its own uses idle_minutes()."""
     value = role_idle_minutes(role)
-    if value == NEVER:
+    if value in (NEVER, PINNED):
         return None
     if value is None:
         return idle_minutes() * 60
     return value * 60
 
 
+def role_pinned(role: str) -> bool:
+    """Whether `role`'s model is kept loaded (#165): its idle setting is
+    PINNED and its endpoint is on."""
+    return role_idle_minutes(role) == PINNED and endpoint_enabled(role)
+
+
 def set_role_idle_minutes(role: str, value: float | str | None) -> None:
-    """Save `role`'s idle setting: minutes or NEVER; None removes it (use
-    the default)."""
+    """Save `role`'s idle setting: minutes, NEVER or PINNED; None removes it
+    (use the default)."""
     if role not in ROLES:
         raise ValueError(f"unknown role {role!r}")
     if value is not None and _role_minutes(value, role, "Settings") is None:
@@ -642,13 +650,6 @@ def downloaded_size(repo: str) -> int:
         if cached.repo_id == repo:
             return cached.size_on_disk
     return 0
-
-
-def memory_check(repos) -> tuple[int, int, bool]:
-    """(cached bytes of `repos`, RAM bytes, whether they exceed MEMORY_LIMIT of RAM)."""
-    total = sum(downloaded_size(repo) for repo in dict.fromkeys(r for r in repos if r))
-    ram = ram_bytes()
-    return total, ram, total > ram * MEMORY_LIMIT
 
 
 def voices(tts_repo: str | None, lang: str | None = None) -> list[str]:

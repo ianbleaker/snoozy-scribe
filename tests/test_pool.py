@@ -1,0 +1,231 @@
+"""pool.Pool with fake engines (no child process): routing, admission
+eviction, pinning, the queued count and the per-role loading notice (#165)."""
+
+import threading
+
+import pytest
+
+from snoozy_scribe.server import models, pool as pool_module
+from snoozy_scribe.server.engine import Engine, EngineStartError
+from snoozy_scribe.server.pool import CLIENT, SCRIBE, MemoryBusy, MemoryNever, Pool, QueueFull
+
+GB = 1024**3
+
+
+class FakeEngine(Engine):
+    """An Engine whose child is imaginary."""
+
+    fail_start = set()
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.stops = []
+        self.warms = []
+
+    def ensure_running(self, timeout=120):
+        if self.model in self.fail_start:
+            self._set_state("starting")
+            self._set_state("stopped")
+            raise EngineStartError("no engine")
+        if self._state != "running":
+            self._set_state("starting")
+            self._set_state("running")
+        return f"http://{self.model}.test"
+
+    def stop(self):
+        self.stops.append(self.pool_lock_held())
+        self._forget_loaded()
+        self._set_state("stopped")
+
+    def _send_warmup(self, base_url, request):
+        self.warms.append(request)
+        return True
+
+
+@pytest.fixture
+def pool(monkeypatch):
+    sizes = {"a": 20 * GB, "b": 20 * GB, "c": 20 * GB, "big": 40 * GB}
+    events = []
+    monkeypatch.setattr(models, "allow_over_memory", lambda: False)
+    monkeypatch.setattr(FakeEngine, "fail_start", set())
+    p = Pool(on_model_loading=lambda role, started: events.append((role, started)), engine_factory=FakeEngine)
+    p.estimate = lambda model: sizes.get(model, GB)
+    p.limit = lambda: 48 * GB
+    p.idle_timeout = lambda model: 600.0
+    p.events = events
+    FakeEngine.pool_lock_held = lambda self: p._lock._is_owned()
+    monkeypatch.setattr(p, "_start_idle_watcher", lambda: None)
+    yield p
+    p.shutdown()
+
+
+def engine(pool, model):
+    return pool._engines[model].engine
+
+
+def wait_stopped(pool):
+    """Evictions stop on a thread; wait for them."""
+    for entry in list(pool._engines.values()):
+        entry.room.wait(2)
+
+
+def test_same_model_shares_one_engine(pool):
+    first = pool.acquire("a", "chat", CLIENT)
+    second = pool.acquire("a", None, CLIENT)
+    assert first.base_url == second.base_url == "http://a.test"
+    assert [row["model"] for row in pool.snapshot()] == ["a"]
+    first.release()
+    second.release()
+    assert engine(pool, "a")._requests == 0
+
+
+def test_admission_evicts_the_idle_engine_outside_the_lock(pool):
+    pool.acquire("a", None, CLIENT).release()
+    old = engine(pool, "a")
+    lease = pool.acquire("big", None, CLIENT)  # 20 + 40 > 48
+    wait_stopped(pool)
+    assert old.stops == [False]
+    assert list(pool._engines) == ["big"]
+    lease.release()
+
+
+def test_busy_engine_is_not_evicted(pool):
+    held = pool.acquire("a", None, CLIENT)
+    pool.acquire("b", None, CLIENT).release()  # 20 + 20 fits
+    with pytest.raises(MemoryBusy) as raised:
+        pool.route("big", None, CLIENT)  # needs 40: b is idle, a is busy
+    assert raised.value.holders == ["a"]
+    assert set(pool._engines) == {"a", "b"}  # nothing evicted on a refusal
+    held.release()
+
+
+def test_pinned_plus_new_over_limit_is_never(pool):
+    pool.pin("big", "chat")
+    with pytest.raises(MemoryNever) as raised:
+        pool.route("a", None, CLIENT)
+    assert raised.value.holders == ["big"]
+
+
+def test_pinned_engines_survive_stop_unpinned(pool):
+    assert pool.pin("a", "chat") is True
+    assert [w["json"]["model"] for w in engine(pool, "a").warms] == ["a"]
+    pool.acquire("b", None, CLIENT).release()
+    pool.stop_unpinned()
+    assert list(pool._engines) == ["a"]
+    assert pool.snapshot()[0]["pinned"] is True
+
+
+def test_queued_requests_count_as_busy(pool):
+    pending = pool.route("a", None, CLIENT)
+    pool.acquire("a", None, CLIENT).release()
+    eng = engine(pool, "a")
+    assert eng.busy
+    assert pool.idle_tick(now=eng.last_used + 1e6) == []
+    pending.cancel()
+    assert not eng.busy
+    assert pool.idle_tick(now=eng.last_used + 1e6) == ["a"]
+
+
+def test_queue_full_undoes_the_queued_count(pool):
+    held = [pool.route("a", None, CLIENT) for _ in range(pool_module.ENGINE_SLOTS + pool_module.ENGINE_QUEUE)]
+    eng = engine(pool, "a")
+    count = eng._requests
+    with pytest.raises(QueueFull):
+        pool.route("a", None, SCRIBE)
+    assert eng._requests == count
+    for pending in held:
+        pending.cancel()
+    assert eng._requests == 0
+
+
+def test_start_failure_undoes_and_leaves_the_map(pool):
+    FakeEngine.fail_start.add("a")
+    pending = pool.route("a", "chat", CLIENT)
+    eng = engine(pool, "a")
+    with pytest.raises(EngineStartError):
+        pending.wait()
+    assert eng._requests == 0 and "a" not in pool._engines
+    assert pool.events == [("chat", True), ("chat", False)]
+
+
+def test_cancel_while_waiting_frees_the_place(pool):
+    running = [pool.acquire("a", None, CLIENT) for _ in range(pool_module.ENGINE_SLOTS)]
+    pending = pool.route("a", None, CLIENT)
+    entry = pool._engines["a"]
+    assert entry.slots.waiting == 1
+    pending.cancel()
+    assert entry.slots.waiting == 0
+    with pytest.raises(pool_module.PoolError):
+        pending.wait()
+    for lease in running:
+        lease.release()
+    assert entry.engine._requests == 0 and entry.slots.in_flight == 0
+
+
+def test_waiter_runs_when_a_slot_frees(pool):
+    running = [pool.acquire("a", None, CLIENT) for _ in range(pool_module.ENGINE_SLOTS)]
+    pending = pool.route("a", None, CLIENT)
+    got = []
+    waiter = threading.Thread(target=lambda: got.append(pending.wait()))
+    waiter.start()
+    running[0].release()
+    waiter.join(2)
+    assert got and got[0].base_url == "http://a.test"
+    got[0].release()
+    running[1].release()
+
+
+def test_two_engines_loading_one_role_fire_one_toast(pool):
+    first = pool.acquire("a", "chat", CLIENT)
+    second = pool.acquire("b", "chat", CLIENT)
+    assert pool.events == [("chat", True)]
+    first.load_done(True)
+    assert pool.events == [("chat", True)]
+    second.load_done(True)
+    assert pool.events == [("chat", True), ("chat", False)]
+    first.release()
+    second.release()
+
+
+def test_failed_first_load_stops_the_engine_on_release(pool):
+    lease = pool.acquire("a", "chat", CLIENT)
+    eng = engine(pool, "a")
+    lease.load_done(False)
+    lease.release()
+    assert "a" not in pool._engines and eng.stops == [False]
+
+
+def test_loaded_engine_is_not_a_load_again(pool):
+    lease = pool.acquire("a", "chat", CLIENT)
+    lease.load_done(True)
+    lease.release()
+    pool.acquire("a", "chat", CLIENT).release()
+    assert pool.events == [("chat", True), ("chat", False)]
+
+
+def test_unexpected_exit_leaves_the_map_and_keeps_the_pin(pool):
+    pool.pin("a", "chat")
+    engine(pool, "a")._set_state("stopped")
+    assert "a" not in pool._engines
+    assert pool.pinned() == {"a": "chat"}
+    pool.acquire("a", None, CLIENT).release()
+    assert pool.snapshot()[0]["pinned"] is True
+
+
+def test_stop_forgets_the_pin(pool):
+    pool.pin("a", "chat")
+    pool.stop("a")
+    assert pool.pinned() == {} and pool.snapshot() == []
+
+
+def test_unpin_makes_it_ordinary(pool):
+    pool.pin("a", "chat")
+    pool.unpin("a")
+    eng = engine(pool, "a")
+    assert pool.idle_tick(now=eng.last_used + 1e6) == ["a"]
+
+
+def test_pids_and_state(pool):
+    assert pool.state == "stopped" and pool.pids() == []
+    pool.acquire("a", None, CLIENT).release()
+    assert pool.state == "running"

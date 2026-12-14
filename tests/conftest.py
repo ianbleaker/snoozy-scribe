@@ -44,3 +44,72 @@ def server():
         STATE_PATH.unlink(missing_ok=True)
     else:
         STATE_PATH.write_text(saved_state)
+
+
+class FakeLease:
+    def __init__(self, pool, base_url):
+        self.pool = pool
+        self.base_url = base_url
+        self.loads = []
+        self.released = 0
+
+    def load_done(self, ok):
+        self.loads.append(ok)
+
+    def release(self):
+        self.released += 1
+
+
+class FakePending:
+    def __init__(self, pool, model, role, priority):
+        self.pool = pool
+        self.model, self.role, self.priority = model, role, priority
+        self.cancelled = 0
+
+    def wait(self):
+        if self.pool.wait_hook is not None:
+            self.pool.wait_hook(self)
+        if self.pool.start_error is not None:
+            raise self.pool.start_error
+        lease = FakeLease(self.pool, self.pool.base_url)
+        self.pool.leases.append(lease)
+        return lease
+
+    def cancel(self):
+        self.cancelled += 1
+
+
+class FakePool:
+    """Stands in for pool.Pool in gateway tests: route() records (model,
+    role, priority) and raises `route_error` if set; wait() raises
+    `start_error` if set, else returns a FakeLease on `base_url`."""
+
+    def __init__(self, base_url="http://engine.test"):
+        self.base_url = base_url
+        self.routed = []
+        self.pendings = []
+        self.leases = []
+        self.route_error = None
+        self.start_error = None
+        self.wait_hook = None
+        self.state = "stopped"
+        self.rows = []
+
+    def route(self, model, role, priority):
+        if self.route_error is not None:
+            raise self.route_error
+        self.routed.append((model, role, priority))
+        pending = FakePending(self, model, role, priority)
+        self.pendings.append(pending)
+        return pending
+
+    def snapshot(self):
+        return list(self.rows)
+
+    def pids(self):
+        return [row["pid"] for row in self.rows if row.get("pid")]
+
+
+@pytest.fixture
+def fake_pool():
+    return FakePool()

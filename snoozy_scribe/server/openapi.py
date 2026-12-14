@@ -13,7 +13,7 @@ import copy
 import json
 import sys
 
-from snoozy_scribe.server.engine import Engine
+from snoozy_scribe.server.pool import Pool
 from snoozy_scribe.server.gateway import create_app
 
 # FastAPI's request-validation response and its schemas. The gateway never
@@ -30,7 +30,7 @@ def _referenced(spec: dict, name: str) -> bool:
 
 def schema() -> dict:
     """The schema, without FastAPI's 422 validation responses."""
-    out = copy.deepcopy(create_app(Engine(), None).openapi())
+    out = copy.deepcopy(create_app(Pool(), None).openapi())
     for operations in out.get("paths", {}).values():
         for operation in operations.values():
             operation.get("responses", {}).pop("422", None)

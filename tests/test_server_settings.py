@@ -213,3 +213,41 @@ def test_engine_cant_load_vlm_in_mlx_lm_layout(monkeypatch):
     monkeypatch.setattr(models, "default_model", lambda role: "org/default")
     monkeypatch.setattr(models, "added", lambda role: [])
     assert models.role_choices("chat", ["org/lm-layout", "org/vlm-layout"]) == ["org/default", "org/vlm-layout"]
+
+
+# --- server.json (#165) -------------------------------------------------------
+
+import json  # noqa: E402
+
+from snoozy_scribe.server import discovery  # noqa: E402
+
+
+def test_discovery_writes_every_engine_pid():
+    discovery.write("http://127.0.0.1:1", [11, 22])
+    info = json.loads(discovery.DISCOVERY_PATH.read_text())
+    assert info["engine_pid"] == 11 and info["engine_pids"] == [11, 22]
+    assert info["version"] == 1
+    discovery.write("http://127.0.0.1:1", [])
+    info = json.loads(discovery.DISCOVERY_PATH.read_text())
+    assert info["engine_pid"] is None and info["engine_pids"] == []
+    discovery.remove()
+
+
+def _stale(monkeypatch, info):
+    discovery.DISCOVERY_PATH.parent.mkdir(parents=True, exist_ok=True)
+    discovery.DISCOVERY_PATH.write_text(json.dumps({"version": 1, "url": "x", "pid": 999999999, **info}))
+    killed = []
+    monkeypatch.setattr(discovery, "kill_stale", killed.append)
+    monkeypatch.setattr(discovery, "pid_alive", lambda pid: False)
+    discovery.clear_stale()
+    assert not discovery.DISCOVERY_PATH.exists()
+    return killed
+
+
+def test_clear_stale_kills_every_engine_pid(monkeypatch):
+    assert _stale(monkeypatch, {"engine_pid": 11, "engine_pids": [11, 22]}) == [11, 22]
+
+
+def test_clear_stale_falls_back_to_engine_pid(monkeypatch):
+    assert _stale(monkeypatch, {"engine_pid": 11}) == [11]
+    assert _stale(monkeypatch, {"engine_pid": None}) == []

@@ -4,11 +4,11 @@ snoozy-scribe can host local models for other apps on the same Mac: chat, speech
 
 ## Turning it on
 
-It is off by default. Set **Access** to **This Mac only** in **Settings… › Model Server**, or set `server.enabled: true` in `settings/config.yaml` under `~/Library/Application Support/snoozy-scribe/`. The Settings choice is saved and overrides the config. That section shows the server's state (off, idle, loading…, or running with the models' approximate size) and, while models are loaded, **Unload models**; the menu-bar status line adds "· Server on" while it runs.
+It is off by default. Set **Access** to **This Mac only** in **Settings… › Model Server**, or set `server.enabled: true` in `settings/config.yaml` under `~/Library/Application Support/snoozy-scribe/`. The Settings choice is saved and overrides the config. That section shows the server's state (off, idle, loading…, or running with the models' approximate size), one row per loaded model (its roles, state and memory, with its own **Unload**, or "kept loaded" for a pinned one) and, while a model that isn't pinned is loaded, **Unload models**; the menu-bar status line adds "· Server on" while it runs.
 
-Turning it on only starts a small gateway. Models load on the first request (about 5-10 s) and unload after **Default: unload after … minutes idle** in **Settings… › Model Server › Memory** (`server.idle_minutes`, default 10) with no requests, or from **Unload models**. The gateway keeps listening either way, so a client never has to start anything.
+Turning it on only starts a small gateway. Each model runs in its own engine process, started by the first request that names it (about 5-10 s to load). Clients on the same model share its engine and prompt cache, and switching between models never reloads another client's model. A model unloads after **Default: unload after … minutes idle** in **Settings… › Model Server › Memory** (`server.idle_minutes`, default 10) with no requests, from its own **Unload**, or from **Unload models**. The gateway keeps listening either way, so a client never has to start anything.
 
-Each role can have its own idle time under the default (`server.role_idle_minutes`, e.g. `{chat: never, stt: 60}`): one of a few durations, or **Never**, which keeps that model loaded until **Unload models** or the server goes off. The engine can only unload every model at once, so when some roles time out while others stay, it restarts and reloads the ones that stay with one tiny request each. Their requests wait a few seconds during that, and they re-read their next prompt in full (the prompt cache doesn't survive the restart). Nothing unloads while any request is in flight. While a request waits on a model load, the Mac shows a "Loading … model" notice (switchable per model kind in **Settings… › General › Loading notices**), so clients needn't show their own.
+Each role can have its own idle time under the default (`server.role_idle_minutes`, e.g. `{chat: never, stt: 60}`): one of a few durations; **Never**, which keeps that model loaded until it's unloaded by hand or the server goes off; or **Keep loaded (pinned)** (`pinned`), which also loads it when the server starts and never unloads it to make room for another model. A model assigned to no role uses the default. Unloading one model leaves the others, and their prompt caches, as they are. Nothing unloads while a request for it is in flight or waiting. While a request waits on a model load, the Mac shows a "Loading … model" notice (switchable per model kind in **Settings… › General › Loading notices**), so clients needn't show their own.
 
 ### Turning endpoints off
 
@@ -23,18 +23,20 @@ While the server is on, Scribe writes `~/Library/Application Support/snoozy-scri
   "version": 1,
   "url": "http://127.0.0.1:52710",
   "pid": 12345,
-  "engine_pid": null
+  "engine_pid": 23456,
+  "engine_pids": [23456, 23457]
 }
 ```
 
 - `url`: the base URL. Append `/v1/...`.
 - `pid`: the Scribe app process.
-- `engine_pid`: the model engine process while models are loaded, else `null`.
+- `engine_pids`: every engine process (one per loaded model), oldest first; empty while none is loaded.
+- `engine_pid`: the oldest of those, else `null`. Kept for clients that read only this.
 - `api_key`, `lan_urls` and `lan_pin`: only while LAN access is on. The key every request needs, the HTTPS URLs another device uses (this Mac's `.local` name, then its IPv4 address), and the certificate's key pin (see [LAN access](#lan-access)).
 
 The file is readable only by your user (mode 0600), since it can hold the key.
 
-It's rewritten when models load or unload, and deleted when the server stops. If Scribe crashes, the engine exits by itself within a few seconds and the next launch removes the leftover file. Read `url` from it. If it is missing, try the fixed default `http://127.0.0.1:52710`: the server binds that port (or the one set under Advanced in Settings › Model Server, `server.port`) unless another program holds it, in which case it picks a free port and only `server.json` has it. A missing file plus a refused connection means the server is off or Scribe isn't running.
+It's rewritten when models load or unload, and deleted when the server stops. If Scribe crashes, the engines exit by themselves within a few seconds and the next launch removes the leftover file. Read `url` from it. If it is missing, try the fixed default `http://127.0.0.1:52710`: the server binds that port (or the one set under Advanced in Settings › Model Server, `server.port`) unless another program holds it, in which case it picks a free port and only `server.json` has it. A missing file plus a refused connection means the server is off or Scribe isn't running.
 
 ### LAN access
 
@@ -91,7 +93,7 @@ Send a role as `model` rather than naming a model:
 | `stt` | `/v1/audio/transcriptions` | `mlx-community/whisper-large-v3-turbo-asr-fp16` |
 | `tts` | `/v1/audio/speech` | `mlx-community/Voxtral-4B-TTS-2603-mlx-4bit` |
 
-The user picks the model behind each role (in Settings › Model Server, or `server.models` in config.yaml), so every client follows when it changes. A `model` that isn't a role is passed to the engine unchanged. It must already be downloaded too.
+The user picks the model behind each role (in Settings › Model Server, or `server.models` in config.yaml), so every client follows when it changes. A `model` that isn't a role must be a model repo (`org/name`) or, from this Mac only, a local model folder. A repo that isn't downloaded answers 503 `model_not_downloaded` (below). Any other name answers 404 `model_not_found` unless it is a downloaded model, before any engine starts (it used to be passed through to the engine). A request to a role's path (`/v1/chat/completions`, `/v1/audio/transcriptions`, …) without a `model` uses that role's model; any other path without one answers 400 `model_required`.
 
 Models must be downloaded before use. The server never downloads one: a request for a model that isn't fully in the Hugging Face cache fails with `model_not_downloaded`, including one still downloading or a cancelled, partial download. The user picks and downloads models in **Settings… › Model Server** and deletes them in **Settings… › General** (the cache is `model_cache_dir`, else `server.model_cache_dir`, else `HF_HUB_CACHE`, else `HF_HOME/hub`, else `~/.cache/huggingface/hub`, shared with other MLX tools and with dictation and audio file transcription).
 
@@ -101,12 +103,12 @@ Models must be downloaded before use. The server never downloads one: a request 
 
 Served by Scribe itself, without loading any model:
 
-- `GET /health` → `{"status": "ok", "engine": "stopped" | "starting" | "running"}`
+- `GET /health` → `{"status": "ok", "engine": "stopped" | "starting" | "running", "engines": [{"model": "<repo>", "roles": ["chat"], "state": "starting" | "loading" | "running" | "idle", "pinned": false, "memory_bytes": 33019904000}, …]}`. `engine` sums up the engines: `running` if any runs, else `starting` if any is starting.
 - `GET /v1/models` → `{"object": "list", "data": [{"id": "chat", "object": "model", "model": "<repo or null>", "downloaded": true}, …]}`, one entry per role.
 - `GET /v1/models/{id}` → one such entry, for a role or a model repo (`mlx-community/…`); 404 `model_not_found` for anything else.
 - `GET /v1/audio/voices?language=de` → `{"voices": ["de_male", "de_female"]}`: the voices of the model assigned to `tts`, for one language (ISO 639-1; `de-AT` counts as `de`) or, without `language`, all of them.
 
-Everything else under `/v1/` goes to the engine (`mlx_vlm.server`), after the role is swapped for its model. The first such request loads the models, so allow for it in your timeout:
+Everything else under `/v1/` goes to the model's engine (`mlx_vlm.server`), after the role is swapped for its model. The first request for a model loads it, so allow for it in your timeout. Each engine runs two requests at a time and queues up to eight more, Scribe's own work ahead of clients:
 
 - `POST /v1/chat/completions`, JSON, OpenAI shape. `"stream": true` returns server-sent events, passed through as the engine produces them.
   The engine keeps recent prompts in memory, so a request that repeats an earlier one's messages and adds to the end (an agent's or chat's next turn) skips re-reading them: `usage.prompt_tokens_details.cached_tokens` says how many it reused. Editing or reordering an earlier message loses that, and the whole prompt is read again.
@@ -204,7 +206,7 @@ curl -s -X DELETE "$URL/scribe/v1/transcriptions/$ID"  # cancel, or discard when
 
 ## Serving stats
 
-Scribe keeps a record of each request its models serve, shown in **Settings… › Model Server › Status** and readable over the API. A record holds counts and timings only, never prompts, replies, audio or file names: the client, the role and model, the path, the HTTP status and how long it took; for chat, prompt, cached and completion tokens, time to first token, prefill and decode speed and peak memory; for speech to text, the clip's length; for text to speech, the input's length in characters. Dictation (hotkeys and `/scribe/v1/dictations`) records its Whisper and cleanup runs too; cleanup records include prompt, cached and completion tokens. Requests the gateway refuses (a missing key, a turned-off endpoint, a model that isn't downloaded) aren't recorded, and nor are audio file transcription jobs.
+Scribe keeps a record of each request its models serve, shown in **Settings… › Model Server › Status** and readable over the API. A record holds counts and timings only, never prompts, replies, audio or file names: the client, the role and model, the path, the HTTP status, how long it took and the Mac's thermal state (`thermal`: `nominal`, `fair`, `serious` or `critical`, or null where unknown); for chat, prompt, cached and completion tokens, time to first token, prefill and decode speed and peak memory; for speech to text, the clip's length; for text to speech, the input's length in characters. Dictation (hotkeys and `/scribe/v1/dictations`) records its Whisper and cleanup runs too; cleanup records include prompt, cached and completion tokens. Requests the gateway refuses (a missing key, a turned-off endpoint, a model that isn't downloaded) aren't recorded, and nor are audio file transcription jobs.
 
 **Name your client** with an `X-Scribe-Client: <name>` header (up to 64 printable ASCII characters) so its requests show up under that name. Without it, Scribe uses the first word of the `User-Agent` (`python-httpx`, `curl`), else `unknown`. The header isn't passed on to the engine.
 
@@ -239,9 +241,12 @@ Gateway errors are JSON, `{"error": {"code": "…", "message": "…"}}`, with a 
 | --- | --- | --- |
 | 503 | `role_unassigned` | The user set this role to no model. |
 | 503 | `model_not_downloaded` | The model isn't in the cache. The message names the repo. |
-| 507 | `memory_guard` | The assigned models add up to more than 75% of the Mac's memory, so they weren't loaded. The user can pick smaller models, or tick **Allow loading anyway** in Settings › Model Server (`server.allow_over_memory: true` in config). |
+| 507 | `memory_guard` | The model can never fit: the pinned (kept-loaded) models plus this one add up to more than 75% of the Mac's memory, or this one alone does. The message names them. The user can pick smaller models, stop pinning one, or tick **Allow loading anyway** in Settings › Model Server (`server.allow_over_memory: true` in config). |
+| 503 | `memory_busy` | The model doesn't fit while other models are busy serving requests; it will once they finish. The message names them. Comes with `Retry-After: 10`. Idle models are unloaded to make room without this error. |
+| 429 | `queue_full` | Eight requests already wait for this model. Comes with `Retry-After: 5`. |
 | 502 | `engine_start_failed` | The engine didn't start. The message names its log, `~/Library/Logs/<app name> engine.log`. |
-| 404 | `model_not_found` | `GET /v1/models/{id}` for something that is neither a role nor a model repo. |
+| 400 | `model_required` | A `/v1/` path that belongs to no role got no `model`. |
+| 404 | `model_not_found` | A `model` that is neither a role, a model repo (`org/name`), a downloaded model nor (from this Mac) a local model folder, or `GET /v1/models/{id}` for something that is neither a role nor a model repo. |
 | 502 | `engine_unavailable` | The engine stopped answering mid-request. The next request restarts it. |
 | 400 | `bad_request` | A Scribe endpoint got neither or both of `file` and `path`, or an option outside its allowed values. |
 | 400 | `input_not_found` | `path` isn't absolute, doesn't exist or can't be read (see the privacy note under [Scribe endpoints](#scribe-endpoints)). |

@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from snoozy_scribe.server import models, openapi, schemas, stats
-from snoozy_scribe.server.engine import Engine
+from snoozy_scribe.server.pool import Pool
 from snoozy_scribe.server.gateway import create_app
 from snoozy_scribe.server.stats import StatsStore
 from snoozy_scribe.server.transcription_jobs import Job, TranscriptionJobs
@@ -64,7 +64,7 @@ def test_multipart_bodies_match_form_models(path, form):
 def client(monkeypatch):
     monkeypatch.setattr(models, "assigned", {"chat": "org/chat", "stt": "org/stt", "tts": "org/tts"}.get)
     monkeypatch.setattr(models, "is_downloaded", lambda repo: repo == "org/chat")
-    with TestClient(create_app(Engine(), None), base_url="http://127.0.0.1") as client:
+    with TestClient(create_app(Pool(), None), base_url="http://127.0.0.1") as client:
         yield client
 
 
