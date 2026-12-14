@@ -2,7 +2,7 @@
 
     .venv/bin/python -m snoozy_scribe.server
 
-Serves until Ctrl-C, then stops the engine and removes server.json. Runs
+Serves until Ctrl-C, then stops the engines and removes server.json. Runs
 whether or not `server.enabled` is set; the app's menu toggle is the user's
 switch.
 """
@@ -15,6 +15,7 @@ import threading
 
 from snoozy_scribe import paths
 from snoozy_scribe.server.gateway import DISCOVERY_PATH, Gateway
+from snoozy_scribe.server.pool import Pool
 
 
 def main() -> None:
@@ -23,7 +24,16 @@ def main() -> None:
     use_system_trust_store()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     paths.ensure_user_dirs()
-    gateway = Gateway(on_change=lambda state: logging.info("engine: %s", state))
+    gateway: Gateway | None = None
+
+    def engines_changed(state: str) -> None:
+        logging.info("engine: %s", state)
+        if gateway is not None:
+            gateway.engines_changed()
+
+    # The app's ServerController owns its pool the same way (#196).
+    pool = Pool(on_change=engines_changed)
+    gateway = Gateway(pool)
     done = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: done.set())
     # Explicitly, since a process started in the background inherits SIGINT
@@ -38,6 +48,7 @@ def main() -> None:
             pass
     finally:
         gateway.stop()
+        pool.shutdown()
 
 
 if __name__ == "__main__":

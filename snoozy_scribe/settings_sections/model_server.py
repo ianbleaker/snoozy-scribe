@@ -1,10 +1,12 @@
 """Settings › Model Server: who can reach the server, which model serves
 each role, and whether they fit in memory.
 
-Access is one choice of three (Off / This Mac only / This Mac and local
-network): a network bind includes this Mac, so "network but not this Mac"
-isn't a real state. It maps onto `server.enabled` and `server.lan_access` (#112); Off
-keeps `lan_access` for next time.
+Access is one choice of three (Closed to other apps / This Mac only / This
+Mac and local network): a network bind includes this Mac, so "network but
+not this Mac" isn't a real state. It maps onto `server.enabled` and
+`server.lan_access` (#112); Closed keeps `lan_access` for next time. Closed
+stops the gateway only: the engines Scribe runs for itself (dictation
+cleanup, #196) keep running and keep their rows.
 
 Choices go to the `server` dict in data/dictation-state.json, always merged
 whole. Cache scans, Hub lookups, remote sizes and deletes run on daemon
@@ -69,16 +71,29 @@ def idle_item_key(value) -> str:
 SAMPLING_LABELS = {"temperature": "Temperature", "top_p": "Top P", "top_k": "Top K"}
 
 
+# An engine row's label for Scribe's own cleanup model (#196).
+SCRIBE_LABEL = "Dictation cleanup"
+
+
 def engine_detail(row: dict) -> str:
-    """An engine row's secondary line: roles, state and memory (#165)."""
-    roles = ", ".join(ROLE_LABELS[role] for role in row["roles"]) or "no role"
+    """An engine row's secondary line: roles (and Scribe's cleanup), state
+    and memory (#165)."""
+    labels = [ROLE_LABELS[role] for role in row["roles"]]
+    if row.get("scribe"):
+        labels.append(SCRIBE_LABEL)
+    roles = ", ".join(labels) or "no role"
     return f"{roles} · {row['state']} · {format_gb(row['memory_bytes'])}"
 
 
 ACCESS_OFF = "off"
 ACCESS_LOCAL = "local"
 ACCESS_LAN = "lan"
-ACCESS_ITEMS = [(ACCESS_OFF, "Off"), (ACCESS_LOCAL, "This Mac only"), (ACCESS_LAN, "This Mac and local network")]
+# "Off" closes the gateway only: Scribe's own engines still run (#196).
+ACCESS_ITEMS = [
+    (ACCESS_OFF, "Closed to other apps"),
+    (ACCESS_LOCAL, "This Mac only"),
+    (ACCESS_LAN, "This Mac and local network"),
+]
 
 # Server keys the Advanced area writes; Reset to defaults removes exactly these.
 ADVANCED_KEYS = ("port", "lan_port", "allowed_origins")
@@ -214,7 +229,8 @@ class ModelServerSection:
                 *(slot["row"] for slot in self._engine_slots),
             ],
             heading="Model server",
-            help="Serves the models below to other apps. They load on the first request. Opening it to the local "
+            help="Serves the models below to other apps. They load on the first request. Closed to other apps, "
+            "the engines Scribe uses itself, like dictation cleanup, still run and show here. Opening it to the local "
             "network restarts the server and requires the API key from every app. Other devices connect over "
             "HTTPS and find it over Bonjour; they trust it by pinning the certificate, or by installing the "
             "exported one.",

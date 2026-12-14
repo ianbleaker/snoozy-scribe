@@ -1,9 +1,11 @@
 """The model server's lifecycle, driven by Settings › Model Server.
 
-Owns the Gateway (created on first start, so its web stack isn't imported
-for users who never turn the server on). Main thread only, except `stop()`,
-`engines()` and `stop_model()`, which block (engine children, disk) and are
-run on a thread by callers.
+Owns the engine pool from app launch to quit (#196: Scribe's own cleanup
+engine runs in it whatever the Access setting) and the Gateway, which serves
+other apps from that pool (created on first start, so its web stack isn't
+imported for users who never open the server). Main thread only, except
+`stop()`, `shutdown()`, `engines()` and `stop_model()`, which block (engine
+children, disk) and are run on a thread by callers.
 Listeners are called on the main thread after any change.
 """
 
@@ -25,7 +27,8 @@ class ServerController:
     """`notify(text)` reports a start failure to the user. `dictate` is the
     app's dictation hook for /scribe/v1/dictations, passed to the Gateway.
     `on_model_loading(role, started)` is called on the main thread when a
-    proxied request starts or finishes loading a model."""
+    request (proxied, or Scribe's own cleanup) starts or finishes loading a
+    model."""
 
     def __init__(
         self,
@@ -37,6 +40,14 @@ class ServerController:
         self._dictate = dictate
         self._on_model_loading = on_model_loading
         self._gateway = None
+        from snoozy_scribe.server.pool import Pool
+
+        self.pool = Pool(
+            on_change=self._pool_changed,
+            on_model_loading=(
+                (lambda role, started: callAfter(on_model_loading, role, started)) if on_model_loading else None
+            ),
+        )
         self._listeners = Listeners()
         # The engines as last read off the main thread (engines()).
         self._engines: list[dict] = []
@@ -49,29 +60,27 @@ class ServerController:
 
     @property
     def engine_state(self) -> str:
-        """All engines summed up: "stopped", "starting" or "running" (always
-        "stopped" while the gateway is off)."""
-        return self._gateway.pool.state if self.running else "stopped"
+        """All engines summed up: "stopped", "starting" or "running"."""
+        return self.pool.state
 
     def engines(self) -> list[dict]:
-        """The running engines (pool.snapshot rows), or [] while off. Reads
-        each child's memory: call it off the main thread."""
-        rows = self._gateway.pool.snapshot() if self.running else []
+        """The running engines (pool.snapshot rows), whatever the gateway's
+        state. Reads each child's memory: call it off the main thread."""
+        rows = self.pool.snapshot()
         self._engines = rows
         return rows
 
     def status_label(self) -> str:
         """The state word: off, idle, loading… or running ≈N GB (the
-        engines' memory as last read by engines())."""
-        if not self.running:
-            return "off"
+        engines' memory as last read by engines()). Engines run for Scribe
+        while the gateway is off, so they show then too."""
         state = self.engine_state
         if state == "starting":
             return "loading…"
         if state == "running":
             total = sum(row["memory_bytes"] for row in self._engines)
             return f"running ≈{total / 1024**3:.0f} GB" if total else "running"
-        return "idle"
+        return "idle" if self.running else "off"
 
     def pin_error(self, role: str) -> str | None:
         """Why `role`'s pinned model couldn't be kept loaded, while running."""
@@ -117,13 +126,10 @@ class ServerController:
         if self._gateway is None:
             from snoozy_scribe.server.gateway import Gateway
 
-            on_loading = self._on_model_loading
             self._gateway = Gateway(
+                self.pool,
                 on_change=lambda _state: callAfter(self._engine_changed),
                 dictate=self._dictate,
-                on_model_loading=(
-                    (lambda role, started: callAfter(on_loading, role, started)) if on_loading else None
-                ),
             )
         try:
             self._gateway.start()
@@ -133,10 +139,17 @@ class ServerController:
         self._changed()
 
     def stop(self) -> None:
-        """Stop the gateway and engine, removing server.json. Blocks; any thread."""
+        """Stop the gateway and every engine but Scribe's own, removing
+        server.json. Blocks; any thread."""
         if self._gateway is not None:
             self._gateway.stop()
         callAfter(self._changed)
+
+    def shutdown(self) -> None:
+        """At app quit: stop the gateway, then every engine. Blocks."""
+        if self._gateway is not None:
+            self._gateway.stop()
+        self.pool.shutdown()
 
     def set_enabled(self, enabled: bool) -> None:
         """Persist the choice and start or stop (stopping runs on a thread)."""
@@ -169,21 +182,16 @@ class ServerController:
     def unload(self) -> None:
         """Stop every engine not kept loaded (freeing its memory), on a
         thread; the next request for a model starts its engine again."""
-        if self._gateway is not None:
-            threading.Thread(target=self._gateway.pool.stop_unpinned, name="model-server-unload", daemon=True).start()
+        threading.Thread(target=self.pool.stop_unpinned, name="model-server-unload", daemon=True).start()
 
     def unload_model(self, model: str) -> None:
         """Stop `model`'s engine, on a thread."""
-        if self._gateway is not None:
-            threading.Thread(
-                target=self._gateway.pool.stop, args=(model,), name="model-server-unload", daemon=True
-            ).start()
+        threading.Thread(target=self.pool.stop, args=(model,), name="model-server-unload", daemon=True).start()
 
     def stop_model(self, model: str) -> None:
         """Stop `model`'s engine and wait for it (before deleting the model).
         Blocks; run it on a thread."""
-        if self._gateway is not None:
-            self._gateway.pool.stop(model)
+        self.pool.stop(model)
 
     def replace_model(self, old_model: str | None) -> None:
         """A role moved off `old_model` (or was turned off): stop that
@@ -195,8 +203,9 @@ class ServerController:
         gateway = self._gateway
 
         def work() -> None:
-            if old_model:
-                gateway.pool.stop(old_model)
+            # Scribe's own cleanup may still run on it (#196).
+            if old_model and old_model != self.pool.scribe_model:
+                self.pool.stop(old_model)
             gateway.pin_roles()
 
         threading.Thread(target=work, name="model-server-replace", daemon=True).start()
@@ -207,14 +216,17 @@ class ServerController:
         if self.running:
             threading.Thread(target=self._gateway.pin_roles, name="model-pin", daemon=True).start()
 
+    def _pool_changed(self, _state: str) -> None:
+        """The pool's on_change (any thread): server.json's pids, then the UI."""
+        gateway = self._gateway
+        if gateway is not None:
+            gateway.engines_changed()
+        callAfter(self._engine_changed)
+
     def _engine_changed(self) -> None:
-        if self.running:
+        def measure() -> None:
+            self.engines()
+            callAfter(self._changed)
 
-            def measure() -> None:
-                self.engines()
-                callAfter(self._changed)
-
-            threading.Thread(target=measure, name="model-server-size", daemon=True).start()
-        else:
-            self._engines = []
+        threading.Thread(target=measure, name="model-server-size", daemon=True).start()
         self._changed()

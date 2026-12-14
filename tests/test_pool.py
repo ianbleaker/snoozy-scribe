@@ -203,15 +203,6 @@ def test_loaded_engine_is_not_a_load_again(pool):
     assert pool.events == [("chat", True), ("chat", False)]
 
 
-def test_unexpected_exit_leaves_the_map_and_keeps_the_pin(pool):
-    pool.pin("a", "chat")
-    engine(pool, "a")._set_state("stopped")
-    assert "a" not in pool._engines
-    assert pool.pinned() == {"a": "chat"}
-    pool.acquire("a", None, CLIENT).release()
-    assert pool.snapshot()[0]["pinned"] is True
-
-
 def test_stop_forgets_the_pin(pool):
     pool.pin("a", "chat")
     pool.stop("a")
@@ -229,3 +220,150 @@ def test_pids_and_state(pool):
     assert pool.state == "stopped" and pool.pids() == []
     pool.acquire("a", None, CLIENT).release()
     assert pool.state == "running"
+
+
+# -- Scribe's own model (#196) -------------------------------------------
+
+
+@pytest.fixture
+def real_idle(pool, monkeypatch):
+    """The pool's real idle_timeout, with no role assigned anything."""
+    del pool.idle_timeout
+    monkeypatch.setattr(models, "assigned", lambda role: None)
+    monkeypatch.setattr(models, "idle_minutes", lambda: 10)
+    return pool
+
+
+def test_scribe_never_pins_and_survives_stop_unpinned(pool):
+    pool.keep_for_scribe("a", None)
+    assert pool.scribe_model == "a"
+    assert pool.owners("a") == [pool_module.SCRIBE_OWNER]
+    assert [w["json"]["model"] for w in engine(pool, "a").warms] == ["a"]
+    pool.stop_unpinned()
+    assert list(pool._engines) == ["a"]
+
+
+def test_scribe_minutes_idles_out(real_idle):
+    pool = real_idle
+    pool.keep_for_scribe("a", 300.0)
+    assert "a" not in pool._engines  # started on first use
+    pool.acquire("a", pool_module.SCRIBE_OWNER, SCRIBE).release()
+    eng = engine(pool, "a")
+    assert pool.idle_timeout("a") == 300.0
+    assert pool.idle_tick(now=eng.last_used + 299) == []
+    assert pool.idle_tick(now=eng.last_used + 300) == ["a"]
+
+
+def test_scribe_never_wins_the_idle_timeout(real_idle):
+    pool = real_idle
+    pool.keep_for_scribe("a", None)
+    assert pool.idle_timeout("a") is None
+
+
+def test_stop_all_but_scribe_leaves_only_scribe(pool):
+    pool.keep_for_scribe("a", 300.0)
+    pool.acquire("a", None, SCRIBE).release()
+    pool.pin("s", "chat")  # 1 GB each: nothing is evicted
+    pool.acquire("t", None, CLIENT).release()
+    pool.stop_all_but_scribe()
+    assert list(pool._engines) == ["a"]
+    assert pool.pinned() == {}
+
+
+def test_stop_all_but_scribe_drops_a_shared_role_pin(pool):
+    pool.pin("a", "chat")
+    pool.keep_for_scribe("a", None)
+    assert pool.owners("a") == ["chat", pool_module.SCRIBE_OWNER]
+    pool.stop_all_but_scribe()
+    assert list(pool._engines) == ["a"]
+    assert pool.owners("a") == [pool_module.SCRIBE_OWNER]
+
+
+def test_forgetting_scribe_stops_its_engine(pool):
+    pool.keep_for_scribe("a", None)
+    eng = engine(pool, "a")
+    pool.keep_for_scribe(None, None)
+    assert pool.scribe_model is None and "a" not in pool._engines
+    assert eng.stops == [False]
+
+
+def test_forgetting_scribe_keeps_a_role_pinned_engine(pool):
+    pool.pin("a", "chat")
+    pool.keep_for_scribe("a", None)
+    pool.keep_for_scribe(None, None)
+    assert list(pool._engines) == ["a"]
+    assert pool.owners("a") == ["chat"]
+
+
+def test_role_unpin_keeps_the_scribe_pin(pool):
+    pool.keep_for_scribe("a", None)
+    pool.pin("a", "chat")
+    pool.unpin("a")
+    assert pool.owners("a") == [pool_module.SCRIBE_OWNER]
+
+
+def test_switching_scribe_model_stops_the_old_one(pool):
+    pool.keep_for_scribe("a", None)
+    pool.keep_for_scribe("b", None)
+    assert list(pool._engines) == ["b"] and pool.pinned() == {"b": pool_module.SCRIBE_OWNER}
+
+
+def test_scribe_never_to_minutes_unpins(pool):
+    pool.keep_for_scribe("a", None)
+    pool.keep_for_scribe("a", 300.0)
+    assert pool.pinned() == {} and list(pool._engines) == ["a"]
+
+
+# -- crash respawn (#196) ------------------------------------------------
+
+
+def test_respawn_window_edges():
+    assert pool_module.respawn_allowed([], 1000.0)
+    assert pool_module.respawn_allowed([900.0, 950.0], 1000.0)
+    assert not pool_module.respawn_allowed([800.0, 900.0, 950.0], 1000.0)
+    # exactly 300 s ago is outside the window
+    assert pool_module.respawn_allowed([700.0, 900.0, 950.0], 1000.0)
+    assert not pool_module.respawn_allowed([700.1, 900.0, 950.0], 1000.0)
+
+
+def crash(pool, model):
+    """Report the pinned engine stopped on its own, then wait for its restart."""
+    old = engine(pool, model)
+    threads = set(threading.enumerate())
+    old._set_state("stopped")
+    for thread in set(threading.enumerate()) - threads:
+        thread.join(2)
+    return old
+
+
+def test_crashed_pinned_engine_is_repinned(pool):
+    pool.pin("a", "chat")
+    old = crash(pool, "a")
+    assert engine(pool, "a") is not old and engine(pool, "a").running
+    assert pool.snapshot()[0]["pinned"] is True
+
+
+def test_fourth_crash_in_the_window_is_not_repinned(pool):
+    pool.keep_for_scribe("a", None)
+    for _ in range(3):
+        crash(pool, "a")
+        assert "a" in pool._engines
+    crash(pool, "a")
+    assert "a" not in pool._engines
+    assert pool.owners("a") == [pool_module.SCRIBE_OWNER]
+    pool.acquire("a", None, SCRIBE).release()  # its next request re-pins it
+    assert pool.snapshot()[0]["pinned"] is True
+
+
+def test_failed_start_is_not_respawned(pool):
+    pool.pin("a", "chat")
+    pool.stop("a")
+    FakeEngine.fail_start.add("a")
+    pool.keep_for_scribe("a", None)  # logged, not raised
+    assert "a" not in pool._engines
+
+
+def test_snapshot_marks_the_scribe_engine(pool):
+    pool.keep_for_scribe("a", None)
+    pool.acquire("b", None, CLIENT).release()
+    assert {row["model"]: row["scribe"] for row in pool.snapshot()} == {"a": True, "b": False}

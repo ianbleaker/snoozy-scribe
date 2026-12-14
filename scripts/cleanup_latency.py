@@ -1,6 +1,7 @@
 """Dev-only latency check for dictation cleanup (not shipped in the app).
 
-Loads the default cleanup model, warms it up, then cleans 12 fixed
+Starts the default cleanup model in its own engine child (a private pool,
+stopped on exit, #196), warms it up, then cleans 12 fixed
 dictation-length sentences (6 distinct, each twice), once without vocabulary
 terms and once with the merged terms of the named vocabularies:
 
@@ -58,18 +59,18 @@ def main() -> None:
     args = parser.parse_args()
 
     terms = list(merge_vocabularies([parse_vocabulary(vocabulary_path(name)) for name in args.vocab]))
-    cleaner = Cleaner(resolve_model_path(DEFAULT_CLEANUP_MODEL))
-    cleaner.warm_up()
-
+    resolve_model_path(DEFAULT_CLEANUP_MODEL)
     outputs: list[str] = []
-    for label, run_terms in (("no vocabulary", []), (f"{len(terms)} terms", terms)):
-        times, cached, texts = run(cleaner, run_terms)
-        outputs += texts
-        print(
-            f"{label}: median {statistics.median(times[1:]) * 1000:.0f} ms, "
-            f"median cached_tokens {median_or_none(cached[1:])}",
-            flush=True,
-        )
+    with Cleaner.standalone(DEFAULT_CLEANUP_MODEL) as cleaner:
+        cleaner.warm_up()
+        for label, run_terms in (("no vocabulary", []), (f"{len(terms)} terms", terms)):
+            times, cached, texts = run(cleaner, run_terms)
+            outputs += texts
+            print(
+                f"{label}: median {statistics.median(times[1:]) * 1000:.0f} ms, "
+                f"median cached_tokens {median_or_none(cached[1:])}",
+                flush=True,
+            )
     args.out.write_text("\n".join(outputs) + "\n")
     print(f"outputs written to {args.out}")
 

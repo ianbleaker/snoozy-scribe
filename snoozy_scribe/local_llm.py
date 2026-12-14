@@ -1,23 +1,36 @@
-"""The local mlx-lm instruct model shared by dictation and transcript cleanup.
+"""The local instruct model shared by dictation and transcript cleanup.
 
-Holds only the model-agnostic parts: loading, greedy generation, the word
-similarity both guards use, and reading prompts (the user's override in
+The model runs in an engine child from the model server's pool (#196): one
+LLM stack (mlx-vlm) and one owner of model memory. `LocalLLM` is a
+chat-completions client to that engine. It reaches the engine through
+`Pool.acquire` and posts to the engine itself, never through the gateway, so
+the gateway's auth, origin guard and sampling defaults don't apply. The
+engine caches prompt prefixes (#170), so a call sharing an earlier prompt's
+start (the same system prompt, say) only computes the part that differs.
+
+This module also holds the model-agnostic parts both cleanups use: the word
+similarity their guards use and reading prompts (the user's override in
 settings/prompts/ under the Application Support folder, else the built-in
-default in snoozy_scribe/defaults/prompts/). Each model instance caches the
-KV state of its last prompt, so a call sharing that prompt's start (the same
-system prompt, say) only computes the part that differs.
+default in snoozy_scribe/defaults/prompts/).
 """
 
 from __future__ import annotations
 
+import contextlib
 import difflib
 import logging
 import re
+from collections.abc import Iterator
 from pathlib import Path
+
+import httpx
 
 from snoozy_scribe import paths
 
 DEFAULT_CLEANUP_MODEL = "mlx-community/Qwen3-4B-Instruct-2507-4bit"
+
+# Covers a cold engine start plus the model load.
+REQUEST_TIMEOUT = 60.0
 
 _THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL)
 _WORD = re.compile(r"[\w']+")
@@ -35,6 +48,13 @@ def _words(text: str) -> list[str]:
 def word_similarity(a: str, b: str) -> float:
     """Similarity (0-1) of the two texts' word sequences, ignoring case and punctuation."""
     return difflib.SequenceMatcher(None, _words(a), _words(b), autojunk=False).ratio()
+
+
+def max_tokens_for(text: str) -> int:
+    """A reply cap for a light edit of `text`: about twice its tokens (at ~4
+    characters a token) plus slack. It only stops a runaway reply; the
+    guards catch drift."""
+    return len(text) // 2 + 64
 
 
 def _is_override(path: Path) -> bool:
@@ -65,80 +85,87 @@ def prompt_source(name: str) -> str:
     return f"built-in {name}.md"
 
 
+def stats_from_reply(reply: dict) -> dict:
+    """The serving-stats figures (#168) of an mlx_vlm chat reply. A figure
+    the reply lacks is None, never 0."""
+    usage = reply.get("usage") or {}
+    details = usage.get("prompt_tokens_details") or {}
+    timings = reply.get("timings") or {}
+    return {
+        "prompt_tokens": usage.get("prompt_tokens"),
+        "cached_tokens": details.get("cached_tokens"),
+        "generation_tokens": usage.get("completion_tokens"),
+        "prompt_tps": timings.get("prompt_per_second"),
+        "generation_tps": timings.get("predicted_per_second"),
+    }
+
+
 class LocalLLM:
-    """Holds an mlx-lm model in memory, plus the KV cache of its last prompt
-    (one entry, freed with the instance). Not thread-safe: run all calls
-    (like all MLX work) on one thread."""
+    """Greedy chat completions from `model` (a repo id or local path) on an
+    engine in `pool`. Thread-safe. `transport` replaces httpx's (tests)."""
 
-    def __init__(self, model_dir: Path) -> None:
-        import mlx_lm
-        from mlx_lm.models import cache as cache_module
-
-        self._mlx_lm = mlx_lm
-        self._cache_module = cache_module
-        self.model_dir = Path(model_dir)
-        self.model, self.tokenizer = mlx_lm.load(str(model_dir))
-        # One entry: a model's KV cache for a ~600-token prompt is ~100 MB.
-        # Keyed by prompt tokens, so a changed prompt, vocabulary or app
-        # context just shortens the shared prefix: nothing to invalidate.
-        self._prompt_cache = cache_module.LRUPromptCache(max_size=1)
-        self._logged_no_cache = False
+    def __init__(
+        self,
+        pool,
+        model: str,
+        transport: httpx.BaseTransport | None = None,
+        timeout: float = REQUEST_TIMEOUT,
+    ) -> None:
+        self.pool = pool
+        self.model = model
+        self._client = httpx.Client(transport=transport, timeout=timeout)
         # The last generate()'s counts and speeds (serving stats, #168), or None.
         self.last_stats: dict | None = None
 
+    @classmethod
+    @contextlib.contextmanager
+    def standalone(cls, model: str, **kwargs) -> Iterator[LocalLLM]:
+        """A client on a private pool with no gateway, for callers outside
+        the app (the CLI tools); its engine stops on exit."""
+        from snoozy_scribe.server.pool import Pool
+
+        pool = Pool()
+        llm = cls(pool, model, **kwargs)
+        try:
+            yield llm
+        finally:
+            llm.close()
+            pool.shutdown()
+
+    def close(self) -> None:
+        self._client.close()
+
     def generate(self, messages: list[dict], max_tokens: int) -> str:
-        cache_module = self._cache_module
-        prompt = self.tokenizer.apply_chat_template(
-            messages,
-            add_generation_prompt=True,
-            tokenize=False,
+        """The reply to `messages`, with any think block stripped. Raises
+        PoolError, EngineStartError or httpx.HTTPError (a non-2xx reply
+        included)."""
+        from snoozy_scribe.server.pool import SCRIBE, SCRIBE_OWNER
+
+        body = {
+            "model": self.model,
+            "messages": messages,
+            "max_tokens": max_tokens,
+            "temperature": 0,
             # Qwen3-style templates think by default; others ignore this.
-            enable_thinking=False,
-        )
-        # Encoded the way stream_generate encodes a string, since the cache is
-        # keyed by tokens.
-        bos = self.tokenizer.bos_token
-        tokens = self.tokenizer.encode(prompt, add_special_tokens=bos is None or not prompt.startswith(bos))
-        key = str(self.model_dir)
-        cache, rest = self._prompt_cache.fetch_nearest_cache(key, tokens)
-        if cache is not None and not rest:
-            # An exact repeat: stream_generate needs at least one token to feed.
-            if cache_module.can_trim_prompt_cache(cache):
-                cache_module.trim_prompt_cache(cache, 1)
-                rest = tokens[-1:]
-            else:
-                cache = None
-        if cache is None:
-            cache = cache_module.make_prompt_cache(self.model)
-            rest = tokens
-        # No sampler means greedy decoding (temperature 0). The same loop as
-        # mlx_lm.generate, keeping the last response's figures.
+            "enable_thinking": False,
+            "stream": False,
+        }
         self.last_stats = None
-        text = ""
-        response = None
-        for response in self._mlx_lm.stream_generate(
-            self.model, self.tokenizer, rest, max_tokens=max_tokens, prompt_cache=cache
-        ):
-            text += response.text
-        if cache_module.can_trim_prompt_cache(cache):
-            # Keep the prompt only: no caller continues from the reply, and
-            # this keeps the stored key and the cache's length equal.
-            excess = cache[0].offset - len(tokens)
-            if excess > 0:
-                cache_module.trim_prompt_cache(cache, excess)
-            self._prompt_cache.insert_cache(key, tokens, cache)
-        elif not self._logged_no_cache:
-            self._logged_no_cache = True
-            log.info("prompt caching is off for %s: its cache can't be trimmed", self.model_dir.name)
-        if response is not None:
-            self.last_stats = {
-                # The whole prompt; prompt_tps covers only the computed part.
-                "prompt_tokens": len(tokens),
-                "cached_tokens": len(tokens) - len(rest),
-                "generation_tokens": response.generation_tokens,
-                "prompt_tps": response.prompt_tps,
-                "generation_tps": response.generation_tps,
-            }
+        lease = self.pool.acquire(self.model, SCRIBE_OWNER, SCRIBE)
+        try:
+            try:
+                response = self._client.post(f"{lease.base_url}/v1/chat/completions", json=body)
+            except httpx.HTTPError:
+                lease.load_done(False)
+                raise
+            lease.load_done(response.status_code < 400)
+            response.raise_for_status()
+            reply = response.json()
+        finally:
+            lease.release()
+        self.last_stats = stats_from_reply(reply)
+        choices = reply.get("choices") or [{}]
+        text = (choices[0].get("message") or {}).get("content") or ""
         return _THINK_BLOCK.sub("", text).strip()
 
     def warm_up(self) -> None:

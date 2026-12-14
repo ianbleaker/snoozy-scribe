@@ -8,6 +8,7 @@ model server) is downloaded into the shared Hugging Face hub cache named by
 
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import threading
@@ -18,6 +19,8 @@ from snoozy_scribe import paths
 from snoozy_scribe.config import setting
 from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
 from snoozy_scribe.settings_store import effective_config_or_empty
+
+log = logging.getLogger(__name__)
 
 # Headroom over the summed repo file sizes for the disk-space check.
 DISK_MARGIN = 1.10
@@ -55,6 +58,20 @@ def dictation_models(config: dict) -> tuple[str, str | None]:
     if not setting(config, "cleanup", "dictation"):
         return whisper, None
     return whisper, dictation.get("cleanup_model") or DEFAULT_CLEANUP_MODEL
+
+
+def dictation_idle_seconds(value, default_minutes: float = 15) -> float | None:
+    """A dictation idle setting (`idle_minutes`, `cleanup_idle_minutes`) in
+    seconds: positive minutes, or None for "never". Anything else is
+    `default_minutes`, with a warning."""
+    from snoozy_scribe.server.models import NEVER
+
+    if value == NEVER:
+        return None
+    if not isinstance(value, bool) and isinstance(value, (int, float)) and 0 < value < float("inf"):
+        return 60 * float(value)
+    log.warning("dictation idle setting %r isn't minutes or %r; using %g minutes", value, NEVER, default_minutes)
+    return 60 * float(default_minutes)
 
 
 def cache_dir() -> tuple[Path, str]:

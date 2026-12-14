@@ -180,3 +180,30 @@ def test_other_strings_still_rejected(server, caplog):
     assert "ignoring role_idle_minutes.chat 'pin'" in caplog.text
     with pytest.raises(ValueError):
         server_models.set_role_idle_minutes("chat", "Pinned")
+
+
+# -- dictation idle settings (#196) ---------------------------------------
+
+import pytest  # noqa: E402
+
+from snoozy_scribe.config import DEFAULTS  # noqa: E402
+from snoozy_scribe.models import dictation_idle_seconds  # noqa: E402
+
+
+def test_idle_minutes_become_seconds():
+    assert dictation_idle_seconds(15) == 900.0
+    assert dictation_idle_seconds(1.5) == 90.0
+
+
+def test_idle_never_is_none():
+    assert dictation_idle_seconds("never") is None
+
+
+@pytest.mark.parametrize("value", [0, -5, "15", "forever", None, True, float("inf")])
+def test_idle_junk_is_the_default(value, caplog):
+    assert dictation_idle_seconds(value, default_minutes=30) == 1800.0
+    assert "isn't minutes" in caplog.text
+
+
+def test_cleanup_idle_defaults_to_15_minutes():
+    assert DEFAULTS["dictation"]["cleanup_idle_minutes"] == 15

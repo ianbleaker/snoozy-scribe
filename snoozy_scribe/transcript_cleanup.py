@@ -17,7 +17,7 @@ import tqdm
 import yaml
 
 from snoozy_scribe.config import DEFAULTS
-from snoozy_scribe.local_llm import LocalLLM, _words, load_prompt, prompt_source, word_similarity
+from snoozy_scribe.local_llm import LocalLLM, _words, load_prompt, max_tokens_for, prompt_source, word_similarity
 from snoozy_scribe.transcript_format import (
     BLEED_PREFIX_RE,
     CHANGES_SUFFIX,
@@ -186,8 +186,7 @@ def clean_transcript(
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_message},
         ]
-        max_tokens = 2 * len(llm.tokenizer.encode(user_message)) + 64
-        reply = parse_reply(llm.generate(messages, max_tokens))
+        reply = parse_reply(llm.generate(messages, max_tokens_for(user_message)))
         results = apply_reply(items, reply, min_similarity, max_drop_words, stats)
         for (index, match, prefix, text), new in zip(chunk, results):
             original_line = body[index]
