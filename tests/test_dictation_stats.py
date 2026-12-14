@@ -29,12 +29,12 @@ class StubCleaner:
 def store(tmp_path, monkeypatch):
     store = StatsStore(tmp_path / "requests.jsonl")
     monkeypatch.setattr(stats, "store", lambda: store)
-    monkeypatch.setattr(pipeline, "transcribe_clip", lambda audio, vocabs, settings: "hello there")
+    monkeypatch.setattr(pipeline, "transcribe_clip", lambda audio, vocabs, settings, speech: "hello there")
     return store
 
 
 SETTINGS = pipeline.PipelineSettings(
-    whisper_model_dir="/cache/models--mlx-community--whisper-large-v3-turbo/snapshots/abc",
+    speech_model="mlx-community/whisper-large-v3-turbo-asr-fp16",
     language=None,
     hallucination_patterns=[],
     inline_fillers={},
@@ -44,14 +44,18 @@ SETTINGS = pipeline.PipelineSettings(
 )
 
 
+# transcribe_clip is stubbed, so the client is never called.
+SPEECH = object()
+
+
 def test_records_stt_and_cleanup(store):
     audio = np.zeros(32000, dtype=np.float32)
-    result = pipeline.transcribe_and_clean(audio, [], SETTINGS, StubCleaner(), client="Scribe dictation", remote=False)
+    result = pipeline.transcribe_and_clean(audio, [], SETTINGS, SPEECH, StubCleaner(), client="Scribe dictation", remote=False)
     assert result == ("hello there", "Hello there.", False)
     stt, cleanup = store.load()
     assert (stt["role"], stt["model"], stt["audio_s"], stt["client"]) == (
         "stt",
-        "mlx-community/whisper-large-v3-turbo",
+        "mlx-community/whisper-large-v3-turbo-asr-fp16",
         2.0,
         "Scribe dictation",
     )
@@ -63,12 +67,12 @@ def test_records_stt_and_cleanup(store):
 
 
 def test_no_client_no_records(store):
-    pipeline.transcribe_and_clean(np.zeros(16000, dtype=np.float32), [], SETTINGS, StubCleaner())
+    pipeline.transcribe_and_clean(np.zeros(16000, dtype=np.float32), [], SETTINGS, SPEECH, StubCleaner())
     assert store.load() == []
 
 
 def test_no_cleanup_record_without_cleaner(store):
-    pipeline.transcribe_and_clean(np.zeros(16000, dtype=np.float32), [], SETTINGS, None, client="x")
+    pipeline.transcribe_and_clean(np.zeros(16000, dtype=np.float32), [], SETTINGS, SPEECH, None, client="x")
     assert [r["role"] for r in store.load()] == ["stt"]
 
 
@@ -83,6 +87,7 @@ def test_unavailable_cleanup_yields_raw_and_no_cleanup_record(store):
         np.zeros(16000, dtype=np.float32),
         [],
         SETTINGS,
+        SPEECH,
         DownCleaner(),
         client="x",
         on_cleanup_unavailable=lambda: calls.append(1),
