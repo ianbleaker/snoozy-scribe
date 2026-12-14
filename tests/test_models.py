@@ -1,7 +1,8 @@
-"""models.dictation_models: which Whisper and cleanup repos dictation loads."""
+"""models.dictation_models: which speech and cleanup repos dictation loads."""
 
 from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
-from snoozy_scribe.models import DEFAULT_WHISPER_MODEL, WHISPER_CHOICES, dictation_models
+from snoozy_scribe.models import DEFAULT_WHISPER_MODEL, WHISPER_CHOICES, dictation_models, dictation_speech_choices
+from snoozy_scribe.server.models import default_model
 
 
 def test_default_whisper_is_a_choice():
@@ -13,12 +14,30 @@ def test_section_override_wins():
     assert dictation_models(config)[0] == "section/model"
 
 
-def test_top_level_fallback():
-    assert dictation_models({"whisper_model": "top/model", "dictation": {}})[0] == "top/model"
+def test_top_level_whisper_model_is_ignored():
+    """Transcription's mlx-whisper repo isn't one the engine can load (#204)."""
+    assert dictation_models({"whisper_model": "top/model", "dictation": {}})[0] == default_model("stt")
 
 
 def test_defaults_when_unset():
-    assert dictation_models({}) == (DEFAULT_WHISPER_MODEL, DEFAULT_CLEANUP_MODEL)
+    assert dictation_models({}) == (default_model("stt"), DEFAULT_CLEANUP_MODEL)
+
+
+def test_speech_choices_are_model_servers_stt_list(monkeypatch):
+    from types import SimpleNamespace
+
+    from snoozy_scribe.server import models as server_models
+
+    monkeypatch.setattr(server_models, "cached_repos", lambda: [SimpleNamespace(repo_id="org/a")])
+    seen = []
+
+    def role_choices(role, repos):
+        seen.append((role, repos))
+        return ["org/default", "org/a"]
+
+    monkeypatch.setattr(server_models, "role_choices", role_choices)
+    assert dictation_speech_choices() == ["org/default", "org/a"]
+    assert seen == [("stt", ["org/a"])]
 
 
 def test_cleanup_off_gives_none():

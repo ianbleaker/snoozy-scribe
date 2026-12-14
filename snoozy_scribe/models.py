@@ -47,17 +47,28 @@ def transcription_model(config: dict) -> str:
 
 
 def dictation_models(config: dict) -> tuple[str, str | None]:
-    """Dictation's (Whisper repo, cleanup repo or None when cleanup is off).
+    """Dictation's (speech repo, cleanup repo or None when cleanup is off).
 
-    Whisper: `dictation.whisper_model`, else `whisper_model`, else
-    DEFAULT_WHISPER_MODEL. Cleanup: `dictation.cleanup_model`, else
-    local_llm's default.
+    Speech: `dictation.whisper_model`, else the model server's stt default
+    (an engine-loadable repo, #204; the top-level `whisper_model` is
+    Transcription's mlx-whisper layout, so it isn't inherited). Cleanup:
+    `dictation.cleanup_model`, else local_llm's default.
     """
+    from snoozy_scribe.server.models import default_model
+
     dictation = config.get("dictation") if isinstance(config.get("dictation"), dict) else {}
-    whisper = dictation.get("whisper_model") or transcription_model(config)
+    speech = dictation.get("whisper_model") or default_model("stt")
     if not setting(config, "cleanup", "dictation"):
-        return whisper, None
-    return whisper, dictation.get("cleanup_model") or DEFAULT_CLEANUP_MODEL
+        return speech, None
+    return speech, dictation.get("cleanup_model") or DEFAULT_CLEANUP_MODEL
+
+
+def dictation_speech_choices() -> list[str]:
+    """The speech models dictation can use: Model Server's speech-to-text
+    list (its default, cached engine-loadable repos, the user's added ids)."""
+    from snoozy_scribe.server import models as server_models
+
+    return server_models.role_choices("stt", [r.repo_id for r in server_models.cached_repos()])
 
 
 def dictation_idle_seconds(value, default_minutes: float = 15) -> float | None:
