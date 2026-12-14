@@ -192,7 +192,7 @@ def transcribe_and_clean(
             client,
             remote,
             "cleanup",
-            stats.model_label(getattr(cleaner, "model_dir", "cleanup")),
+            stats.model_label(getattr(cleaner, "model", "cleanup")),
             started,
             prompt_tokens=figures.get("prompt_tokens"),
             cached_tokens=figures.get("cached_tokens"),

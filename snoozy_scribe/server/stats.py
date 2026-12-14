@@ -380,8 +380,11 @@ def usage_figures(usage: dict | None, timings: dict | None) -> dict:
 
 
 def model_label(path) -> str:
-    """A model's name for a record: the Hub repo id of a hub-cache snapshot
-    path (`models--org--name`), else the folder name."""
+    """A model's name for a record: a Hub repo id as is, the repo id of a
+    hub-cache snapshot path (`models--org--name`), else the folder name."""
+    text = str(path)
+    if text.count("/") == 1 and not text.startswith(("/", "~", ".")) and not Path(text).expanduser().exists():
+        return text
     parts = Path(path).parts
     for part in parts:
         if part.startswith("models--"):

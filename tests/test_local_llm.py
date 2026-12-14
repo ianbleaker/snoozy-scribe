@@ -1,126 +1,135 @@
-"""LocalLLM's prompt-prefix cache, with mlx-lm's model, tokenizer and generation faked."""
+"""LocalLLM as a chat-completions client to a pool engine (#196), with a fake
+pool and httpx.MockTransport (no engine child): the request it sends, the
+stats mapping, think stripping, the lease's load and release, and the
+max-tokens estimate."""
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-
-import mlx_lm
+import httpx
 import pytest
-from mlx_lm.models import cache as cache_module
 
-from snoozy_scribe.local_llm import LocalLLM
+from snoozy_scribe import local_llm
+from snoozy_scribe.local_llm import LocalLLM, max_tokens_for, stats_from_reply
+from snoozy_scribe.server.pool import SCRIBE, SCRIBE_OWNER
 
-REPLY_TOKENS = 3
-
-
-class FakeTokenizer:
-    bos_token = None
-
-    def apply_chat_template(self, messages, **kwargs):
-        return "".join(m["content"] for m in messages)
-
-    def encode(self, text, add_special_tokens=True):
-        return [ord(c) for c in text]
+REPLY = {
+    "choices": [{"message": {"role": "assistant", "content": "Hello there."}}],
+    "usage": {"prompt_tokens": 120, "completion_tokens": 8, "prompt_tokens_details": {"cached_tokens": 100}},
+    "timings": {"prompt_per_second": 900.0, "predicted_per_second": 80.0},
+}
 
 
-class FakeLayerCache:
-    def __init__(self, trimmable: bool) -> None:
-        self.offset = 0
-        self.trimmable = trimmable
-        self.nbytes = 1
-        self.state = None
+class FakeLease:
+    base_url = "http://engine.test"
 
-    def is_trimmable(self) -> bool:
-        return self.trimmable
+    def __init__(self):
+        self.loads = []
+        self.released = 0
 
-    def trim(self, n: int) -> int:
-        n = min(n, self.offset)
-        self.offset -= n
-        return n
+    def load_done(self, ok):
+        self.loads.append(ok)
+
+    def release(self):
+        self.released += 1
+
+
+class FakePool:
+    def __init__(self):
+        self.acquired = []
+        self.leases = []
+
+    def acquire(self, model, role, priority):
+        self.acquired.append((model, role, priority))
+        lease = FakeLease()
+        self.leases.append(lease)
+        return lease
 
 
 @pytest.fixture
-def make_llm(monkeypatch, tmp_path):
-    def make(trimmable: bool = True):
-        fed: list[list[int]] = []
+def make_llm():
+    def make(reply=REPLY, status=200):
+        sent = []
 
-        def fake_stream_generate(model, tokenizer, prompt, max_tokens, prompt_cache):
-            fed.append(list(prompt))
-            for layer in prompt_cache:
-                layer.offset += len(prompt)
-            for i in range(1, REPLY_TOKENS + 1):
-                for layer in prompt_cache:
-                    layer.offset += 1
-                yield SimpleNamespace(
-                    text="x",
-                    token=i,
-                    prompt_tokens=len(prompt),
-                    generation_tokens=i,
-                    prompt_tps=100.0,
-                    generation_tps=10.0,
-                )
+        def handler(request: httpx.Request) -> httpx.Response:
+            sent.append(request)
+            return httpx.Response(status, json=reply)
 
-        monkeypatch.setattr(mlx_lm, "load", lambda path: (object(), FakeTokenizer()))
-        monkeypatch.setattr(mlx_lm, "stream_generate", fake_stream_generate)
-        monkeypatch.setattr(
-            cache_module, "make_prompt_cache", lambda model: [FakeLayerCache(trimmable) for _ in range(2)]
-        )
-        llm = LocalLLM(tmp_path)
-        return llm, fed
+        pool = FakePool()
+        llm = LocalLLM(pool, "org/model", transport=httpx.MockTransport(handler))
+        return llm, pool, sent
 
     return make
 
 
-def stored_offsets(llm: LocalLLM, prompt: str) -> list[int]:
-    """The offsets of the cache stored under exactly `prompt`'s tokens."""
-    cache, rest = llm._prompt_cache.fetch_nearest_cache(str(llm.model_dir), [ord(c) for c in prompt])
-    assert cache is not None and rest == []
-    return [layer.offset for layer in cache]
+def test_posts_a_greedy_non_thinking_request(make_llm):
+    llm, pool, sent = make_llm()
+    messages = [{"role": "user", "content": "hi"}]
+    assert llm.generate(messages, max_tokens=40) == "Hello there."
+    assert pool.acquired == [("org/model", SCRIBE_OWNER, SCRIBE)]
+    request = sent[0]
+    assert str(request.url) == "http://engine.test/v1/chat/completions"
+    body = httpx.Response(200, content=request.content).json()
+    assert body == {
+        "model": "org/model",
+        "messages": messages,
+        "max_tokens": 40,
+        "temperature": 0,
+        "enable_thinking": False,
+        "stream": False,
+    }
+    assert pool.leases[0].loads == [True] and pool.leases[0].released == 1
 
 
-def messages(user: str) -> list[dict]:
-    return [{"role": "system", "content": "SYSTEM PROMPT "}, {"role": "user", "content": user}]
+def test_stats_map_from_the_reply(make_llm):
+    llm, _, _ = make_llm()
+    llm.generate([{"role": "user", "content": "hi"}], max_tokens=4)
+    assert llm.last_stats == {
+        "prompt_tokens": 120,
+        "cached_tokens": 100,
+        "generation_tokens": 8,
+        "prompt_tps": 900.0,
+        "generation_tps": 80.0,
+    }
 
 
-def test_first_call_feeds_every_token(make_llm):
-    llm, fed = make_llm()
-    llm.generate(messages("hello"), max_tokens=8)
-    assert fed[0] == [ord(c) for c in "SYSTEM PROMPT hello"]
-    assert llm.last_stats["prompt_tokens"] == len("SYSTEM PROMPT hello")
-    assert llm.last_stats["cached_tokens"] == 0
+def test_missing_figures_are_none():
+    reply = {"choices": REPLY["choices"], "usage": {"prompt_tokens": 5, "completion_tokens": 1}}
+    assert stats_from_reply(reply) == {
+        "prompt_tokens": 5,
+        "cached_tokens": None,
+        "generation_tokens": 1,
+        "prompt_tps": None,
+        "generation_tps": None,
+    }
+    assert stats_from_reply({})["prompt_tokens"] is None
 
 
-def test_shared_prefix_feeds_only_the_tail(make_llm):
-    llm, fed = make_llm()
-    llm.generate(messages("hello"), max_tokens=8)
-    llm.generate(messages("help me"), max_tokens=8)
-    shared = len("SYSTEM PROMPT hel")
-    assert fed[1] == [ord(c) for c in "p me"]
-    assert llm.last_stats["cached_tokens"] == shared
-    assert llm.last_stats["prompt_tokens"] == len("SYSTEM PROMPT help me")
+def test_think_block_is_stripped(make_llm):
+    reply = {"choices": [{"message": {"content": "<think>hmm\nok</think>\n Cleaned."}}]}
+    llm, _, _ = make_llm(reply=reply)
+    assert llm.generate([{"role": "user", "content": "x"}], max_tokens=4) == "Cleaned."
 
 
-def test_exact_repeat_feeds_one_token(make_llm):
-    llm, fed = make_llm()
-    llm.generate(messages("hello"), max_tokens=8)
-    llm.generate(messages("hello"), max_tokens=8)
-    assert fed[1] == [ord("o")]
-    assert llm.last_stats["cached_tokens"] == len("SYSTEM PROMPT hello") - 1
+def test_error_reply_raises_and_releases(make_llm):
+    llm, pool, _ = make_llm(reply={"error": "nope"}, status=500)
+    with pytest.raises(httpx.HTTPStatusError):
+        llm.generate([{"role": "user", "content": "x"}], max_tokens=4)
+    assert pool.leases[0].loads == [False] and pool.leases[0].released == 1
+    assert llm.last_stats is None
 
 
-def test_stored_cache_holds_the_prompt_only(make_llm):
-    llm, _ = make_llm()
-    for user in ("hello", "help me", "help me"):
-        llm.generate(messages(user), max_tokens=8)
-        prompt = "SYSTEM PROMPT " + user
-        assert len(llm._prompt_cache) == 1
-        assert stored_offsets(llm, prompt) == [len(prompt), len(prompt)]
+def test_transport_error_releases(make_llm):
+    def handler(request):
+        raise httpx.ConnectError("refused")
+
+    pool = FakePool()
+    llm = LocalLLM(pool, "org/model", transport=httpx.MockTransport(handler))
+    with pytest.raises(httpx.HTTPError):
+        llm.generate([{"role": "user", "content": "x"}], max_tokens=4)
+    assert pool.leases[0].loads == [False] and pool.leases[0].released == 1
 
 
-def test_untrimmable_cache_is_never_stored(make_llm):
-    llm, fed = make_llm(trimmable=False)
-    llm.generate(messages("hello"), max_tokens=8)
-    llm.generate(messages("hello"), max_tokens=8)
-    assert len(llm._prompt_cache) == 0
-    assert fed[0] == fed[1] == [ord(c) for c in "SYSTEM PROMPT hello"]
-    assert llm.last_stats["cached_tokens"] == 0
+def test_max_tokens_for():
+    assert max_tokens_for("") == 64
+    assert max_tokens_for("a" * 100) == 114
+    assert local_llm.REQUEST_TIMEOUT == 60.0

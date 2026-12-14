@@ -10,7 +10,7 @@ from snoozy_scribe.server.stats import StatsStore
 
 
 class StubCleaner:
-    model_dir = "/cache/models--mlx-community--Qwen3-4B-Instruct-2507-4bit/snapshots/abc"
+    model = "mlx-community/Qwen3-4B-Instruct-2507-4bit"
     last_stats = None
 
     def clean(self, raw, terms, app_context=None):
