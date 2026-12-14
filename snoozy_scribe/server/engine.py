@@ -114,12 +114,13 @@ def silent_wav(seconds: float = 0.5) -> bytes:
     return buffer.getvalue()
 
 
-def warmup_request(role: str, repo: str, voices: list[str]) -> dict:
+def warmup_request(role: str, repo: str, voices: list[str], messages: list[dict] | None = None) -> dict:
     """The minimal request that loads `repo` for `role` (a pinned model):
     `method`, `path` and either `json` or `data` plus `files`. "cleanup"
-    (Scribe's own cleanup model, #196) warms like chat."""
+    (Scribe's own cleanup model, #196) warms like chat. `messages` replace
+    chat's "hi", so the engine caches their prefix (#201)."""
     if role in ("chat", "cleanup"):
-        body = {"model": repo, "messages": [{"role": "user", "content": "hi"}], "max_tokens": 1}
+        body = {"model": repo, "messages": messages or [{"role": "user", "content": "hi"}], "max_tokens": 1}
         return {"method": "POST", "path": "/v1/chat/completions", "json": body}
     if role == "stt":
         return {
@@ -372,10 +373,11 @@ class Engine:
 
     # -- warm-up ---------------------------------------------------------
 
-    def warm(self, role: str) -> bool:
+    def warm(self, role: str, messages: list[dict] | None = None) -> bool:
         """Start the engine if needed and load its model for `role` with one
-        minimal request, as a model load (toast). Returns whether it loaded;
-        a failure is logged. Raises EngineStartError if it can't start."""
+        minimal request (chat `messages`, if given), as a model load (toast).
+        Returns whether it loaded; a failure is logged. Raises
+        EngineStartError if it can't start."""
         base_url = self.ensure_running()
         if not self.begin_model_load(role):
             return True
@@ -383,7 +385,7 @@ class Engine:
         try:
             voices = models.voices(self.model) if role == "tts" else []
             log.info("model server: warming %s (%s)", role, self.model)
-            ok = self._send_warmup(base_url, warmup_request(role, self.model, voices))
+            ok = self._send_warmup(base_url, warmup_request(role, self.model, voices, messages))
         except Exception as e:
             log.warning("model server: warming %s (%s) failed: %s", role, self.model, e)
         finally:

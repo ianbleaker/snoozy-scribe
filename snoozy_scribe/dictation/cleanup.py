@@ -61,6 +61,13 @@ def build_user_message(raw: str, terms: list[str], app_context: str | None) -> s
     return "\n".join(lines)
 
 
+def warm_up_messages() -> list[dict]:
+    """What a cleanup warm-up sends: the system prompt every cleanup opens
+    with, so the engine caches its prefix and the first dictation skips it.
+    Also the pool's warm-up for a pinned or restarted cleanup engine (#201)."""
+    return [{"role": "system", "content": load_prompt("dictation-cleanup")}, {"role": "user", "content": "hi"}]
+
+
 class Cleaner(LocalLLM):
     """The dictation cleanup model, on a pool engine."""
 
@@ -76,10 +83,7 @@ class Cleaner(LocalLLM):
         and the first dictation skips it. A failure is logged: dictation
         still runs, pasting raw text."""
         try:
-            self._generate(
-                [{"role": "system", "content": load_prompt("dictation-cleanup")}, {"role": "user", "content": "hi"}],
-                max_tokens=1,
-            )
+            self._generate(warm_up_messages(), max_tokens=1)
         except CleanupUnavailable:
             pass
 
