@@ -1,5 +1,9 @@
-"""Theme and toast position (Settings › General) and pill colours
-(Settings › Dictation).
+"""Theme, toast position and the feather icon's colourways (Settings ›
+General › Appearance) and pill colours (Settings › Dictation).
+
+The icon has a colourway for light and one for dark (feather.COLOURWAYS,
+Native for both by default): the menu bar picks by its own appearance, an
+in-app mark by its window's.
 
 The toast position is one of four screen corners, top right by default;
 there are no centre positions, so a toast never covers the bottom-centre
@@ -21,6 +25,7 @@ from collections.abc import Callable
 import AppKit
 
 from snoozy_scribe.dictation.state import load_state, update_state
+from snoozy_scribe.feather import COLOURWAY_IDS, DEFAULT_COLOURWAY
 from snoozy_scribe.listeners import Listeners
 
 THEMES = ("system", "light", "dark")
@@ -33,6 +38,8 @@ DEFAULTS = {
     "transcribing_color": "sky",
     "message_glow": False,
     "message_glow_color": "accent",
+    "icon_light": DEFAULT_COLOURWAY,
+    "icon_dark": DEFAULT_COLOURWAY,
 }
 _FALLBACKS = {
     "pink": "systemPinkColor",
@@ -59,6 +66,8 @@ def _valid(key: str, value) -> bool:
         return value in TOAST_POSITIONS
     if key == "message_glow":
         return isinstance(value, bool)
+    if key in ("icon_light", "icon_dark"):
+        return value in COLOURWAY_IDS
     return value in COLOR_IDS
 
 
