@@ -271,3 +271,11 @@ def test_engine_cant_load_mlx_whisper_layout(monkeypatch):
     monkeypatch.setattr(models, "default_model", lambda role: "org/default")
     monkeypatch.setattr(models, "added", lambda role: [])
     assert models.role_choices("stt", ["org/mlx-whisper", "org/hf-whisper"]) == ["org/default", "org/hf-whisper"]
+
+
+def test_add_choice_appends_once_and_lists_it():
+    models.add_choice("stt", "org/a")
+    models.add_choice("stt", "org/b")
+    models.add_choice("stt", "org/a")
+    assert models.added("stt") == ["org/b", "org/a"]
+    assert models.added("chat") == []

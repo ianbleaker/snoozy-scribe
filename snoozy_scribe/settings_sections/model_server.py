@@ -148,10 +148,7 @@ class ModelServerSection:
             old = models.assigned(role)
 
             def change(saved):
-                added = saved.get("added") if isinstance(saved.get("added"), dict) else {}
-                repos = [r for r in added.get(role, []) if r != repo]
-                added[role] = [*repos, repo]
-                saved["added"] = added
+                models.add_to_choices(saved, role, repo)
                 assigned = saved.get("models") if isinstance(saved.get("models"), dict) else {}
                 assigned[role] = repo
                 saved["models"] = assigned

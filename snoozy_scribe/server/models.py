@@ -310,6 +310,19 @@ def added(role: str) -> list[str]:
     return [r for r in repos if isinstance(r, str) and r] if isinstance(repos, list) else []
 
 
+def add_to_choices(saved: dict, role: str, repo: str) -> None:
+    """Add `repo` to `role`'s "Other repo id…" ids in the server state
+    `saved` (moved to the end if it's there)."""
+    section = saved.get("added") if isinstance(saved.get("added"), dict) else {}
+    section[role] = [*(r for r in section.get(role, []) if r != repo), repo]
+    saved["added"] = section
+
+
+def add_choice(role: str, repo: str) -> None:
+    """Add `repo` to `role`'s choices, as Model Server's "Other repo id…" does."""
+    update_server_state(lambda saved: add_to_choices(saved, role, repo))
+
+
 def guess_role(repo: str) -> str | None:
     """The role a cached repo probably serves, from its cached config.json.
 
