@@ -756,10 +756,12 @@ class Pool:
 
     def snapshot(self) -> list[dict]:
         """The engines in the map, oldest first: model, roles (assigned),
+        scribe (Scribe's own cleanup model, #196; never sent to clients),
         state (starting, loading, running, idle), pinned, memory_bytes, pid."""
         with self._lock:
             entries = sorted(self._engines.values(), key=lambda e: e.order)
             pinned = dict(self._pinned)
+            scribe = self.scribe_model
         rows = []
         for entry in entries:
             engine = entry.engine
@@ -774,6 +776,7 @@ class Pool:
             rows.append({
                 "model": entry.model,
                 "roles": [role for role in models.ROLES if models.assigned(role) == entry.model],
+                "scribe": entry.model == scribe,
                 "state": state,
                 "pinned": entry.model in pinned,
                 "memory_bytes": entry.bytes(),

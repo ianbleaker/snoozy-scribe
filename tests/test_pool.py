@@ -361,3 +361,9 @@ def test_failed_start_is_not_respawned(pool):
     FakeEngine.fail_start.add("a")
     pool.keep_for_scribe("a", None)  # logged, not raised
     assert "a" not in pool._engines
+
+
+def test_snapshot_marks_the_scribe_engine(pool):
+    pool.keep_for_scribe("a", None)
+    pool.acquire("b", None, CLIENT).release()
+    assert {row["model"]: row["scribe"] for row in pool.snapshot()} == {"a": True, "b": False}
