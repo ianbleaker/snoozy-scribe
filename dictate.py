@@ -1036,7 +1036,6 @@ class DictateApp(rumps.App):
 
 def run_once(wav_path: str) -> None:
     """Run the dictation pipeline on a file with no UI, for testing."""
-    # pipeline imports whisper_stubs before mlx_whisper.
     from snoozy_scribe.dictation import pipeline
 
     paths.ensure_user_dirs()

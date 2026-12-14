@@ -3,16 +3,16 @@ regex filters and vocabulary."""
 
 from __future__ import annotations
 
+import ast
+import functools
+import importlib.util
 import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from snoozy_scribe import whisper_stubs  # noqa: F401  (must precede mlx_whisper)
-
 import numpy as np
-from mlx_whisper.tokenizer import LANGUAGES
 
 from snoozy_scribe import audio_decode, silero
 from snoozy_scribe.config import per_language, setting
@@ -76,13 +76,28 @@ def load_settings(config: dict) -> PipelineSettings:
     )
 
 
+@functools.cache
+def whisper_languages() -> frozenset[str]:
+    """Whisper's language codes: mlx_whisper's `tokenizer.LANGUAGES` keys,
+    read from its source so the app never imports mlx_whisper (and with it
+    MLX) now that Whisper runs on the engine (#204)."""
+    spec = importlib.util.find_spec("mlx_whisper")
+    if spec is None or not spec.submodule_search_locations:
+        raise RuntimeError("mlx_whisper isn't installed")
+    source = Path(next(iter(spec.submodule_search_locations)), "tokenizer.py").read_text()
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "LANGUAGES" for t in node.targets):
+            return frozenset(ast.literal_eval(node.value))
+    raise RuntimeError("mlx_whisper's tokenizer has no LANGUAGES")
+
+
 def with_language(settings: PipelineSettings, language: str) -> PipelineSettings:
     """`settings` with Whisper's language overridden: `auto` detects it per
     clip, otherwise a Whisper language code. Raises ValueError for an unknown
     code."""
     if language == "auto":
         return replace(settings, language=None)
-    if language not in LANGUAGES:
+    if language not in whisper_languages():
         raise ValueError(f"`language` must be `auto` or a Whisper language code such as `en` or `de`, not {language!r}.")
     return replace(settings, language=language)
 

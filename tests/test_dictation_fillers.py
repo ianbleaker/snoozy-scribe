@@ -90,3 +90,23 @@ def test_prompt_is_preamble_then_vocabulary(whisper):
     vocabs = [{"Snoozy": {"misheard_as": [], "fields": {}}, "Scribe": {"misheard_as": [], "fields": {}}}]
     _run(whisper, "en", "hello", vocabs=vocabs)
     assert whisper.prompt == f"{EN_PREAMBLE} Snoozy, Scribe"
+
+
+def test_whisper_languages_match_mlx_whisper():
+    from snoozy_scribe import whisper_stubs  # noqa: F401  (must precede mlx_whisper)
+    from mlx_whisper.tokenizer import LANGUAGES
+
+    assert pipeline.whisper_languages() == frozenset(LANGUAGES)
+
+
+def test_pipeline_does_not_import_mlx():
+    """Whisper runs on the engine (#204): the app process loads no MLX."""
+    import subprocess
+    import sys
+
+    code = "import sys, snoozy_scribe.dictation.pipeline as p; p.whisper_languages(); print(sorted(m for m in sys.modules if m.split('.')[0] in ('mlx', 'mlx_whisper')))"
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True, cwd=root).stdout
+    assert out.strip() == "[]"
