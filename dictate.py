@@ -41,6 +41,7 @@ from snoozy_scribe.dictation.vocab_state import VocabState
 from snoozy_scribe.server.controller import ServerController
 from snoozy_scribe.server.errors import AudioTooLong, BadAudio, BadLanguage, DictationUnavailable
 from snoozy_scribe.server.download import Downloader
+from snoozy_scribe.server.pool import SCRIBE_OWNER
 from snoozy_scribe.config import ConfigError, setting
 from snoozy_scribe.settings_store import effective_config
 from snoozy_scribe.vocabulary import (
@@ -308,6 +309,9 @@ class DictateApp(rumps.App):
         )
         self._server.add_listener(self._refresh_status_item)
         self._server.launch()
+        # Scribe's own cleanup engine runs in the server's pool whatever the
+        # Access setting (#196).
+        self._apply_cleanup_engine()
 
         # Preload the models on wake and screen unlock, when the user is about
         # to need them. Both centers hold observers weakly.
@@ -381,9 +385,12 @@ class DictateApp(rumps.App):
             notify(text)
 
     def _model_loading(self, kind: str, started: bool) -> None:
-        """A model of `kind` (a LOADING_TEXT key) started or finished loading.
-        Main thread. Shows a toast for the load, or one notification when
-        the overlay is off, if its Loading notices switch is on."""
+        """A model of `kind` (a LOADING_TEXT key, or the pool's cleanup owner)
+        started or finished loading. Main thread. Shows a toast for the load,
+        or one notification when the overlay is off, if its Loading notices
+        switch is on."""
+        if kind == SCRIBE_OWNER:
+            kind = "dictation"
         if started:
             if not setting(self._config, f"loading_{kind}", "notifications"):
                 return
@@ -606,7 +613,33 @@ class DictateApp(rumps.App):
 
     def _will_terminate(self) -> None:
         self._downloader.shutdown()
-        self._server.stop()
+        # The gateway, then every engine, Scribe's own included.
+        self._server.shutdown()
+
+    @staticmethod
+    def _cleanup_choice(config: dict) -> tuple:
+        """What decides Scribe's cleanup engine: (model or None, idle seconds or None)."""
+        from snoozy_scribe.models import dictation_models
+
+        return dictation_models(config)[1], cleanup_idle_seconds(config)
+
+    def _apply_cleanup_engine(self) -> None:
+        """Tell the pool which model cleanup runs on and how long it stays
+        loaded, on a thread (pinning on "Never" downloads and warms it)."""
+        model, idle = self._cleanup_choice(self._config)
+        pool = self._server.pool
+
+        def work() -> None:
+            try:
+                if model is not None and idle is None:
+                    from snoozy_scribe.models import resolve_model_path
+
+                    resolve_model_path(model)
+                pool.keep_for_scribe(model, idle)
+            except Exception:
+                log.exception("couldn't set up the cleanup engine")
+
+        threading.Thread(target=work, name="cleanup-engine", daemon=True).start()
 
     # --- control thread: mic on/off ----------------------------------------
 
@@ -712,6 +745,7 @@ class DictateApp(rumps.App):
             log.warning("settings: ignoring change, config unreadable: %s", e)
             return
         old_models = self._model_choices(self._config)
+        old_cleanup = self._cleanup_choice(self._config)
         self._config = config
         self._idle_seconds = 60 * float(setting(config, "idle_minutes", "dictation"))
         self._app_context = bool(setting(config, "app_context", "dictation"))
@@ -721,6 +755,8 @@ class DictateApp(rumps.App):
             self._rebuild_history()
         if self._model_choices(config) != old_models:
             self._clips.put((UNLOAD_ITEM, None, None))
+        if self._cleanup_choice(config) != old_cleanup:
+            self._apply_cleanup_engine()
 
     def _resting_status(self) -> str:
         return "ready" if self._models == "ready" else "idle"
@@ -900,6 +936,13 @@ def run_once(wav_path: str) -> None:
     print(f"RAW: {raw}")
     if cleaner is not None:
         print(f"CLEAN: {clean}" + ("  (fallback used)" if used_fallback else ""))
+
+
+def cleanup_idle_seconds(config: dict) -> float | None:
+    """`dictation.cleanup_idle_minutes` in seconds; None for "never"."""
+    dictation = config.get("dictation") if isinstance(config.get("dictation"), dict) else {}
+    value = dictation.get("cleanup_idle_minutes", 15)
+    return None if value == "never" else 60 * float(value)
 
 
 def load_cleaner(config: dict):
