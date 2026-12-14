@@ -357,14 +357,28 @@ def _cached_json(repo: str, filename: str):
         return None
 
 
+def _is_cached(repo: str, filename: str) -> bool:
+    """Whether a repo file is in the local cache."""
+    from huggingface_hub import try_to_load_from_cache
+
+    try:
+        return isinstance(try_to_load_from_cache(repo, filename, cache_dir=cache_dir()[0]), str)
+    except Exception:
+        return False
+
+
 def engine_cant_load(repo: str) -> bool:
-    """Whether a cached checkpoint is a vision-language model whose weights
+    """Whether a cached checkpoint is one the engine refuses: a Whisper repo
+    in mlx-whisper's layout (no `preprocessor_config.json`, so mlx-audio
+    answers "Processor not found"), or a vision-language model whose weights
     are in mlx-lm's text-only layout (every key under `model.` or
-    `lm_head`). mlx_vlm rejects all of its tensors, as with
+    `lm_head`). mlx_vlm rejects all of the latter's tensors, as with
     mlx-community/Qwen4-35B-A3B-4bit (converted with an mlx-lm PR); its own
     conversions put them under `language_model.`/`vision_tower.`. Anything
     it can't tell counts as loadable."""
     config = _cached_json(repo, "config.json")
+    if isinstance(config, dict) and config.get("model_type") == "whisper":
+        return not _is_cached(repo, "preprocessor_config.json")
     if not isinstance(config, dict) or "vision_config" not in config:
         return False
     index = _cached_json(repo, "model.safetensors.index.json")

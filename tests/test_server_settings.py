@@ -251,3 +251,23 @@ def test_clear_stale_kills_every_engine_pid(monkeypatch):
 def test_clear_stale_falls_back_to_engine_pid(monkeypatch):
     assert _stale(monkeypatch, {"engine_pid": 11}) == [11]
     assert _stale(monkeypatch, {"engine_pid": None}) == []
+
+
+def test_engine_cant_load_mlx_whisper_layout(monkeypatch):
+    whisper = {"model_type": "whisper"}
+    _checkpoint_files(
+        monkeypatch,
+        {
+            ("org/mlx-whisper", "config.json"): whisper,
+            ("org/hf-whisper", "config.json"): whisper,
+            ("org/hf-whisper", "preprocessor_config.json"): {"feature_size": 128},
+            ("org/text", "config.json"): {"model_type": "qwen3"},
+        },
+    )
+    assert models.engine_cant_load("org/mlx-whisper") is True
+    assert models.engine_cant_load("org/hf-whisper") is False
+    assert models.engine_cant_load("org/text") is False
+    monkeypatch.setattr(models, "guess_role", lambda repo: "stt")
+    monkeypatch.setattr(models, "default_model", lambda role: "org/default")
+    monkeypatch.setattr(models, "added", lambda role: [])
+    assert models.role_choices("stt", ["org/mlx-whisper", "org/hf-whisper"]) == ["org/default", "org/hf-whisper"]
