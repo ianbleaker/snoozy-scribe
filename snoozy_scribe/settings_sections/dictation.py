@@ -14,7 +14,6 @@ from __future__ import annotations
 from collections.abc import Callable
 
 import AppKit
-import objc
 
 from snoozy_scribe import cocoa_ui, settings_store
 from snoozy_scribe import models as local_models
@@ -47,45 +46,7 @@ from snoozy_scribe.settings_sections.model_picker import ModelPickerRow, ModelSt
 from snoozy_scribe.settings_sections.transcription import LANGUAGES
 
 CAPTURE_TEXT = "Press a key or mouse button… Esc cancels"
-SWATCH = 22
 SECTION = "dictation"
-
-
-class _Swatch(AppKit.NSView):
-    """A round colour swatch, ringed when selected; a click calls `on_pick`."""
-
-    def initWithColorId_onPick_(self, color_id, on_pick):
-        self = objc.super(_Swatch, self).initWithFrame_(AppKit.NSMakeRect(0, 0, SWATCH, SWATCH))
-        if self is None:
-            return None
-        self._color_id = color_id
-        self._on_pick = on_pick
-        self._selected = False
-        self.setToolTip_("Accent" if color_id == "accent" else color_id.capitalize())
-        self.setTranslatesAutoresizingMaskIntoConstraints_(False)
-        self.widthAnchor().constraintEqualToConstant_(SWATCH).setActive_(True)
-        self.heightAnchor().constraintEqualToConstant_(SWATCH).setActive_(True)
-        return self
-
-    def setSelected_(self, selected):
-        self._selected = bool(selected)
-        self.setNeedsDisplay_(True)
-
-    def drawRect_(self, _rect):
-        bounds = AppKit.NSInsetRect(self.bounds(), 3, 3)
-        appearance_mod.color(self._color_id).setFill()
-        AppKit.NSBezierPath.bezierPathWithOvalInRect_(bounds).fill()
-        if self._selected:
-            AppKit.NSColor.labelColor().setStroke()
-            ring = AppKit.NSBezierPath.bezierPathWithOvalInRect_(AppKit.NSInsetRect(self.bounds(), 1, 1))
-            ring.setLineWidth_(1.5)
-            ring.stroke()
-
-    def mouseDown_(self, _event):
-        self._on_pick(self._color_id)
-
-    def acceptsFirstMouse_(self, _event):
-        return True
 
 
 def _dictation(key: str, default=None):
@@ -148,7 +109,7 @@ class DictationSection:
         self._targets: list = []
         self._values: dict[str, AppKit.NSTextField] = {}
         self._clear: AppKit.NSButton | None = None
-        self._swatches: dict[str, list[_Swatch]] = {}
+        self._swatches: dict[str, list[cocoa_ui.Swatch]] = {}
         self._pills: list[tuple[Pill, str]] = []
         self._pickers: list[ModelPickerRow] = []
 
@@ -379,12 +340,13 @@ class DictationSection:
         self._filler_language.selectItemAtIndex_(self._filler_language.indexOfItemWithRepresentedObject_(current))
 
     def _swatch_row(self, title: str, key: str):
-        swatches = []
-        for color_id in COLOR_IDS:
-            swatch = _Swatch.alloc().initWithColorId_onPick_(color_id, lambda c, k=key: self._settings.set(**{k: c}))
-            swatches.append(swatch)
-        self._swatches[key] = swatches
-        return cocoa_ui.row(title, cocoa_ui.stack(swatches, vertical=False, spacing=6))
+        def paint(color_id, oval):
+            appearance_mod.color(color_id).setFill()
+            oval.fill()
+
+        choices = [(c, "Accent" if c == "accent" else c.capitalize()) for c in COLOR_IDS]
+        row, self._swatches[key] = cocoa_ui.swatches(choices, paint, lambda c: self._settings.set(**{key: c}))
+        return cocoa_ui.row(title, row)
 
     def _preview(self):
         """A recording, a transcribing and a toast pill, built like the real one."""
@@ -470,9 +432,7 @@ class DictationSection:
         self._glow_holder.setHidden_(not s.message_glow)
         self._glow_line.setHidden_(not s.message_glow)
         for key, swatches in self._swatches.items():
-            for swatch in swatches:
-                swatch.setSelected_(swatch._color_id == getattr(s, key))
-                swatch.setNeedsDisplay_(True)
+            cocoa_ui.select_swatch(swatches, getattr(s, key))
         for pill, _mode in self._pills:
             pill.restyle()
 
