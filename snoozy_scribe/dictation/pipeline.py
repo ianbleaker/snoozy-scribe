@@ -1,27 +1,24 @@
-"""Dictated clip → text: VAD gate, Whisper, then regex filters and vocabulary."""
+"""Dictated clip → text: VAD gate, Whisper on a pool engine (#204), then
+regex filters and vocabulary."""
 
 from __future__ import annotations
 
-import gc
+import ast
+import functools
+import importlib.util
 import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from snoozy_scribe import whisper_stubs  # noqa: F401  (must precede mlx_whisper)
-
-import mlx.core as mx
-import mlx_whisper
 import numpy as np
-from mlx_whisper.tokenizer import LANGUAGES
-from mlx_whisper.transcribe import ModelHolder
 
 from snoozy_scribe import audio_decode, silero
 from snoozy_scribe.config import per_language, setting
 from snoozy_scribe.dictation.cleanup import CleanupUnavailable
 from snoozy_scribe.dictation.recorder import SAMPLE_RATE
-from snoozy_scribe.models import dictation_models, resolve_model_path
+from snoozy_scribe.models import dictation_models
 from snoozy_scribe.server import stats
 from snoozy_scribe.text_filters import (
     compile_hallucination_patterns,
@@ -36,7 +33,7 @@ MIN_CLIP_SECONDS = 0.3
 
 def _initial_prompt(vocabs: list[dict], preamble: str) -> str | None:
     """The filler preamble, then the vocabulary terms; None when both are
-    empty (mlx_whisper's own default for no prompt).
+    empty (no prompt).
 
     Whisper copies the style of its initial prompt. A preamble with
     written-out disfluencies in the clip's language makes it transcribe
@@ -50,7 +47,8 @@ def _initial_prompt(vocabs: list[dict], preamble: str) -> str | None:
 
 @dataclass
 class PipelineSettings:
-    whisper_model_dir: Path
+    # Dictation's speech model, a repo id the engine loads (#204).
+    speech_model: str
     language: str | None
     hallucination_patterns: list[re.Pattern]
     # Language code → fillers stripped inline / Whisper prompt preamble
@@ -62,10 +60,11 @@ class PipelineSettings:
 
 
 def load_settings(config: dict) -> PipelineSettings:
-    """Build settings from the loaded config, downloading the Whisper model if needed."""
+    """Build settings from the loaded config. Downloads nothing: the engine
+    loads the speech model."""
     return PipelineSettings(
-        # Dictation's own model (Settings › Dictation), else the session one.
-        whisper_model_dir=resolve_model_path(dictation_models(config)[0]),
+        # Dictation's own model (Settings › Dictation), else the stt default.
+        speech_model=dictation_models(config)[0],
         language=config.get("language"),
         hallucination_patterns=compile_hallucination_patterns(
             setting(config, "hallucination_phrases")
@@ -77,13 +76,28 @@ def load_settings(config: dict) -> PipelineSettings:
     )
 
 
+@functools.cache
+def whisper_languages() -> frozenset[str]:
+    """Whisper's language codes: mlx_whisper's `tokenizer.LANGUAGES` keys,
+    read from its source so the app never imports mlx_whisper (and with it
+    MLX) now that Whisper runs on the engine (#204)."""
+    spec = importlib.util.find_spec("mlx_whisper")
+    if spec is None or not spec.submodule_search_locations:
+        raise RuntimeError("mlx_whisper isn't installed")
+    source = Path(next(iter(spec.submodule_search_locations)), "tokenizer.py").read_text()
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "LANGUAGES" for t in node.targets):
+            return frozenset(ast.literal_eval(node.value))
+    raise RuntimeError("mlx_whisper's tokenizer has no LANGUAGES")
+
+
 def with_language(settings: PipelineSettings, language: str) -> PipelineSettings:
     """`settings` with Whisper's language overridden: `auto` detects it per
     clip, otherwise a Whisper language code. Raises ValueError for an unknown
     code."""
     if language == "auto":
         return replace(settings, language=None)
-    if language not in LANGUAGES:
+    if language not in whisper_languages():
         raise ValueError(f"`language` must be `auto` or a Whisper language code such as `en` or `de`, not {language!r}.")
     return replace(settings, language=language)
 
@@ -106,26 +120,9 @@ def _has_speech(audio: np.ndarray, settings: PipelineSettings) -> bool:
 
 
 def warm_up(settings: PipelineSettings) -> None:
-    """Load the Whisper weights and VAD model so the first dictation is fast."""
-    silence = np.zeros(SAMPLE_RATE, dtype=np.float32)
-    _has_speech(silence, settings)
-    mlx_whisper.transcribe(
-        silence, path_or_hf_repo=str(settings.whisper_model_dir), verbose=None, language=settings.language
-    )
-
-
-def unload() -> None:
-    """Free the Whisper weights and VAD model, returning their memory to the
-    system. The next warm_up or transcribe_clip loads them again."""
-    global _vad_model
-    ModelHolder.model = None
-    ModelHolder.model_path = None
-    _vad_model = None
-    gc.collect()
-    if hasattr(mx, "clear_cache"):
-        mx.clear_cache()
-    else:
-        mx.metal.clear_cache()
+    """Load the VAD model so the first dictation is fast. Whisper is the
+    speech engine's to load (#204)."""
+    _has_speech(np.zeros(SAMPLE_RATE, dtype=np.float32), settings)
 
 
 def decode_audio_file(path: Path) -> np.ndarray:
@@ -134,10 +131,11 @@ def decode_audio_file(path: Path) -> np.ndarray:
     return np.asarray(audio_decode.decode_mono16k(path), dtype=np.float32)
 
 
-def transcribe_clip(audio: np.ndarray, vocabs: list[dict], settings: PipelineSettings) -> str:
-    """Transcribe one dictated clip. `vocabs` is the selected parsed
-    vocabularies in alphabetical order, which drives both the prompt and the
-    merge. Returns `""` for a too-short or speechless clip."""
+def transcribe_clip(audio: np.ndarray, vocabs: list[dict], settings: PipelineSettings, speech) -> str:
+    """Transcribe one dictated clip with `speech` (a SpeechClient). `vocabs`
+    is the selected parsed vocabularies in alphabetical order, which drives
+    both the prompt and the merge. Returns `""` for a too-short or speechless
+    clip. Raises SpeechUnavailable when the engine fails."""
     audio = np.asarray(audio, dtype=np.float32)
     if len(audio) < MIN_CLIP_SECONDS * SAMPLE_RATE:
         return ""
@@ -148,17 +146,10 @@ def transcribe_clip(audio: np.ndarray, vocabs: list[dict], settings: PipelineSet
     # there is no preamble; the fillers follow the detected language.
     language = (settings.language or "").lower()
     preamble = settings.filler_preambles.get(language, "") if language else ""
-    result = mlx_whisper.transcribe(
-        audio,
-        path_or_hf_repo=str(settings.whisper_model_dir),
-        verbose=None,
-        language=settings.language,
-        initial_prompt=_initial_prompt(vocabs, preamble),
-        condition_on_previous_text=False,
-    )
-    text = result["text"].strip()
+    text, detected = speech.transcribe(audio, _initial_prompt(vocabs, preamble), settings.language)
+    text = text.strip()
     text, _ = strip_hallucination_phrases(text, settings.hallucination_patterns)
-    fillers = settings.inline_fillers.get(language or (result.get("language") or "").lower(), [])
+    fillers = settings.inline_fillers.get(language or (detected or "").lower(), [])
     text = strip_inline_fillers(text, fillers)
     return apply_vocabulary(text, merge_vocabularies(vocabs))
 
@@ -167,6 +158,7 @@ def transcribe_and_clean(
     audio: np.ndarray,
     vocabs: list[dict],
     settings: PipelineSettings,
+    speech,
     cleaner,
     app_context: str | None = None,
     *,
@@ -174,18 +166,18 @@ def transcribe_and_clean(
     remote: bool | None = None,
     on_cleanup_unavailable: Callable[[], None] | None = None,
 ) -> tuple[str, str, bool]:
-    """Transcribe a clip, then clean it with `cleaner` (a dictation Cleaner;
-    None skips cleanup). Returns (raw, clean, used_fallback); clean is raw
-    when cleanup is skipped or there is no text. When the cleaner can't run
+    """Transcribe a clip with `speech` (a SpeechClient), then clean it with
+    `cleaner` (a dictation Cleaner; None skips cleanup). Returns (raw, clean,
+    used_fallback); clean is raw when cleanup is skipped or there is no text. When the cleaner can't run
     (CleanupUnavailable), clean is raw with used_fallback set, and
     `on_cleanup_unavailable` is called.
 
     With `client`, the Whisper run (and the cleanup run, when there is one)
     go into the serving stats (#168): counts and timings only."""
     started = time.perf_counter()
-    raw = transcribe_clip(audio, vocabs, settings)
+    raw = transcribe_clip(audio, vocabs, settings, speech)
     if client is not None:
-        whisper = stats.model_label(settings.whisper_model_dir)
+        whisper = stats.model_label(settings.speech_model)
         _record(client, remote, "stt", whisper, started, audio_s=len(audio) / SAMPLE_RATE)
     if cleaner is None or not raw:
         return raw, raw, False

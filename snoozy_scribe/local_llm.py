@@ -139,7 +139,7 @@ class LocalLLM:
         """The reply to `messages`, with any think block stripped. Raises
         PoolError, EngineStartError or httpx.HTTPError (a non-2xx reply
         included)."""
-        from snoozy_scribe.server.pool import SCRIBE, SCRIBE_OWNER
+        from snoozy_scribe.server.pool import SCRIBE, SCRIBE_CLEANUP
 
         body = {
             "model": self.model,
@@ -151,7 +151,7 @@ class LocalLLM:
             "stream": False,
         }
         self.last_stats = None
-        lease = self.pool.acquire(self.model, SCRIBE_OWNER, SCRIBE)
+        lease = self.pool.acquire(self.model, SCRIBE_CLEANUP, SCRIBE)
         try:
             try:
                 response = self._client.post(f"{lease.base_url}/v1/chat/completions", json=body)

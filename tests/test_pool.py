@@ -8,6 +8,7 @@ import pytest
 from snoozy_scribe.server import models, pool as pool_module
 from snoozy_scribe.server.engine import Engine, EngineStartError
 from snoozy_scribe.server.pool import CLIENT, SCRIBE, MemoryBusy, MemoryNever, Pool, QueueFull
+from snoozy_scribe.server.pool import SCRIBE_CLEANUP as CLEANUP, SCRIBE_STT as STT
 
 GB = 1024**3
 
@@ -235,9 +236,9 @@ def real_idle(pool, monkeypatch):
 
 
 def test_scribe_never_pins_and_survives_stop_unpinned(pool):
-    pool.keep_for_scribe("a", None)
-    assert pool.scribe_model == "a"
-    assert pool.owners("a") == [pool_module.SCRIBE_OWNER]
+    pool.keep_for_scribe(CLEANUP, "a", None)
+    assert pool.scribe_models() == {CLEANUP: "a"}
+    assert pool.owners("a") == [CLEANUP]
     assert [w["json"]["model"] for w in engine(pool, "a").warms] == ["a"]
     pool.stop_unpinned()
     assert list(pool._engines) == ["a"]
@@ -245,9 +246,9 @@ def test_scribe_never_pins_and_survives_stop_unpinned(pool):
 
 def test_scribe_minutes_idles_out(real_idle):
     pool = real_idle
-    pool.keep_for_scribe("a", 300.0)
+    pool.keep_for_scribe(CLEANUP, "a", 300.0)
     assert "a" not in pool._engines  # started on first use
-    pool.acquire("a", pool_module.SCRIBE_OWNER, SCRIBE).release()
+    pool.acquire("a", CLEANUP, SCRIBE).release()
     eng = engine(pool, "a")
     assert pool.idle_timeout("a") == 300.0
     assert pool.idle_tick(now=eng.last_used + 299) == []
@@ -256,12 +257,12 @@ def test_scribe_minutes_idles_out(real_idle):
 
 def test_scribe_never_wins_the_idle_timeout(real_idle):
     pool = real_idle
-    pool.keep_for_scribe("a", None)
+    pool.keep_for_scribe(CLEANUP, "a", None)
     assert pool.idle_timeout("a") is None
 
 
 def test_stop_all_but_scribe_leaves_only_scribe(pool):
-    pool.keep_for_scribe("a", 300.0)
+    pool.keep_for_scribe(CLEANUP, "a", 300.0)
     pool.acquire("a", None, SCRIBE).release()
     pool.pin("s", "chat")  # 1 GB each: nothing is evicted
     pool.acquire("t", None, CLIENT).release()
@@ -272,45 +273,45 @@ def test_stop_all_but_scribe_leaves_only_scribe(pool):
 
 def test_stop_all_but_scribe_drops_a_shared_role_pin(pool):
     pool.pin("a", "chat")
-    pool.keep_for_scribe("a", None)
-    assert pool.owners("a") == ["chat", pool_module.SCRIBE_OWNER]
+    pool.keep_for_scribe(CLEANUP, "a", None)
+    assert pool.owners("a") == ["chat", CLEANUP]
     pool.stop_all_but_scribe()
     assert list(pool._engines) == ["a"]
-    assert pool.owners("a") == [pool_module.SCRIBE_OWNER]
+    assert pool.owners("a") == [CLEANUP]
 
 
 def test_forgetting_scribe_stops_its_engine(pool):
-    pool.keep_for_scribe("a", None)
+    pool.keep_for_scribe(CLEANUP, "a", None)
     eng = engine(pool, "a")
-    pool.keep_for_scribe(None, None)
-    assert pool.scribe_model is None and "a" not in pool._engines
+    pool.keep_for_scribe(CLEANUP, None, None)
+    assert pool.scribe_models() == {} and "a" not in pool._engines
     assert eng.stops == [False]
 
 
 def test_forgetting_scribe_keeps_a_role_pinned_engine(pool):
     pool.pin("a", "chat")
-    pool.keep_for_scribe("a", None)
-    pool.keep_for_scribe(None, None)
+    pool.keep_for_scribe(CLEANUP, "a", None)
+    pool.keep_for_scribe(CLEANUP, None, None)
     assert list(pool._engines) == ["a"]
     assert pool.owners("a") == ["chat"]
 
 
 def test_role_unpin_keeps_the_scribe_pin(pool):
-    pool.keep_for_scribe("a", None)
+    pool.keep_for_scribe(CLEANUP, "a", None)
     pool.pin("a", "chat")
     pool.unpin("a")
-    assert pool.owners("a") == [pool_module.SCRIBE_OWNER]
+    assert pool.owners("a") == [CLEANUP]
 
 
 def test_switching_scribe_model_stops_the_old_one(pool):
-    pool.keep_for_scribe("a", None)
-    pool.keep_for_scribe("b", None)
-    assert list(pool._engines) == ["b"] and pool.pinned() == {"b": pool_module.SCRIBE_OWNER}
+    pool.keep_for_scribe(CLEANUP, "a", None)
+    pool.keep_for_scribe(CLEANUP, "b", None)
+    assert list(pool._engines) == ["b"] and pool.pinned() == {"b": CLEANUP}
 
 
 def test_scribe_never_to_minutes_unpins(pool):
-    pool.keep_for_scribe("a", None)
-    pool.keep_for_scribe("a", 300.0)
+    pool.keep_for_scribe(CLEANUP, "a", None)
+    pool.keep_for_scribe(CLEANUP, "a", 300.0)
     assert pool.pinned() == {} and list(pool._engines) == ["a"]
 
 
@@ -344,13 +345,13 @@ def test_crashed_pinned_engine_is_repinned(pool):
 
 
 def test_fourth_crash_in_the_window_is_not_repinned(pool):
-    pool.keep_for_scribe("a", None)
+    pool.keep_for_scribe(CLEANUP, "a", None)
     for _ in range(3):
         crash(pool, "a")
         assert "a" in pool._engines
     crash(pool, "a")
     assert "a" not in pool._engines
-    assert pool.owners("a") == [pool_module.SCRIBE_OWNER]
+    assert pool.owners("a") == [CLEANUP]
     pool.acquire("a", None, SCRIBE).release()  # its next request re-pins it
     assert pool.snapshot()[0]["pinned"] is True
 
@@ -359,14 +360,14 @@ def test_failed_start_is_not_respawned(pool):
     pool.pin("a", "chat")
     pool.stop("a")
     FakeEngine.fail_start.add("a")
-    pool.keep_for_scribe("a", None)  # logged, not raised
+    pool.keep_for_scribe(CLEANUP, "a", None)  # logged, not raised
     assert "a" not in pool._engines
 
 
 def test_snapshot_marks_the_scribe_engine(pool):
-    pool.keep_for_scribe("a", None)
+    pool.keep_for_scribe(CLEANUP, "a", None)
     pool.acquire("b", None, CLIENT).release()
-    assert {row["model"]: row["scribe"] for row in pool.snapshot()} == {"a": True, "b": False}
+    assert {row["model"]: row["scribe"] for row in pool.snapshot()} == {"a": [CLEANUP], "b": []}
 
 
 def test_scribe_pin_and_restart_warm_with_the_cleanup_prefix(pool):
@@ -377,7 +378,7 @@ def test_scribe_pin_and_restart_warm_with_the_cleanup_prefix(pool):
     def messages():
         return [{"role": "system", "content": next(prompts)}, {"role": "user", "content": "hi"}]
 
-    pool.keep_for_scribe("a", None, warm_messages=messages)
+    pool.keep_for_scribe(CLEANUP, "a", None, warm_messages=messages)
     assert engine(pool, "a").warms[0]["json"]["messages"][0]["content"] == "prompt 1"
     crash(pool, "a")
     assert engine(pool, "a").warms[0]["json"]["messages"][0]["content"] == "prompt 2"
@@ -388,7 +389,70 @@ def test_scribe_pin_and_restart_warm_with_the_cleanup_prefix(pool):
 def test_restart_of_a_shared_pin_warms_for_scribe(pool):
     """A model a role pinned before Scribe restarts as Scribe's, with its prefix (#201)."""
     pool.pin("a", "chat")
-    pool.keep_for_scribe("a", None, warm_messages=lambda: [{"role": "system", "content": "clean"}])
+    pool.keep_for_scribe(CLEANUP, "a", None, warm_messages=lambda: [{"role": "system", "content": "clean"}])
     crash(pool, "a")
     assert engine(pool, "a").warms[0]["json"]["messages"] == [{"role": "system", "content": "clean"}]
-    assert pool.owners("a") == ["chat", pool_module.SCRIBE_OWNER]
+    assert pool.owners("a") == ["chat", CLEANUP]
+
+
+# -- two Scribe owners (#204) --------------------------------------------
+
+
+def test_two_scribe_owners_on_two_models_survive_stops(pool):
+    pool.keep_for_scribe(CLEANUP, "a", None)
+    pool.keep_for_scribe(STT, "b", None)
+    pool.acquire("t", None, CLIENT).release()  # 1 GB: nothing is evicted
+    assert pool.scribe_models() == {CLEANUP: "a", STT: "b"}
+    pool.stop_unpinned()
+    assert sorted(pool._engines) == ["a", "b"]
+    pool.stop_all_but_scribe()
+    assert sorted(pool._engines) == ["a", "b"]
+    assert pool.owners("a") == [CLEANUP] and pool.owners("b") == [STT]
+
+
+def test_two_scribe_owners_on_minutes_survive_stop_all_but_scribe(pool):
+    pool.keep_for_scribe(CLEANUP, "a", 300.0)
+    pool.keep_for_scribe(STT, "b", 300.0)
+    pool.acquire("a", CLEANUP, SCRIBE).release()
+    pool.acquire("b", STT, SCRIBE).release()
+    pool.acquire("t", None, CLIENT).release()  # 1 GB: nothing is evicted
+    pool.stop_all_but_scribe()
+    assert sorted(pool._engines) == ["a", "b"]
+
+
+def test_two_scribe_owners_share_one_engine(pool):
+    pool.keep_for_scribe(CLEANUP, "a", None)
+    pool.keep_for_scribe(STT, "a", None)
+    assert list(pool._engines) == ["a"]
+    assert pool.owners("a") == [CLEANUP, STT]
+    assert {row["model"]: row["scribe"] for row in pool.snapshot()} == {"a": [CLEANUP, STT]}
+    pool.keep_for_scribe(CLEANUP, None, None)
+    assert list(pool._engines) == ["a"] and pool.owners("a") == [STT]
+
+
+def test_dropping_a_scribe_owner_on_minutes_keeps_a_shared_engine(pool):
+    pool.keep_for_scribe(CLEANUP, "a", 300.0)
+    pool.keep_for_scribe(STT, "a", 300.0)
+    pool.acquire("a", STT, SCRIBE).release()
+    pool.keep_for_scribe(CLEANUP, "b", 300.0)
+    assert list(pool._engines) == ["a"]
+
+
+def test_idle_timeout_across_a_scribe_owner_and_a_role(real_idle, monkeypatch):
+    pool = real_idle
+    monkeypatch.setattr(models, "assigned", lambda role: "a" if role == "stt" else None)
+    monkeypatch.setattr(models, "role_idle_timeout", lambda role: 600.0)
+    pool.keep_for_scribe(STT, "a", 300.0)
+    assert pool.idle_timeout("a") == 600.0
+    pool.keep_for_scribe(CLEANUP, "a", 900.0)
+    assert pool.idle_timeout("a") == 900.0
+    monkeypatch.setattr(models, "role_idle_timeout", lambda role: None)
+    assert pool.idle_timeout("a") is None
+
+
+def test_role_unpin_keeps_both_scribe_owners(pool):
+    pool.keep_for_scribe(CLEANUP, "a", None)
+    pool.pin("a", "chat")
+    pool.keep_for_scribe(STT, "a", None)
+    pool.unpin("a", None)
+    assert pool.owners("a") == [CLEANUP, STT]

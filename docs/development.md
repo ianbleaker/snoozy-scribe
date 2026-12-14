@@ -119,4 +119,4 @@ A narrow pytest suite in `tests/` covers deterministic logic only: the model ser
 
 ## Testing dictation without the app
 
-Test the pipeline without the app: `.venv/bin/python dictate.py --once clip.wav` (needs ffmpeg, through mlx-whisper's `load_audio`) prints the `RAW:` and `CLEAN:` text. `--print-context` prints the frontmost app and window after 3 s.
+Test the pipeline without the app: `.venv/bin/python dictate.py --once clip.wav` prints the `RAW:` and `CLEAN:` text. It runs Whisper and the cleanup model in engine processes on a private pool, stopped on exit, and decodes like the app (AVFoundation; ffmpeg only for `.ogg`). `--print-context` prints the frontmost app and window after 3 s.

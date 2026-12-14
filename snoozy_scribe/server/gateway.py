@@ -56,7 +56,7 @@ from snoozy_scribe.server.pool import (
     MAX_ENGINES,
     MEMORY_RETRY_AFTER,
     QUEUE_RETRY_AFTER,
-    SCRIBE_OWNER,
+    SCRIBE_OWNERS,
     MemoryBusy,
     MemoryNever,
     Pool,
@@ -723,7 +723,7 @@ class Gateway:
             if models.role_pinned(role) and repo and models.is_downloaded(repo):
                 wanted.setdefault(repo, role)
         for repo in set(self.pool.pinned()) - set(wanted):
-            if set(self.pool.owners(repo)) - {SCRIBE_OWNER}:
+            if set(self.pool.owners(repo)) - set(SCRIBE_OWNERS):
                 self.pool.unpin(repo)
         for role in models.ROLES:
             if not models.role_pinned(role):

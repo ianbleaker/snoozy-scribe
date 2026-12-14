@@ -26,7 +26,7 @@ from PyObjCTools.AppHelper import callAfter
 from snoozy_scribe import cocoa_ui
 from snoozy_scribe.server import models, stats
 from snoozy_scribe.server.controller import ServerController
-from snoozy_scribe.server.pool import MAX_ENGINES
+from snoozy_scribe.server.pool import MAX_ENGINES, SCRIBE_CLEANUP, SCRIBE_STT
 from snoozy_scribe.sysutil import format_gb
 from snoozy_scribe.settings_sections.controls import ListField, NumberField, advanced_area
 from snoozy_scribe.settings_sections.model_picker import (
@@ -71,16 +71,15 @@ def idle_item_key(value) -> str:
 SAMPLING_LABELS = {"temperature": "Temperature", "top_p": "Top P", "top_k": "Top K"}
 
 
-# An engine row's label for Scribe's own cleanup model (#196).
-SCRIBE_LABEL = "Dictation cleanup"
+# An engine row's label for each of Scribe's own models (#196, #204).
+SCRIBE_LABELS = {SCRIBE_CLEANUP: "Dictation cleanup", SCRIBE_STT: "Dictation speech"}
 
 
 def engine_detail(row: dict) -> str:
-    """An engine row's secondary line: roles (and Scribe's cleanup), state
+    """An engine row's secondary line: roles (and Scribe's own uses), state
     and memory (#165)."""
     labels = [ROLE_LABELS[role] for role in row["roles"]]
-    if row.get("scribe"):
-        labels.append(SCRIBE_LABEL)
+    labels += [SCRIBE_LABELS[owner] for owner in row.get("scribe", [])]
     roles = ", ".join(labels) or "no role"
     return f"{roles} · {row['state']} · {format_gb(row['memory_bytes'])}"
 
@@ -149,10 +148,7 @@ class ModelServerSection:
             old = models.assigned(role)
 
             def change(saved):
-                added = saved.get("added") if isinstance(saved.get("added"), dict) else {}
-                repos = [r for r in added.get(role, []) if r != repo]
-                added[role] = [*repos, repo]
-                saved["added"] = added
+                models.add_to_choices(saved, role, repo)
                 assigned = saved.get("models") if isinstance(saved.get("models"), dict) else {}
                 assigned[role] = repo
                 saved["models"] = assigned

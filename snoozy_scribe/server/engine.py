@@ -116,13 +116,17 @@ def silent_wav(seconds: float = 0.5) -> bytes:
 
 def warmup_request(role: str, repo: str, voices: list[str], messages: list[dict] | None = None) -> dict:
     """The minimal request that loads `repo` for `role` (a pinned model):
-    `method`, `path` and either `json` or `data` plus `files`. "cleanup"
-    (Scribe's own cleanup model, #196) warms like chat. `messages` replace
-    chat's "hi", so the engine caches their prefix (#201)."""
-    if role in ("chat", "cleanup"):
+    `method`, `path` and either `json` or `data` plus `files`. Scribe's own
+    owners warm like their role: cleanup (#196) like chat, dictation STT
+    (#204) like stt. `messages` replace chat's "hi", so the engine caches
+    their prefix (#201)."""
+    # Lazy: pool imports this module.
+    from snoozy_scribe.server.pool import SCRIBE_CLEANUP, SCRIBE_STT
+
+    if role in ("chat", SCRIBE_CLEANUP):
         body = {"model": repo, "messages": messages or [{"role": "user", "content": "hi"}], "max_tokens": 1}
         return {"method": "POST", "path": "/v1/chat/completions", "json": body}
-    if role == "stt":
+    if role in ("stt", SCRIBE_STT):
         return {
             "method": "POST",
             "path": "/v1/audio/transcriptions",

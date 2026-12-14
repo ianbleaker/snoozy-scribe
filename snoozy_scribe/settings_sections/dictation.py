@@ -31,6 +31,7 @@ from snoozy_scribe.dictation.hotkeys import display_binding
 from snoozy_scribe.dictation.overlay import HEIGHT, Pill
 from snoozy_scribe.dictation.vocab_state import get_selected_vocabularies, set_vocabulary_selected
 from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
+from snoozy_scribe.server import models as server_models
 from snoozy_scribe.server.models import NEVER
 from snoozy_scribe.settings_sections.model_server import IDLE_CHOICES
 from snoozy_scribe.settings_sections.controls import (
@@ -117,8 +118,8 @@ def _base_dictation() -> dict:
 
 
 def _whisper_default() -> str:
-    """Dictation's model with no override: config.yaml's dictation.whisper_model,
-    else its whisper_model, else the default."""
+    """Dictation's speech model with no override: config.yaml's
+    dictation.whisper_model, else Model Server's speech-to-text default."""
     return local_models.dictation_models(settings_store.base_config())[0]
 
 
@@ -199,7 +200,7 @@ class DictationSection:
             help="Terms from the ticked vocabularies correct what Whisper hears. Edit them in Vocabulary.",
         )
 
-    def _model_row(self, label: str, key: str, choices, default) -> ModelPickerRow:
+    def _model_row(self, label: str, key: str, choices, default, on_other=None) -> ModelPickerRow:
         row = ModelPickerRow(
             label,
             self._status,
@@ -210,18 +211,24 @@ class DictationSection:
             has_override=lambda: _has_override(key),
             on_pick=lambda repo: settings_store.set_override(key, repo, SECTION),
             on_reset=lambda: settings_store.set_override(key, None, SECTION),
+            on_other=on_other,
         )
         self._pickers.append(row)
         return row
 
     def _models_group(self):
+        def other(repo):
+            # One list with Model Server's speech-to-text, so dictation can use it.
+            server_models.add_choice("stt", repo)
+            settings_store.set_override("whisper_model", repo, SECTION)
+
         row = self._model_row(
-            "Whisper model", "whisper_model", lambda: [repo for _label, repo in local_models.WHISPER_CHOICES], _whisper_default
+            "Model", "whisper_model", local_models.dictation_speech_choices, _whisper_default, on_other=other
         )
         return cocoa_ui.group(
             [row.view],
             heading="Speech model",
-            help="Separate from Transcription's model. Models load on first use.",
+            help="Separate from Transcription's model. Same list as Model Server's speech-to-text models.",
         )
 
     def _cleanup_group(self):
