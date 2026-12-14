@@ -17,6 +17,9 @@ from snoozy_scribe.config import ConfigError, setting
 from snoozy_scribe.settings_store import effective_config
 from snoozy_scribe.transcript_format import DERIVED_SUFFIXES
 
+# Seconds one chunk's request may take, the engine's start and load included.
+CHUNK_TIMEOUT = 300.0
+
 
 def main() -> None:
     from snoozy_scribe.tls import use_system_trust_store
@@ -42,7 +45,7 @@ def main() -> None:
     if transcript.name.endswith(DERIVED_SUFFIXES):
         sys.exit(f"error: {transcript.name} is a derived file; pass the original transcript .md")
 
-    # Imported after argument checks: these pull in MLX.
+    # Imported after argument checks.
     from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL, LocalLLM
     from snoozy_scribe.models import resolve_model_path
     from snoozy_scribe.transcript_cleanup import clean_transcript, parse_transcript
@@ -61,16 +64,19 @@ def main() -> None:
     model = settings.get("model", DEFAULT_CLEANUP_MODEL)
 
     start_time = time.monotonic()
+    resolve_model_path(model, on_download=lambda: print(f"Downloading {model}…"))
     print(f"Loading {model}…")
-    llm = LocalLLM(resolve_model_path(model, on_download=lambda: print(f"Downloading {model}…")))
-    result = clean_transcript(
-        llm,
-        transcript,
-        model,
-        chunk_lines=setting(config, "chunk_lines", "transcript_cleanup"),
-        min_similarity=setting(config, "min_similarity", "transcript_cleanup"),
-        max_drop_words=setting(config, "max_drop_words", "transcript_cleanup"),
-    )
+    # Its own engine child on a private pool, stopped on exit (#196). A
+    # chunk's reply is longer than a dictation's, so it gets more time.
+    with LocalLLM.standalone(model, timeout=CHUNK_TIMEOUT) as llm:
+        result = clean_transcript(
+            llm,
+            transcript,
+            model,
+            chunk_lines=setting(config, "chunk_lines", "transcript_cleanup"),
+            min_similarity=setting(config, "min_similarity", "transcript_cleanup"),
+            max_drop_words=setting(config, "max_drop_words", "transcript_cleanup"),
+        )
     elapsed = time.monotonic() - start_time
 
     print(f"Wrote {result['cleaned_path']}")
