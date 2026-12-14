@@ -21,7 +21,7 @@ A menu-bar app for local push-to-talk dictation on the Mac: hold a key, speak, r
    ![Open Anyway for the app in Privacy & Security](docs/images/open-anyway-app-2-settings.png)
 
    You only do this once: updates open without asking.
-4. A setup window installs the app's components and downloads the speech models, with progress. Leave **Keep snoozy-scribe up to date automatically** on to get updates as they're released. When it finishes, the app restarts and ✎ appears in the menu bar.
+4. A setup window installs the app's components and downloads the speech models, with progress. Leave **Keep snoozy-scribe up to date automatically** on to get updates as they're released. When it finishes, the app restarts and a feather appears in the menu bar. It writes while a model is working.
 5. Grant the two permissions when Settings opens on General's Permissions group (see [Permissions](#permissions)).
 
 Or install from Terminal, which skips the Open Anyway step: it downloads the latest release into `/Applications` and opens it, then continue from step 4. Rerun it to reinstall; settings and models are kept.
@@ -30,7 +30,7 @@ Or install from Terminal, which skips the Open Anyway step: it downloads the lat
 curl -fsSL https://raw.githubusercontent.com/ianbleaker/snoozy-scribe/main/install.sh | sh
 ```
 
-Updates arrive by themselves (or use **Check for Updates…** in the ✎ menu) and keep your permissions, settings and models.
+Updates arrive by themselves (or use **Check for Updates…** in the feather menu) and keep your permissions, settings and models.
 
 ### Where things live
 
@@ -60,7 +60,7 @@ With the model server open to the local network, macOS may also ask once to allo
 
 The first transcription also asks once for access to your **Documents** folder, because the default `output_dir` is `~/Documents/snoozy-scribe/transcripts`. Allow it, or point `output_dir` somewhere else.
 
-Settings opens on General, scrolled to its Permissions group, at launch whenever one is missing (it's also under **Settings…** → General → Permissions in the ✎ menu). Each row has a button that shows the macOS prompt, or opens the right Settings pane once you've been asked, and its status turns to a green ✓ "granted" once you have. If a grant only takes effect after a restart, a Relaunch button appears.
+Settings opens on General, scrolled to its Permissions group, at launch whenever one is missing (it's also under **Settings…** → General → Permissions in the feather menu). Each row has a button that shows the macOS prompt, or opens the right Settings pane once you've been asked, and its status turns to a green ✓ "granted" once you have. If a grant only takes effect after a restart, a Relaunch button appears.
 
 The grants are tied to the app's signature, so they survive updates and moving the app.
 
@@ -80,7 +80,7 @@ A glass pill near the bottom of the screen shows a glowing level meter while rec
 
 ### Menu
 
-The ✎ menu holds the things you do while dictating; everything you set up lives in Settings.
+The feather menu holds the things you do while dictating; everything you set up lives in Settings.
 
 - The first line shows the state ("Ready", "Recording…", …), plus "· Server on" while the model server runs.
 - **Start Dictation** / **Stop Dictation**: the same as the toggle hotkey, which it shows as its shortcut.
@@ -90,7 +90,7 @@ The ✎ menu holds the things you do while dictating; everything you set up live
 - **Transcribe Audio…** (⌘T while the menu is open) opens the Transcribe audio window: pick an audio input and press Start (closing the window keeps a run going; quitting the app stops it). The model, output folder and markers come from Settings › Transcription.
 - **Chat…** (⌘K while the menu is open) opens a chat window for trying the model server's chat models: pick the chat role or another downloaded model, choose how much it reasons, and chat. It needs the model server on, keeps the conversation only while the app runs, and shows each reply's token counts and speed.
 - **Settings…** (⌘,) opens the Settings window. Its sections:
-  - **General**: Launch at login (adds the app to System Settings → General → Login Items → Open at Login; if macOS asks for approval there, turn it on), Theme and where toasts appear, which models show a "Loading … model" notice while they load, the model folder (**Choose…** moves future downloads; the app offers to relaunch) and every downloaded model with a Delete button, the old `data/models` folder while it exists, the settings folder, (release build) Check for Updates and Repair Installation, and last the Permissions (see Install).
+  - **General**: Launch at login (adds the app to System Settings → General → Login Items → Open at Login; if macOS asks for approval there, turn it on), Theme, where toasts appear and the feather icon's colours for Light and Dark mode, which models show a "Loading … model" notice while they load, the model folder (**Choose…** moves future downloads; the app offers to relaunch) and every downloaded model with a Delete button, the old `data/models` folder while it exists, the settings folder, (release build) Check for Updates and Repair Installation, and last the Permissions (see Install).
   - **Dictation**: the **Hotkey dictation** switch and bindings (see Hotkeys above; **Reset to config defaults** drops the choices made here), which vocabularies apply, dictation's own speech model (from the same list as Model Server's speech-to-text models), cleanup on or off with its model, the app-and-window context and **Edit Prompt…** (your copy of the cleanup instructions, `settings/prompts/dictation-cleanup.md`, created from the built-in prompt the first time), the pill's colours with a live preview, when the speech and cleanup models unload (each on its own, or Never), and under **Advanced** the inline fillers and filler preambles, per language.
   - **Transcription**: a floating **Transcribe audio…** button that opens the Transcribe audio window; vocabularies, output and drop folders, timestamps and markers, collapsing group laughter, the Discord-name-to-speaker table, then the Whisper model and language and the transcript cleanup model. **Advanced** at the bottom holds the tuning: decoding thresholds, speech detection, mic bleed, filler/backchannel/hallucination lists, line and timestamp formats, cache pruning and the cleanup limits. These apply to the Transcribe audio window and to `transcribe.py`.
   - **Vocabulary**: create, rename and delete vocabularies and edit their terms (see Vocabulary below).
@@ -121,7 +121,7 @@ Scribe can serve local models to other apps over an OpenAI-compatible API on `12
 ## Troubleshooting
 
 - **Logs**: `~/Library/Logs/snoozy-scribe.log` (the dev build: `~/Library/Logs/snoozy-scribe Dev.log`).
-- **The app won't start, or something seems broken after an update**: choose **Repair Installation…** in the ✎ menu. It reinstalls the app's components and restarts; your settings, vocabularies and models are kept.
+- **The app won't start, or something seems broken after an update**: choose **Repair Installation…** in the feather menu. It reinstalls the app's components and restarts; your settings, vocabularies and models are kept.
 - **Setup can't download**: it needs a connection the first time, and again when an update changes the components. Check your network and click Retry.
 
 ## Development
