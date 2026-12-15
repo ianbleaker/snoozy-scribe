@@ -235,7 +235,7 @@ class ListField:
 
 
 def advanced_area(groups: list, on_reset: Callable[[], None], targets: list):
-    """A section's Advanced disclosure (docs/visual-language.md): `groups`,
+    """A section's Advanced disclosure: `groups`,
     then a trailing "Reset to defaults" that confirms before `on_reset()`."""
 
     def reset(_sender) -> None:
