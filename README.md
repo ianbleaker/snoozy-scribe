@@ -24,7 +24,7 @@ Or install from Terminal, which skips the Open Anyway step:
 curl -fsSL https://raw.githubusercontent.com/ianbleaker/snoozy-scribe/main/install.sh | sh
 ```
 
-Then **hold right Option**, say something, and let go. Updates arrive by themselves.
+Then **hold right Option**, say something, and let go. Optional auto-update.
 
 ## Learn more
 
