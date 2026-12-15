@@ -4,10 +4,11 @@
 
 **Your own personal Scribe.** Dictate anywhere and transcribe audio, using your own vocabulary and terminology. Strictly local.
 
-- **Dictation that cleans itself up.** Whisper transcribes, then a small local language model fixes punctuation and drops the fillers, false starts and self-corrections ("send it to Bob, no, Alice" → "Send it to Alice.").
+- **Dictation that cleans itself up.** A local STT model transcribes, then a small local language model fixes punctuation and drops the fillers, false starts and self-corrections ("send it to Bob, no, Alice" → "Send it to Alice.").
 - **Your words, spelled right.** Teach it the names and jargon it gets wrong, and it fixes them from then on.
 - **Recordings into transcripts.** Turn audio files, folders of them, or Craig exports of Discord sessions into Markdown transcripts with speakers and timestamps.
-- **Optional: Serve local models for your other apps** Optionally serve its models to other apps through an OpenAI-compatible API.
+- **Fully configurable.** It's your Scribe - use it how you like. Deep configuration is available for tinkerers.
+- **Optional: serve local models for your other apps.** Scribe serves its models to other apps through an OpenAI-compatible API.
 
 ## Get started
 
