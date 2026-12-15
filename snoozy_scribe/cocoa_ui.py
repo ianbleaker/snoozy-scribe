@@ -313,6 +313,44 @@ def retint_glass(view) -> None:
     view.effectiveAppearance().performAsCurrentDrawingAppearance_(resolve)
 
 
+# --- glass window shell (design language, Materials; macOS 26+ only) ---------------
+
+SHELL_RADIUS = 16
+SHELL_INSET = 8  # glass band around the content panel
+SHELL_PANEL_RADIUS = SHELL_RADIUS - SHELL_INSET  # concentric with the window corner
+SHELL_PANEL_ALPHA = 0.92  # windowBackgroundColor over the glass
+
+
+def glass_shell(window, size) -> AppKit.NSView:
+    """Make the whole of `window` one regular, untinted Liquid Glass view (like
+    Quick Look) and return the view to lay its content out in. The window must
+    have a full-size content view. Regular, not clear: it stays readable over
+    text behind the window."""
+    window.setOpaque_(False)
+    window.setBackgroundColor_(AppKit.NSColor.clearColor())
+    window.setHasShadow_(True)
+    glass = objc.lookUpClass("NSGlassEffectView").alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, *size))
+    glass.setStyle_(0)  # NSGlassEffectViewStyleRegular
+    glass.setCornerRadius_(SHELL_RADIUS)
+    root = AppKit.NSView.alloc().init()
+    glass.setContentView_(root)
+    window.setContentView_(glass)
+    return root
+
+
+def shell_panel():
+    """The content panel inset over a glass window shell; put content in its
+    contentView()."""
+    box = AppKit.NSBox.alloc().init()
+    box.setBoxType_(AppKit.NSBoxCustom)
+    box.setTitlePosition_(AppKit.NSNoTitle)
+    box.setBorderWidth_(0)
+    box.setCornerRadius_(SHELL_PANEL_RADIUS)
+    box.setContentViewMargins_((0, 0))
+    box.setFillColor_(AppKit.NSColor.windowBackgroundColor().colorWithAlphaComponent_(SHELL_PANEL_ALPHA))
+    return box
+
+
 # --- Settings form groups (design language, Settings windows) --------------------
 
 GROUP_RADIUS = 10
