@@ -32,13 +32,8 @@ SECTION_MARGIN = cocoa_ui.SECTION_SPACING
 FLOATING_GAP = 8
 ROW_HEIGHT = 28
 
-# Glass shell (macOS 26+).
-GLASS_STYLE = 0  # NSGlassEffectViewStyleRegular (1 = Clear: too see-through behind text)
-WINDOW_RADIUS = 16
-PANEL_INSET = 8  # glass band around the content panel
-PANEL_RADIUS = WINDOW_RADIUS - PANEL_INSET  # concentric with the window corner
-PANEL_ALPHA = 0.92  # windowBackgroundColor over the glass
-GLASS_TINT = 0.0  # alpha of a windowBackgroundColor tint on the glass (0 = none)
+# Glass shell (macOS 26+; cocoa_ui.glass_shell).
+PANEL_INSET = cocoa_ui.SHELL_INSET
 TITLEBAR_HEIGHT = 40  # clears the traffic lights
 SIDEBAR_PADDING = 10  # sidebar content from the glass edge
 HEADER_HEIGHT = 36  # app icon and name above the sections
@@ -63,18 +58,6 @@ class Section(Protocol):
     # Optional: `floating_action = (title, fn)` floats an accent glass button,
     # centred at the panel's top, while the section shows; content scrolls
     # under it.
-
-
-def _panel():
-    """The inset content panel over the glass."""
-    box = AppKit.NSBox.alloc().init()
-    box.setBoxType_(AppKit.NSBoxCustom)
-    box.setTitlePosition_(AppKit.NSNoTitle)
-    box.setBorderWidth_(0)
-    box.setCornerRadius_(PANEL_RADIUS)
-    box.setContentViewMargins_((0, 0))
-    box.setFillColor_(AppKit.NSColor.windowBackgroundColor().colorWithAlphaComponent_(PANEL_ALPHA))
-    return box
 
 
 class _RowView(AppKit.NSTableRowView):
@@ -257,23 +240,13 @@ class SettingsWindow:
         on it: the app's icon and name under the traffic lights, then the
         sections. The section content is a full-height panel inset from the
         glass edge."""
-        window.setOpaque_(False)
-        window.setBackgroundColor_(AppKit.NSColor.clearColor())
-        window.setHasShadow_(True)
         # The header names the app; the title stays for the Window menu.
         window.setTitleVisibility_(AppKit.NSWindowTitleHidden)
         self._table.setBackgroundColor_(AppKit.NSColor.clearColor())
-
-        glass = objc.lookUpClass("NSGlassEffectView").alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, *cocoa_ui.SETTINGS_WINDOW_SIZE))
-        glass.setStyle_(GLASS_STYLE)
-        glass.setCornerRadius_(WINDOW_RADIUS)
-        if GLASS_TINT:
-            glass.setTintColor_(AppKit.NSColor.windowBackgroundColor().colorWithAlphaComponent_(GLASS_TINT))
-        root = AppKit.NSView.alloc().init()
-        glass.setContentView_(root)
+        root = cocoa_ui.glass_shell(window, cocoa_ui.SETTINGS_WINDOW_SIZE)
 
         header = self._sidebar_header()
-        panel = _panel()
+        panel = cocoa_ui.shell_panel()
         self._content = panel.contentView()
         for view in (header, scroll, panel):
             view.setTranslatesAutoresizingMaskIntoConstraints_(False)
@@ -293,7 +266,6 @@ class SettingsWindow:
         header.heightAnchor().constraintEqualToConstant_(HEADER_HEIGHT).setActive_(True)
         header.trailingAnchor().constraintLessThanOrEqualToAnchor_(scroll.trailingAnchor()).setActive_(True)
         scroll.widthAnchor().constraintEqualToConstant_(SIDEBAR_WIDTH - 2 * SIDEBAR_PADDING).setActive_(True)
-        window.setContentView_(glass)
         window.setContentSize_(cocoa_ui.SETTINGS_WINDOW_SIZE)
 
     def _sidebar_header(self):
