@@ -158,7 +158,7 @@ class TranscribeRunGroup:
         self.start_button = cocoa_ui.button("Start", lambda _s: self._start(), t)
         self.cancel_button = cocoa_ui.button("Cancel", lambda _s: self._cancel(), t)
         self.open_transcript_button = cocoa_ui.button("Open transcript", lambda _s: self._open_transcript(), t)
-        self.open_folder_button = cocoa_ui.button("Open folder", lambda _s: self._open_folder(), t)
+        self.open_folder_button = cocoa_ui.button("Show in Finder", lambda _s: self._open_folder(), t)
         leading = (
             cocoa_ui.button("Transcription Settings…", lambda _s: self._on_open_settings(), t)
             if self._on_open_settings is not None
@@ -176,9 +176,9 @@ class TranscribeRunGroup:
         # Cancel sits beside the bar it stops (design language, Progress).
         progress_row = cocoa_ui.stack([self.progress_bar, self.cancel_button], vertical=False, spacing=8)
         self.status_label = cocoa_ui.label("idle", secondary=True)
-        self.status_label.setFont_(AppKit.NSFont.monospacedDigitSystemFontOfSize_weight_(13, AppKit.NSFontWeightRegular))
+        self.status_label.setFont_(AppKit.NSFont.monospacedDigitSystemFontOfSize_weight_(12, AppKit.NSFontWeightRegular))
         self.elapsed_label = cocoa_ui.label("", secondary=True)
-        self.elapsed_label.setFont_(AppKit.NSFont.monospacedDigitSystemFontOfSize_weight_(13, AppKit.NSFontWeightRegular))
+        self.elapsed_label.setFont_(AppKit.NSFont.monospacedDigitSystemFontOfSize_weight_(12, AppKit.NSFontWeightRegular))
         status_row = cocoa_ui.row(self.status_label, self.elapsed_label)
 
         self.log = AppKit.NSTextView.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, 400, LOG_MIN_HEIGHT))
@@ -191,7 +191,7 @@ class TranscribeRunGroup:
         self.log.setHorizontallyResizable_(False)
         self.log.setAutoresizingMask_(AppKit.NSViewWidthSizable)
         self.log.textContainer().setWidthTracksTextView_(True)
-        self._log_font = AppKit.NSFont.fontWithName_size_("Menlo", 12) or AppKit.NSFont.userFixedPitchFontOfSize_(12)
+        self._log_font = AppKit.NSFont.monospacedSystemFontOfSize_weight_(12, AppKit.NSFontWeightRegular)
         self.log.setFont_(self._log_font)
         self._log = cocoa_ui.disclosure(
             "Log", cocoa_ui.scroll_view(self.log, min_height=LOG_MIN_HEIGHT), t, on_toggle=lambda _e: self._on_layout()
