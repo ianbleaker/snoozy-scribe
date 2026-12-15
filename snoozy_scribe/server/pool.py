@@ -21,6 +21,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
+from snoozy_scribe.activity import MODELS, Activity
 from snoozy_scribe.server import models
 from snoozy_scribe.server.engine import Engine, EngineStartError
 from snoozy_scribe.sysutil import folder_bytes, format_gb, ram_bytes
@@ -394,15 +395,19 @@ class Pool:
     """The running engines, keyed by model. on_change(state) fires (any
     thread) when an engine starts, stops or leaves, with the aggregate state;
     on_model_loading(role, started) when the first load for a role begins
-    across all engines and when the last one ends."""
+    across all engines and when the last one ends. Each busy engine counts
+    in `activity` (default activity.MODELS) while it's busy."""
 
     def __init__(
         self,
         on_change: Callable[[str], None] | None = None,
         on_model_loading: Callable[[str, bool], None] | None = None,
         engine_factory: Callable[..., Engine] = Engine,
+        activity: Activity | None = None,
     ) -> None:
         self.on_change = on_change
+        # Busy engines count as model work (the menu bar's writing quill).
+        self._activity = activity if activity is not None else MODELS
         self.on_model_loading = on_model_loading
         self._engine_factory = engine_factory
         self._lock = threading.RLock()
@@ -497,6 +502,7 @@ class Pool:
         engine = self._engine_factory(model, None, None)
         engine.on_change = lambda state, engine=engine: self._engine_changed(engine, state)
         engine.on_model_loading = self._engine_loading
+        engine.on_busy = lambda busy: self._activity.begin() if busy else self._activity.end()
         return engine
 
     def _remove(self, entries: list[_Entry]) -> None:

@@ -20,11 +20,12 @@ import AppKit
 import Foundation
 from PyObjCTools.AppHelper import callAfter
 
-from snoozy_scribe import cocoa_ui, paths, settings_store
+from snoozy_scribe import cocoa_ui, feather, paths, settings_store
 from snoozy_scribe import models as local_models
 from snoozy_scribe.config import setting
 from snoozy_scribe.dictation.appearance import THEMES, TOAST_POSITIONS, AppearanceSettings
 from snoozy_scribe.dictation.permissions import running_as_bundle
+from snoozy_scribe.feather_mark import MarkView
 from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
 from snoozy_scribe.login_item import login_item_enabled, set_login_item
 from snoozy_scribe.server import models
@@ -101,6 +102,21 @@ def model_users() -> dict[str, list[str]]:
     return users
 
 
+def _paint_colourway(colourway: str, oval) -> None:
+    """A swatch: the colourway's gradient, top-left to bottom-right; Native
+    in labelColor, as macOS tints it."""
+    _name, start, end = feather.COLOURWAYS[colourway]
+    if colourway == "native":
+        AppKit.NSColor.labelColor().setFill()
+        oval.fill()
+        return
+    colours = [
+        AppKit.NSColor.colorWithSRGBRed_green_blue_alpha_(*(int(h[i : i + 2], 16) / 255 for i in (1, 3, 5)), 1)
+        for h in (start, end)
+    ]
+    AppKit.NSGradient.alloc().initWithStartingColor_endingColor_(*colours).drawInBezierPath_angle_(oval, -45)
+
+
 class GeneralSection:
     title = "General"
     symbol = "gearshape"
@@ -157,10 +173,26 @@ class GeneralSection:
             t,
             160,
         )
+        self._icon_swatches = {}
+        icon_rows = []
+        for key, title in (("icon_light", "Icon in Light mode"), ("icon_dark", "Icon in Dark mode")):
+            row, self._icon_swatches[key] = cocoa_ui.swatches(
+                [(c, feather.COLOURWAYS[c][0]) for c in feather.COLOURWAY_IDS],
+                _paint_colourway,
+                lambda c, k=key: self._appearance.set(**{k: c}),
+            )
+            icon_rows.append(cocoa_ui.row(title, row))
         look = cocoa_ui.group(
-            [cocoa_ui.row("Theme", self._theme), cocoa_ui.row("Toast position", self._toast_position)],
+            [
+                cocoa_ui.row("Theme", self._theme),
+                cocoa_ui.row("Toast position", self._toast_position),
+                *icon_rows,
+                self._icon_preview(),
+            ],
             heading="Appearance",
-            help="Glass follows your Mac's own settings (System Settings › Appearance and Accessibility).",
+            help="Glass follows your Mac's own settings (System Settings › Appearance and Accessibility). "
+            "The menu bar picks the icon by its own appearance, which follows your wallpaper; Native "
+            "matches the system's menu-bar icons.",
         )
 
         self._notices = {
@@ -226,6 +258,28 @@ class GeneralSection:
         self._column = cocoa_ui.stack(groups, spacing=20, fill=True)
         self._refresh()
         return self._column
+
+    def _icon_preview(self):
+        """A light and a dark menu-bar strip, each with the idle feather and
+        the quill writing (still)."""
+        chips = []
+        for name, white in ((AppKit.NSAppearanceNameAqua, 0.95), (AppKit.NSAppearanceNameDarkAqua, 0.17)):
+            marks = [
+                MarkView.alloc().initWithAppearance_size_imageFor_(self._appearance, size, image_for)
+                for size, image_for in (
+                    (feather.GLYPH_PT, feather.glyph),
+                    (feather.WRITING_PT, lambda c: feather.frame(feather.STILL_FRAME, c)),
+                )
+            ]
+            chip = cocoa_ui.stack(marks, vertical=False, spacing=10)
+            chip.setEdgeInsets_(AppKit.NSEdgeInsets(3, 10, 3, 10))
+            chip.setAppearance_(AppKit.NSAppearance.appearanceNamed_(name))
+            chip.setWantsLayer_(True)
+            chip.layer().setCornerRadius_(6)
+            chip.layer().setBackgroundColor_(AppKit.NSColor.colorWithWhite_alpha_(white, 1).CGColor())
+            chips.append(chip)
+        title = cocoa_ui.label("Preview", secondary=True)
+        return cocoa_ui.row(title, cocoa_ui.stack(chips, vertical=False, spacing=8))
 
     def _cache_view(self):
         """The "Downloaded models" group from the last scan."""
@@ -295,6 +349,7 @@ class GeneralSection:
 
     def did_show(self) -> None:
         self._status.add_listener(self._status_changed)
+        self._appearance.add_listener(self._refresh_icons)
         self._refresh()
         self._status.rescan()
         self._measure_legacy()
@@ -303,6 +358,7 @@ class GeneralSection:
 
     def did_hide(self) -> None:
         self._status.remove_listener(self._status_changed)
+        self._appearance.remove_listener(self._refresh_icons)
         if self._permissions is not None:
             self._permissions.did_hide()
 
@@ -349,10 +405,15 @@ class GeneralSection:
         self._login.setState_(AppKit.NSControlStateValueOn if on else AppKit.NSControlStateValueOff)
         self._theme.setSelectedSegment_(THEMES.index(self._appearance.theme))
         self._toast_position.selectItemAtIndex_(TOAST_POSITIONS.index(self._appearance.toast_position))
+        self._refresh_icons()
         config = settings_store.effective_config_or_empty()
         for kind, control in self._notices.items():
             set_on(control, bool(setting(config, f"loading_{kind}", "notifications")))
         self._refresh_folder()
+
+    def _refresh_icons(self) -> None:
+        for key, views in self._icon_swatches.items():
+            cocoa_ui.select_swatch(views, getattr(self._appearance, key))
 
     def _refresh_folder(self) -> None:
         directory, source = local_models.cache_dir()

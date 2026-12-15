@@ -23,7 +23,8 @@ from typing import Protocol
 import AppKit
 import objc
 
-from snoozy_scribe import cocoa_ui, identity
+from snoozy_scribe import cocoa_ui, feather, identity
+from snoozy_scribe.feather_mark import MarkView
 
 SIDEBAR_WIDTH = 200
 SECTION_MARGIN = cocoa_ui.SECTION_SPACING
@@ -41,6 +42,7 @@ GLASS_TINT = 0.0  # alpha of a windowBackgroundColor tint on the glass (0 = none
 TITLEBAR_HEIGHT = 40  # clears the traffic lights
 SIDEBAR_PADDING = 10  # sidebar content from the glass edge
 HEADER_HEIGHT = 36  # app icon and name above the sections
+HEADER_MARK = 18  # the feather's side in the header (the menu-bar glyph's size)
 SELECTION_ALPHA = 0.1  # labelColor wash behind the selected row
 
 
@@ -139,10 +141,13 @@ class _Sidebar(AppKit.NSObject):
 
 
 class SettingsWindow:
-    def __init__(self, sections: list[Section]) -> None:
+    def __init__(self, sections: list[Section], appearance=None) -> None:
+        """`appearance` (AppearanceSettings) colours the header's feather;
+        without it the feather is Native."""
         if not sections:
             raise ValueError("SettingsWindow needs at least one section")
         self._sections = list(sections)
+        self._appearance = appearance
         # Per section: its scroll view once built.
         self._views: dict[int, AppKit.NSView] = {}
         self._current: int | None = None
@@ -292,10 +297,13 @@ class SettingsWindow:
         window.setContentSize_(cocoa_ui.SETTINGS_WINDOW_SIZE)
 
     def _sidebar_header(self):
-        """The app's mark and name, under the traffic lights."""
-        icon = AppKit.NSImageView.alloc().init()
-        icon.setImage_(cocoa_ui.symbol("pencil.and.scribble", 17, identity.APP_NAME))
-        icon.setContentTintColor_(AppKit.NSColor.controlAccentColor())
+        """The app's mark (the feather, in the Appearance colourways) and name,
+        under the traffic lights."""
+        if self._appearance is not None:
+            icon = MarkView.alloc().initWithAppearance_size_imageFor_(self._appearance, HEADER_MARK, feather.glyph)
+        else:
+            icon = AppKit.NSImageView.imageViewWithImage_(feather.glyph(feather.DEFAULT_COLOURWAY))
+            icon.setContentTintColor_(AppKit.NSColor.labelColor())
         name = AppKit.NSTextField.labelWithString_(identity.APP_NAME)
         name.setFont_(AppKit.NSFont.systemFontOfSize_weight_(15, AppKit.NSFontWeightSemibold))
         name.setLineBreakMode_(AppKit.NSLineBreakByTruncatingTail)

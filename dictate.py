@@ -27,7 +27,7 @@ from pathlib import Path
 import rumps
 from PyObjCTools.AppHelper import callAfter
 
-from snoozy_scribe import identity, paths, settings_store
+from snoozy_scribe import activity, identity, paths, settings_store
 from snoozy_scribe.dictation import updater
 from snoozy_scribe.dictation.appearance import AppearanceSettings
 from snoozy_scribe.dictation.cleanup import CleanupUnavailable, warm_up_messages
@@ -35,6 +35,7 @@ from snoozy_scribe.dictation.context import context_line, frontmost_context
 from snoozy_scribe.dictation.clipboard import copy_selection, paste_text, secure_input_active, set_clipboard_text
 from snoozy_scribe.dictation.hotkey_bindings import HotkeyBindings, config_hotkeys, hotkey_dictation_enabled
 from snoozy_scribe.dictation.hotkeys import HotkeyTap, menu_key_equivalent
+from snoozy_scribe.dictation.menubar_glyph import MenuBarGlyph
 from snoozy_scribe.dictation.permissions import all_granted, running_as_bundle
 from snoozy_scribe.dictation.recorder import SAMPLE_RATE, Recorder
 from snoozy_scribe.dictation.services import ServiceProvider
@@ -83,7 +84,9 @@ APP_BUNDLE_ID = identity.BUNDLE_ID
 # Shown in messages, with ~ for the home folder.
 LOG_PATH_DISPLAY = f"~/{identity.LOG_PATH.relative_to(Path.home())}"
 
-TITLES = {"idle": "✎", "loading": "✎…", "ready": "✎", "recording": "●", "transcribing": "✎⋯"}
+# Statuses that show the quill writing in the menu bar, as does any model
+# activity (activity.MODELS: other apps' requests, Transcribe audio runs).
+WRITING_STATUSES = {"loading", "recording", "transcribing"}
 STATUS_LABELS = {
     "idle": "Ready (models load on use)",
     "loading": "Loading models…",
@@ -198,11 +201,16 @@ def notify(message: str, title: str = identity.APP_NAME) -> None:
 
 class DictateApp(rumps.App):
     def __init__(self, config: dict) -> None:
-        super().__init__(identity.APP_NAME, title=TITLES["idle"], quit_button="Quit")
+        # No title: the feather image replaces rumps' name fallback before
+        # the run loop starts (before_start runs after the status item exists).
+        super().__init__(identity.APP_NAME, title=None, quit_button="Quit")
         self._config = config
         dictation = config.get("dictation") or {}
         # Theme and glass apply before any window or the pill exists.
         self._appearance = AppearanceSettings()
+        self._glyph = MenuBarGlyph(self._appearance)
+        rumps.events.before_start.register(lambda: self._glyph.attach(self._nsapp.nsstatusitem))
+        activity.MODELS.add_listener(lambda: callAfter(self._refresh_glyph))
         self._recorder = Recorder()
         self._vocab = VocabState(notify=lambda m: callAfter(notify, m))
         # Worker thread writes; others only read. "unloaded", "loading" or "ready".
@@ -346,8 +354,8 @@ class DictateApp(rumps.App):
     # --- UI (main thread) --------------------------------------------------
 
     def _set_status(self, status: str) -> None:
-        self.title = TITLES[status]
         self._status = status
+        self._refresh_glyph()
         self._refresh_status_item()
         self._dictate_item.title = "Stop Dictation" if status == "recording" else "Start Dictation"
         if self._overlay is not None:
@@ -357,6 +365,10 @@ class DictateApp(rumps.App):
                 self._overlay.show_transcribing()
             else:
                 self._overlay.hide()
+
+    def _refresh_glyph(self) -> None:
+        status = getattr(self, "_status", "idle")
+        self._glyph.set_writing(status in WRITING_STATUSES or activity.MODELS.active)
 
     def _refresh_status_item(self) -> None:
         label = STATUS_LABELS[getattr(self, "_status", "idle")]
@@ -394,7 +406,7 @@ class DictateApp(rumps.App):
     def _hotkey_refusal(self) -> str | None:
         if not self._tap.active:
             return "Hotkeys need Accessibility first; see Settings… › General › Permissions."
-        if self._mode is not None or self.title not in (TITLES["ready"], TITLES["loading"]):
+        if self._mode is not None or getattr(self, "_status", "idle") not in ("idle", "ready", "loading"):
             return "Wait until dictation is idle before changing a hotkey."
         return None
 
@@ -631,7 +643,8 @@ class DictateApp(rumps.App):
                     TranscriptionSection(status, open_transcribe=self._open_transcribe_window),
                     VocabularySection(),
                     ModelServerSection(self._server, status),
-                ]
+                ],
+                appearance=self._appearance,
             )
         self._settings_window.show(section, anchor)
 

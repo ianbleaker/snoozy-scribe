@@ -70,7 +70,7 @@ if [ "$(osascript -e "application id \"$BUNDLE_ID\" is running" 2>/dev/null)" = 
     i=0
     while [ "$(osascript -e "application id \"$BUNDLE_ID\" is running")" = true ]; do
         i=$((i + 1))
-        [ "$i" -le 20 ] || fail "$APP_NAME didn't quit; quit it from the ✎ menu and rerun."
+        [ "$i" -le 20 ] || fail "$APP_NAME didn't quit; quit it from its menu-bar icon and rerun."
         sleep 0.5
     done
 fi

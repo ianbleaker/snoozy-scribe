@@ -190,6 +190,64 @@ def symbol(name: str, size: float = 16, description: str | None = None):
 FALLBACK_TINT_ALPHA = 0.43
 
 
+SWATCH = 22  # a swatch's side, ring included
+
+
+class Swatch(AppKit.NSView):
+    """A round swatch for one choice, ringed when selected. `paint(oval)`
+    fills the circle (an NSBezierPath, the swatch inset 3 pt) on each draw,
+    so a dynamic colour follows the appearance; a click calls
+    `on_pick(value)`."""
+
+    def initWithValue_tooltip_paint_onPick_(self, value, tooltip, paint, on_pick):
+        self = objc.super(Swatch, self).initWithFrame_(AppKit.NSMakeRect(0, 0, SWATCH, SWATCH))
+        if self is None:
+            return None
+        self.value = value
+        self._paint = paint
+        self._on_pick = on_pick
+        self._selected = False
+        self.setToolTip_(tooltip)
+        self.setTranslatesAutoresizingMaskIntoConstraints_(False)
+        self.widthAnchor().constraintEqualToConstant_(SWATCH).setActive_(True)
+        self.heightAnchor().constraintEqualToConstant_(SWATCH).setActive_(True)
+        return self
+
+    def setSelected_(self, selected):
+        self._selected = bool(selected)
+        self.setNeedsDisplay_(True)
+
+    def drawRect_(self, _rect):
+        self._paint(AppKit.NSBezierPath.bezierPathWithOvalInRect_(AppKit.NSInsetRect(self.bounds(), 3, 3)))
+        if self._selected:
+            AppKit.NSColor.labelColor().setStroke()
+            ring = AppKit.NSBezierPath.bezierPathWithOvalInRect_(AppKit.NSInsetRect(self.bounds(), 1, 1))
+            ring.setLineWidth_(1.5)
+            ring.stroke()
+
+    def mouseDown_(self, _event):
+        self._on_pick(self.value)
+
+    def acceptsFirstMouse_(self, _event):
+        return True
+
+
+def swatches(choices, paint: Callable, on_pick: Callable):
+    """A horizontal row of Swatches and the list of them. `choices`:
+    (value, tooltip) pairs; `paint(value, oval)` fills one."""
+    views = [
+        Swatch.alloc().initWithValue_tooltip_paint_onPick_(value, tip, lambda oval, v=value: paint(v, oval), on_pick)
+        for value, tip in choices
+    ]
+    return stack(views, vertical=False, spacing=6), views
+
+
+def select_swatch(views, value) -> None:
+    """Ring the swatch for `value` and only it."""
+    for view in views:
+        view.setSelected_(view.value == value)
+
+
 def glass_tint():
     """The fallback surface's tint (macOS 15–25 only; real glass is never tinted)."""
     return AppKit.NSColor.windowBackgroundColor().colorWithAlphaComponent_(FALLBACK_TINT_ALPHA)
