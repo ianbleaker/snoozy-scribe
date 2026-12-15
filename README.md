@@ -1,6 +1,6 @@
 # snoozy-scribe
 
-### Work less, snooze more.
+### Type less, snooze more.
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/hero.png">
