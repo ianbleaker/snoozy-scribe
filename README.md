@@ -1,11 +1,13 @@
 # snoozy-scribe
 
-Talk to your Mac and the words land where you're typing. snoozy-scribe is a menu-bar app for push-to-talk dictation: hold a key, speak, let go, and tidy text is pasted into whatever app you're in. Everything runs on your Mac. There's no account and no cloud service, and nothing you say leaves the machine.
+### Work less, snooze more.
+
+**Your own personal Scribe.** Dictate anywhere and transcribe audio, using your own vocabulary and terminology. Strictly local.
 
 - **Dictation that cleans itself up.** Whisper transcribes, then a small local language model fixes punctuation and drops the fillers, false starts and self-corrections ("send it to Bob, no, Alice" → "Send it to Alice.").
 - **Your words, spelled right.** Teach it the names and jargon it gets wrong, and it fixes them from then on.
 - **Recordings into transcripts.** Turn audio files, folders of them, or Craig exports of Discord sessions into Markdown transcripts with speakers and timestamps.
-- **Local models for your other apps.** Optionally serve its models to other apps through an OpenAI-compatible API.
+- **Optional: Serve local models for your other apps** Optionally serve its models to other apps through an OpenAI-compatible API.
 
 ## Get started
 
