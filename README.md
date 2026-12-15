@@ -29,6 +29,8 @@ Then **hold right Option**, say something, and let go. Optional auto-update.
 
 ## Learn more
 
+snoozy-scribe is in **early development** and is being improved and changed all the time. Feedback encouraged!
+
 - [Install](docs/install.md): permissions, updates, where your settings and data live, and troubleshooting.
 - [Dictation](docs/dictation.md): hotkeys, the menu, and fixing words it gets wrong.
 - [Settings and config](docs/settings.md): every Settings section, `config.yaml` and the cleanup prompts.
