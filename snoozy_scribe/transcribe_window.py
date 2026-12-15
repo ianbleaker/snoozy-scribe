@@ -508,9 +508,12 @@ class TranscribeWindow:
         self._window.makeKeyAndOrderFront_(None)
 
     def _build(self) -> None:
+        glass = cocoa_ui.has_glass()
         style = (
             AppKit.NSWindowStyleMaskTitled | AppKit.NSWindowStyleMaskClosable | AppKit.NSWindowStyleMaskMiniaturizable
         )
+        if glass:
+            style |= AppKit.NSWindowStyleMaskFullSizeContentView
         window = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
             AppKit.NSMakeRect(0, 0, WINDOW_WIDTH, 400), style, AppKit.NSBackingStoreBuffered, False
         )
@@ -520,19 +523,33 @@ class TranscribeWindow:
         window.setDelegate_(self._delegate)
         self._window = window
         self._group = TranscribeRunGroup(self._targets, on_layout=self._fit, on_open_settings=self._on_open_settings)
-        root = AppKit.NSView.alloc().init()
         view = self._group.view
         view.setTranslatesAutoresizingMaskIntoConstraints_(False)
-        root.addSubview_(view)
-        margin = cocoa_ui.SECTION_SPACING
-        for a, b in (
-            (view.leadingAnchor(), root.leadingAnchor()),
-            (view.topAnchor(), root.topAnchor()),
-            (root.trailingAnchor(), view.trailingAnchor()),
-            (root.bottomAnchor(), view.bottomAnchor()),
-        ):
-            a.constraintEqualToAnchor_constant_(b, margin).setActive_(True)
-        window.setContentView_(root)
+        if glass:
+            # The Settings glass shell without the sidebar (visual-language,
+            # Transcribe audio window): the title sits on the glass above the
+            # content panel.
+            window.setTitlebarAppearsTransparent_(True)
+            titlebar = window.frame().size.height - window.contentLayoutRect().size.height
+            root = cocoa_ui.glass_shell(window, (WINDOW_WIDTH, 400))
+            panel = cocoa_ui.shell_panel()
+            panel.setTranslatesAutoresizingMaskIntoConstraints_(False)
+            root.addSubview_(panel)
+            inset = cocoa_ui.SHELL_INSET
+            for a, b, k in (
+                (panel.leadingAnchor(), root.leadingAnchor(), inset),
+                (panel.topAnchor(), root.topAnchor(), titlebar),
+                (root.trailingAnchor(), panel.trailingAnchor(), inset),
+                (root.bottomAnchor(), panel.bottomAnchor(), inset),
+            ):
+                a.constraintEqualToAnchor_constant_(b, k).setActive_(True)
+            container = panel.contentView()
+        else:
+            root = AppKit.NSView.alloc().init()
+            window.setContentView_(root)
+            container = root
+        container.addSubview_(view)
+        cocoa_ui.pin_edges(view, container, cocoa_ui.SECTION_SPACING)
         self._root = root
         self._fit()
         window.center()
@@ -545,7 +562,10 @@ class TranscribeWindow:
         height = self._root.fittingSize().height
         frame = self._window.frame()
         top = frame.origin.y + frame.size.height
-        new = self._window.frameRectForContentRect_(AppKit.NSMakeRect(0, 0, WINDOW_WIDTH, height))
+        if self._window.styleMask() & AppKit.NSWindowStyleMaskFullSizeContentView:
+            new = AppKit.NSMakeRect(0, 0, WINDOW_WIDTH, height)  # the content covers the titlebar
+        else:
+            new = self._window.frameRectForContentRect_(AppKit.NSMakeRect(0, 0, WINDOW_WIDTH, height))
         self._window.setFrame_display_(
             AppKit.NSMakeRect(frame.origin.x, top - new.size.height, new.size.width, new.size.height), True
         )
