@@ -67,7 +67,7 @@ won't fire inside a correct `sky-ward`.
 ## Capturing terms from the menu
 
 The dictation app's menu has **Fix Last Dictation…** and **Add Selection to
-Vocabulary** (see the [README](../README.md#menu)); type a new term straight
+Vocabulary** (see [Dictation](dictation.md#menu)); type a new term straight
 into Settings › Vocabulary with **+ Term**. In any app, right-click a
 misheard word or phrase and choose **Services › Should Be…** to save it as a
 `Misheard as` variant of the term you type.

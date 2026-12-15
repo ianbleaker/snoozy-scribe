@@ -2,7 +2,7 @@
 # Install or repair: builds .venv from requirements.lock, and builds and
 # installs the app to ~/Applications. Settings and data live in
 # ~/Library/Application Support/snoozy-scribe/, created on first run. Safe to rerun, e.g. after `git pull` or a Homebrew Python
-# upgrade. See README.md ("Install") and docs/development.md.
+# upgrade. See docs/install.md and docs/development.md.
 #
 # The app is signed with a self-signed certificate this script creates in the
 # login keychain, so permission grants survive rebuilds. It is rebuilt only

@@ -3,7 +3,7 @@
 
 Hold the hotkey, speak, release: the clip is transcribed by Whisper and
 cleaned up by a small local model (each on an engine child, #196, #204), and pasted into the frontmost app. See
-README.md ("Using it").
+docs/dictation.md.
 
 Threads: rumps owns the main thread. The hotkey tap runs on its own thread
 and only enqueues events. A control thread opens and closes the mic. One
