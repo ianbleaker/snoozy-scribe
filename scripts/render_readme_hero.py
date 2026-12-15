@@ -52,8 +52,10 @@ def main() -> None:
         frames = [work / f"f{i:03d}.png" for i in range(round(SECONDS * FPS))]
         with ThreadPoolExecutor(8) as pool:
             list(pool.map(lambda i: shot(page, frames[i], f"?t={i / FPS:.4f}"), range(len(frames))))
+        # Every frame a keyframe: lossy delta frames streak the gradients.
         subprocess.run(
-            ["img2webp", "-loop", "0", "-lossy", "-q", "78", "-m", "6", "-d", str(1000 // FPS),
+            ["img2webp", "-loop", "0", "-lossy", "-q", "85", "-m", "6", "-sharp_yuv", "-exact",
+             "-kmin", "1", "-kmax", "1", "-d", str(1000 // FPS),
              *map(str, frames), "-o", str(OUT / "hero.webp")],
             check=True, capture_output=True,
         )
