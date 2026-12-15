@@ -4,13 +4,13 @@ A local CLI tool that transcribes audio into a Markdown transcript with per-line
 
 Runs fully offline via [`mlx-whisper`](https://github.com/ml-explore/mlx-examples) on Apple Silicon's Metal GPU — no cloud API calls.
 
-The dictation app is covered in the [README](../README.md).
+The dictation app is covered in [Dictation](dictation.md).
 
 ## Setup
 
 Audio is decoded by macOS (AVFoundation), so FLAC, WAV, MP3, M4A and AAC need nothing extra. `.ogg` recordings are the exception: they need ffmpeg (`brew install ffmpeg`), or convert them to FLAC first.
 
-Settings and data live in `~/Library/Application Support/snoozy-scribe/`, created on first run (see the README, "Where things live"); the paths below are relative to it unless they start with `~`. Map Discord usernames to display names in **Settings… › Transcription › Speakers** (or `speaker_map` in `settings/config.yaml` there).
+Settings and data live in `~/Library/Application Support/snoozy-scribe/`, created on first run (see [Where things live](install.md#where-things-live)); the paths below are relative to it unless they start with `~`. Map Discord usernames to display names in **Settings… › Transcription › Speakers** (or `speaker_map` in `settings/config.yaml` there).
 
 Settings › Transcription also sets the Whisper model, language, vocabularies, output and drop folders, timestamps, markers and the transcript cleanup model. Its **Advanced** area, collapsed at the bottom of the section, holds the tuning keys: decoding thresholds and `best_of`, VAD and merge timings, the mic-bleed thresholds, the filler, backchannel and hallucination lists (one entry per line), the laughter gap, `timestamp_format`, `line_format`, the cache-prune age and the transcript cleanup limits. "Reset to defaults" there clears just those. Every choice is saved in `data/dictation-state.json` and layered over `settings/config.yaml`, so `transcribe.py`, `clean_transcript.py` and the Transcribe audio window all use them, and config.yaml never needs editing. They apply only with the default config: `--config <path>` reads that file as-is.
 

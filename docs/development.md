@@ -1,5 +1,22 @@
 # Development
 
+## Running from a clone
+
+To run from a clone instead of the download, you also need [Homebrew](https://brew.sh), its Python 3.14 (`brew install python@3.14`) and Xcode's command-line tools (`xcode-select --install`). Full Xcode is optional: with it, the dev app gets the lilac accent and pill colours (see [The app bundle](#the-app-bundle)); without it, it uses the system accent:
+
+```sh
+git clone https://github.com/ianbleaker/snoozy-scribe.git
+cd snoozy-scribe
+./setup.sh
+```
+
+`setup.sh` builds `.venv` and builds and installs the dev app to `~/Applications/snoozy-scribe Dev.app`. It has its own bundle ID, so it keeps its permission grants separate from a downloaded release, and both share the settings folder. The first run also creates a self-signed code-signing certificate in your login keychain, so macOS asks for your password once; the app is signed with it so the grants survive rebuilds (without it the app is signed ad-hoc, and every rebuild needs the grants again). Rerun `./setup.sh` any time (after `git pull`, say); it only rebuilds the app when it has to. Pass `--rebuild-app` to force a rebuild.
+
+- **The dev app won't start after a Homebrew Python upgrade, or after moving the repo**: rerun `./setup.sh`. It recreates `.venv` and rebuilds the app.
+- **Old dev copy in `/Applications`**: earlier dev installs had you drag the app there, and that copy goes stale. Delete it and use `~/Applications/snoozy-scribe Dev.app`; if you turned **Launch at login** on from the old copy, toggle it off and on from the new one. `setup.sh` warns when it finds one.
+
+Building and publishing releases: [releasing.md](releasing.md).
+
 ## Repo layout
 
 ```
@@ -32,7 +49,7 @@ writer.py         the transcript .md and its .errors.md / .pruned.md companions
 
 `snoozy_scribe/transcript_format.py` holds the transcript markers and file suffixes shared with the cleanup pass (`transcript_cleanup.py`, `clean_transcript.py`). Every module except `whisper_track.py` stays free of mlx, so tests import them without loading Whisper. Library code raises `TranscriptionError` rather than exiting; only `transcribe.py`'s `main()` and `__main__` block exit. Nothing under `snoozy_scribe/` imports `transcribe`, which runs as `__main__`.
 
-Settings and data aren't in the repo: they live in `~/Library/Application Support/snoozy-scribe/` (layout in the README, "Where things live"), and relative config paths resolve against it. `snoozy_scribe/paths.py` defines the locations, and `paths.ensure_user_dirs()`, which every entry point calls, creates the folder and copies the default config and example vocabulary into it when they're missing.
+Settings and data aren't in the repo: they live in `~/Library/Application Support/snoozy-scribe/` (layout in [Where things live](install.md#where-things-live)), and relative config paths resolve against it. `snoozy_scribe/paths.py` defines the locations, and `paths.ensure_user_dirs()`, which every entry point calls, creates the folder and copies the default config and example vocabulary into it when they're missing.
 
 To test a fresh install without touching your own settings, point `SNOOZY_SCRIBE_HOME` at an empty folder: `SNOOZY_SCRIBE_HOME=/tmp/scribe-home .venv/bin/python transcribe.py …`.
 

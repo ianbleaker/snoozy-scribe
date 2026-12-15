@@ -220,7 +220,7 @@ timestamp_mode: "elapsed"
 line_format: "[{timestamp}] {speaker}: {text}"
 
 # Menu-bar dictation (dictate.py). Every key is optional; the values below
-# are the defaults. See README.md ("Config").
+# are the defaults. See docs/settings.md ("Config").
 dictation:
   # Hotkeys can also be set in Settings… › Dictation by pressing them;
   # those are saved in data/dictation-state.json under Application Support
