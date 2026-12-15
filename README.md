@@ -2,6 +2,11 @@
 
 ### Work less, snooze more.
 
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/hero.png">
+  <img src="docs/images/hero.webp" width="880" alt="A spoken sentence, &quot;um, so send the the draft to Bob, no, Alice, by Friday&quot;, has its filler words and self-correction struck through, and a quill writes the cleaned result: &quot;Send the draft to Alice by Friday.&quot;">
+</picture>
+
 **Your own personal Scribe.** Dictate anywhere and transcribe audio, using your own vocabulary and terminology. Strictly local.
 
 - **Dictation that cleans itself up.** A local STT model transcribes, then a small local language model fixes punctuation and drops the fillers, false starts and self-corrections ("send it to Bob, no, Alice" → "Send it to Alice.").

@@ -137,3 +137,7 @@ A narrow pytest suite in `tests/` covers deterministic logic only: the model ser
 ## Testing dictation without the app
 
 Test the pipeline without the app: `.venv/bin/python dictate.py --once clip.wav` prints the `RAW:` and `CLEAN:` text. It runs Whisper and the cleanup model in engine processes on a private pool, stopped on exit, and decodes like the app (AVFoundation; ffmpeg only for `.ogg`). `--print-context` prints the frontmost app and window after 3 s.
+
+## README hero image
+
+`docs/images/hero.webp` (animated) and `hero.png` (the still, shown when reduced motion is on) come from the page in `scripts/readme_hero/` (`hero.html` for the layout, `anim.js` for the timeline). `.venv/bin/python scripts/render_readme_hero.py` renders both with headless Google Chrome and `img2webp` (`brew install webp`), using the Lilac feather from `snoozy_scribe/icons/feather/app.svg`. Open `hero.html` in Chrome with `?t=<seconds>` to check one frame while editing (the `{{QUILL}}` placeholder only fills in when the script renders).
