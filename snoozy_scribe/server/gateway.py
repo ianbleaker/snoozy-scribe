@@ -181,6 +181,36 @@ def apply_seed(path: str, payload: dict) -> bool:
     return True
 
 
+def _format_type(value: object) -> object:
+    return value.get("type") if isinstance(value, dict) else None
+
+
+def structured_output_requested(payload: dict) -> bool:
+    """Whether a request asks for structured output, which mlx_vlm refuses
+    while a drafter is loaded (#193): a Chat Completions `response_format`,
+    a Responses `text.format` (either with a type other than "text"), or a
+    Messages `output_config.format` with a JSON schema."""
+    for kind in (
+        _format_type(payload.get("response_format")),
+        _format_type(payload["text"].get("format")) if isinstance(payload.get("text"), dict) else None,
+    ):
+        if kind is not None and kind != "text":
+            return True
+    output_config = payload.get("output_config")
+    fmt = output_config.get("format") if isinstance(output_config, dict) else None
+    return _format_type(fmt) == "json_schema"
+
+
+def drafting_refusal(model: str) -> JSONResponse:
+    return error(
+        400,
+        "structured_output_with_drafting",
+        f"{model} runs with speculative drafting, which can't produce structured output (response_format). "
+        "Turn off Speculative drafting for it in Settings › Model Server, or send the request without "
+        "response_format.",
+    )
+
+
 def stats_model(requested: object) -> str | None:
     """A stats record's `model` when nothing was resolved: the requested
     value as a string, or None."""
@@ -403,6 +433,12 @@ def create_app(
                     if failure:
                         return failure
                     resolved = model
+                    if (
+                        isinstance(model, str)
+                        and structured_output_requested(payload)
+                        and await asyncio.to_thread(models.active_drafter, model)
+                    ):
+                        return drafting_refusal(model)
                     changed = model != payload.get("model")
                     payload["model"] = model
                     if isinstance(model, str) and stats_path in SAMPLING_PATHS:
