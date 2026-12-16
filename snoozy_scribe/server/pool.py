@@ -268,12 +268,13 @@ def respawn_allowed(history: list[float], now: float) -> bool:
 
 def estimate_bytes(model: str) -> int:
     """`model`'s size on disk: a local folder's files, a downloaded repo's
-    cache, else 0."""
+    cache (plus its active drafter's, #193), else 0."""
     path = Path(model).expanduser()
     if path.is_dir():
         return folder_bytes(path, follow_symlinks=True)
     if "/" in model or models.is_downloaded(model):
-        return models.downloaded_size(model)
+        drafter = models.active_drafter(model)
+        return models.downloaded_size(model) + (models.downloaded_size(drafter) if drafter else 0)
     return 0
 
 
