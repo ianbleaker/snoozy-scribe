@@ -168,11 +168,6 @@ class Downloader:
         self.active_repo, self._proc = None, None
         self.error = None if self._cancelled else error
         self._changed()
-        # A model with a measured drafter (#193) fetches it next: the server
-        # never downloads. Last, since start() refuses while one is active.
-        drafter = models.drafter_for(repo)
-        if drafter and not self._cancelled and error is None and not models.is_downloaded(drafter):
-            self.start(drafter)
 
 
 def main() -> int:

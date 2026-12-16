@@ -77,15 +77,3 @@ def test_allow_over_still_applies_the_cap():
     assert admit(busy, GB, LIMIT, 2, True) == ("busy", [], ["a", "b"])
     pinned = [view("p", 1, pinned=True), view("q", 1, pinned=True)]
     assert admit(pinned, GB, LIMIT, 2, True) == ("never", [], ["p", "q"])
-
-
-def test_estimate_counts_the_active_drafter(monkeypatch):
-    """#193: the drafter loads into the same engine, so admission counts it."""
-    from snoozy_scribe.server import models, pool
-
-    sizes = {"org/target": 7 * 2**30, "org/drafter": 2**28}
-    monkeypatch.setattr(models, "downloaded_size", lambda repo: sizes[repo])
-    monkeypatch.setattr(models, "active_drafter", lambda repo: None)
-    assert pool.estimate_bytes("org/target") == 7 * 2**30
-    monkeypatch.setattr(models, "active_drafter", lambda repo: "org/drafter")
-    assert pool.estimate_bytes("org/target") == 7 * 2**30 + 2**28

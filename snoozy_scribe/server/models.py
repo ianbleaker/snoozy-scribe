@@ -408,9 +408,7 @@ def role_choices(role: str, cached_repos) -> list[str]:
     choices = [default_model(role)]
     choices += [repo for repo in cached_repos if guess_role(repo) == role and not engine_cant_load(repo)]
     choices += added(role)
-    # A drafter's config has a model_type too, but it can't serve a role.
-    drafters = set(KNOWN_DRAFTERS.values())
-    return [repo for repo in dict.fromkeys(choices) if repo not in drafters]
+    return list(dict.fromkeys(choices))
 
 
 def default_model(role: str) -> str:
@@ -592,60 +590,6 @@ def effective_sampling(repo: str) -> dict:
     """The sampling a request without any gets: per field, the user's
     override, else the checkpoint's value, else nothing."""
     return {**checkpoint_sampling(repo), **sampling_overrides(repo)}
-
-
-# Speculative drafters (#193): chat model -> the drafter its engine child
-# loads (MLX_VLM_DRAFT_MODEL). Only pairs measured faster on Scribe's engine
-# belong here (analysis/speculative-drafting-m1.md in the companion repo):
-# on M1 Max every drafter tried slowed the MoE chat models (Qwen4-35B-A3B,
-# gemma-4-26B-A4B) down, while the dense 12B gained 18-45%.
-KNOWN_DRAFTERS: dict[str, str] = {
-    "mlx-community/gemma-4-12B-it-4bit": "mlx-community/gemma-4-12B-it-assistant-4bit",
-}
-
-
-def drafter_for(repo: str) -> str | None:
-    """The measured drafter for `repo`, whether or not it's on or downloaded."""
-    return KNOWN_DRAFTERS.get(repo)
-
-
-def _drafting_flag(value, repo: str, source: str) -> bool:
-    if isinstance(value, bool):
-        return value
-    log.warning("model server: ignoring drafting for %s in %s: %r is not true or false", repo, source, value)
-    return True
-
-
-def drafting_enabled(repo: str) -> bool:
-    """Whether the user lets `repo` draft (Settings state > config.yaml
-    `server.drafting`, per repo). On by default; only matters for a repo
-    in KNOWN_DRAFTERS."""
-    return server_choice(
-        ("drafting", repo),
-        lambda value: _drafting_flag(value, repo, "Settings"),
-        True,
-        config_coerce=lambda value: _drafting_flag(value, repo, "config.yaml"),
-    )
-
-
-def set_drafting_enabled(repo: str, on: bool) -> None:
-    def change(saved: dict) -> None:
-        drafting = saved.get("drafting")
-        drafting = dict(drafting) if isinstance(drafting, dict) else {}
-        drafting[repo] = bool(on)
-        saved["drafting"] = drafting
-
-    update_server_state(change)
-
-
-def active_drafter(repo: str) -> str | None:
-    """The drafter `repo`'s engine loads: a known one, turned on and
-    downloaded. A missing drafter means no drafting, not an error: the
-    engine runs offline and would fail to load it."""
-    drafter = drafter_for(repo)
-    if drafter is None or not drafting_enabled(repo) or not is_downloaded(drafter):
-        return None
-    return drafter
 
 
 # Repos the app is downloading right now (from Settings).

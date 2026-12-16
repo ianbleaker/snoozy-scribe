@@ -210,20 +210,6 @@ class ServerController:
 
         threading.Thread(target=work, name="model-server-replace", daemon=True).start()
 
-    def restart_model(self, model: str) -> None:
-        """`model`'s engine settings changed (its drafter, #193): stop its
-        engine, then pin per the roles' choices, on one thread. A model no
-        role pins starts again on its next request, with the new settings."""
-        if not self.running:
-            return
-        gateway = self._gateway
-
-        def work() -> None:
-            self.pool.stop(model)
-            gateway.pin_roles()
-
-        threading.Thread(target=work, name="model-server-restart-model", daemon=True).start()
-
     def refresh_pins(self) -> None:
         """Pin or unpin models per each role's idle choice (models.role_pinned)
         while running, on a thread (pinning warms the model)."""

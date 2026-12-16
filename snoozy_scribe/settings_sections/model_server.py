@@ -448,15 +448,10 @@ class ModelServerSection:
             rows.append(cocoa_ui.row(SAMPLING_LABELS[field], number.field))
         self._sampling_reset = cocoa_ui.button("Use model defaults", lambda _s: self._clear_sampling(), t)
         rows.append(cocoa_ui.row("", self._sampling_reset))
-        # Speculative drafting (#193): only drafters measured faster.
-        self._drafting = cocoa_ui.checkbox("", lambda _s: self._drafting_changed(), t)
-        self._drafter_download = cocoa_ui.button("Download drafter", lambda _s: self._download_drafter(), t)
-        rows.append(cocoa_ui.row("Speculative drafting", self._drafting, self._drafter_download))
         return cocoa_ui.group(
             rows,
-            heading="Per-model settings",
-            help="Sampling applies when a client sends none of its own. Drafting speeds up decoding and only lists "
-            "drafters measured faster on this Mac's engine.",
+            heading="Sampling",
+            help="Applies when a client sends no sampling settings. Clients that send their own keep them.",
         )
 
     def _sampling_choices(self) -> list[str]:
@@ -495,37 +490,6 @@ class ModelServerSection:
             number.set_value(overrides.get(field))
             number.field.setEnabled_(repo is not None)
         self._sampling_reset.setEnabled_(bool(overrides))
-        self._refresh_drafting()
-
-    def _refresh_drafting(self) -> None:
-        repo = self._sampling_repo
-        drafter = models.drafter_for(repo) if repo else None
-        if drafter is None:
-            self._drafting.setTitle_("No measured drafter for this model")
-            self._drafting.setState_(0)
-            self._drafting.setEnabled_(False)
-            self._drafter_download.setHidden_(True)
-            return
-        self._drafting.setTitle_(f"Draft with {drafter}")
-        self._drafting.setState_(1 if models.drafting_enabled(repo) else 0)
-        self._drafting.setEnabled_(True)
-        self._drafter_download.setHidden_(models.is_downloaded(drafter) or models.is_downloading(drafter))
-        self._drafter_download.setEnabled_(self._downloader.active_repo is None)
-
-    def _drafting_changed(self) -> None:
-        repo = self._sampling_repo
-        if repo is None or models.drafter_for(repo) is None:
-            return
-        models.set_drafting_enabled(repo, bool(self._drafting.state()))
-        self._server.restart_model(repo)
-        self._refresh_drafting()
-
-    def _download_drafter(self) -> None:
-        drafter = models.drafter_for(self._sampling_repo) if self._sampling_repo else None
-        if drafter is None or self._downloader.active_repo is not None:
-            return
-        self._downloader.start(drafter)
-        self._refresh_drafting()
 
     def _sampling_picked(self) -> None:
         self._sampling_repo = self._sampling_model.selectedItem().representedObject()
@@ -783,16 +747,9 @@ class ModelServerSection:
     def _download_changed(self) -> None:
         active = self._downloader.active_repo
         if active != self._last_download:
-            previous = self._last_download
-            finished, self._last_download = previous is not None and active is None, active
+            finished, self._last_download = self._last_download is not None and active is None, active
             if finished:
                 self._server.refresh_pins()
-                # A drafter landed (#193): its model's engine restarts to load it.
-                for model, drafter in models.KNOWN_DRAFTERS.items():
-                    if drafter == previous and models.is_downloaded(drafter):
-                        self._server.restart_model(model)
-        if self._shown:
-            self._refresh_drafting()
 
     def _assign(self, role: str, repo: str | None) -> None:
         old = models.assigned(role)
