@@ -780,9 +780,9 @@ mlx-metal==0.32.5 \
     --hash=sha256:b63657c86bcdce634536717b2415464da7b944ef09134cb96e90b3dc8ad043eb \
     --hash=sha256:c662c3543b9c5da2cbe121269cdf099d14447a48dac2d4d3e96965df3629c787
     # via -r requirements.lock
-mlx-vlm==0.8.4 \
-    --hash=sha256:0cd209b4917207dbbb60cfd8fb51ab5c48de3fd8410975c023f983c223acbe17 \
-    --hash=sha256:b3a9d4d6f968690e3903ab320f8c0d9dd00f840a21f7ccfb884622aadf8b2eb0
+mlx-vlm==0.8.5 \
+    --hash=sha256:5754d4d75dbfc608fd2836d211d75db039cd506481f7f1000baf038d7126cb29 \
+    --hash=sha256:7c5220d0d69191fca2c1d26713307002fd1a5cf24d32e740a404ed2dc56010e8
     # via -r requirements.lock
 mlx-whisper==0.4.3 \
     --hash=sha256:6b82b6597a994643a3e5496c7bc229a672e5ca308458455bfe276e76ae024489
