@@ -58,6 +58,30 @@ APC_ENV = {
 }
 
 
+def engine_env(model: str, slots: int) -> dict:
+    """The environment of `model`'s engine child."""
+    env = dict(os.environ)
+    env["HF_HUB_CACHE"] = str(models.cache_dir()[0])
+    # The engine loads only what is already cached: a client request
+    # must never trigger a multi-GB download.
+    env["HF_HUB_OFFLINE"] = "1"
+    env["PYTHONUNBUFFERED"] = "1"
+    for name, value in APC_ENV.items():
+        env.setdefault(name, value)
+    # mlx_vlm's non-distributed server batches every request it gets;
+    # the pool's slots only mean something if the child takes no more.
+    env.setdefault("MLX_VLM_MAX_NUM_SEQS", str(slots))
+    # A drafter applies to every model the child loads, so it's set per
+    # model (#193), never inherited: one set in a shell would otherwise
+    # land on Whisper and TTS engines too.
+    for name in [name for name in env if name.startswith("MLX_VLM_DRAFT_")]:
+        del env[name]
+    drafter = models.active_drafter(model)
+    if drafter is not None:
+        env["MLX_VLM_DRAFT_MODEL"] = drafter
+    return env
+
+
 class EngineStartError(Exception):
     def __init__(self, message: str, log_path: Path = LOG_PATH) -> None:
         super().__init__(message)
@@ -334,17 +358,8 @@ class Engine:
 
         port = _free_port()
         base_url = f"http://127.0.0.1:{port}"
-        env = dict(os.environ)
-        env["HF_HUB_CACHE"] = str(models.cache_dir()[0])
-        # The engine loads only what is already cached: a client request
-        # must never trigger a multi-GB download.
-        env["HF_HUB_OFFLINE"] = "1"
-        env["PYTHONUNBUFFERED"] = "1"
-        for name, value in APC_ENV.items():
-            env.setdefault(name, value)
-        # mlx_vlm's non-distributed server batches every request it gets;
-        # the pool's slots only mean something if the child takes no more.
-        env.setdefault("MLX_VLM_MAX_NUM_SEQS", str(ENGINE_SLOTS))
+        env = engine_env(self.model, ENGINE_SLOTS)
+        drafter = env.get("MLX_VLM_DRAFT_MODEL")
         # Through engine_child, which exits if this process dies without
         # stopping it (crash, force quit).
         argv = [
@@ -372,7 +387,10 @@ class Engine:
                 log_file.flush()
         except OSError as e:
             raise EngineStartError(f"Couldn't start the model engine: {e}. See {LOG_PATH}.") from e
-        log.info("model server: engine pid %d for %s starting on %s", proc.pid, self.model, base_url)
+        log.info(
+            "model server: engine pid %d for %s starting on %s%s",
+            proc.pid, self.model, base_url, f" (drafter {drafter})" if drafter else "",
+        )  # fmt: skip
 
         deadline = time.monotonic() + timeout
         while True:
