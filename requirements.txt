@@ -38,7 +38,7 @@ sounddevice>=0.5,<0.6
 # The engine child: mlx_vlm.server serves chat, transcription and speech from
 # one process (0.8.4 for Qwen4). Also brings fastapi, uvicorn and httpx, which
 # the gateway uses.
-mlx-vlm>=0.8.4,<0.9
+mlx-vlm>=0.8.5,<0.9
 # Speech models for mlx_vlm.server's /v1/audio/* routes (Voxtral TTS).
 mlx-audio[tts]>=0.6.8,<0.7
 # mlx_vlm's prefix cache reads free RAM before every prefill and store: with
