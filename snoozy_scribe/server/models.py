@@ -380,6 +380,13 @@ def _is_cached(repo: str, filename: str) -> bool:
         return False
 
 
+def is_whisper(repo: str) -> bool:
+    """Whether a cached repo is a Whisper checkpoint (its cached config.json's
+    `model_type` is "whisper"). Uncached: False."""
+    config = _cached_json(repo, "config.json")
+    return isinstance(config, dict) and config.get("model_type") == "whisper"
+
+
 def engine_cant_load(repo: str) -> bool:
     """Whether a cached checkpoint is one the engine refuses: a Whisper repo
     in mlx-whisper's layout (no `preprocessor_config.json`, so mlx-audio
