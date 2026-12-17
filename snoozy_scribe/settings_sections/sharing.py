@@ -98,7 +98,9 @@ class SharingSection:
             ROLE_LABELS[role],
             self._status,
             self._targets,
-            choices=lambda: models.role_choices(role, self._status.cached_ids()),
+            choices=lambda: model_library.choices(
+                ROLE_KINDS[role], models.default_model(role), cached=self._status.cached_ids()
+            ),
             current=lambda: models.assigned(role),
             default=lambda: models.default_model(role),
             has_override=lambda: self._has_override(role),

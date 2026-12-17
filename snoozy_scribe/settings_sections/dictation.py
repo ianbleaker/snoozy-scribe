@@ -26,6 +26,7 @@ from snoozy_scribe.dictation.hotkey_bindings import (
 from snoozy_scribe.dictation.hotkeys import display_binding
 from snoozy_scribe.dictation.vocab_state import get_selected_vocabularies, set_vocabulary_selected
 from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
+from snoozy_scribe.server import models as server_models
 from snoozy_scribe.server.models import NEVER
 from snoozy_scribe.settings_sections.library import IDLE_CHOICES
 from snoozy_scribe.settings_sections.controls import (
@@ -171,12 +172,18 @@ class DictationSection:
 
     def _models_group(self):
         row = self._model_row(
-            "Model", "whisper_model", local_models.dictation_speech_choices, _whisper_default, model_library.SPEECH
+            "Model",
+            "whisper_model",
+            lambda: model_library.choices(
+                model_library.SPEECH, server_models.default_model("stt"), cached=self._status.cached_ids()
+            ),
+            _whisper_default,
+            model_library.SPEECH,
         )
         return cocoa_ui.group(
             [row.view],
             heading="Speech model",
-            help="Separate from Transcription's model. Same list as Sharing's speech-to-text models.",
+            help="Separate from Transcription's model. Lists every speech model in Models.",
         )
 
     def _cleanup_group(self):
@@ -189,7 +196,11 @@ class DictationSection:
         )
         edit = cocoa_ui.button("Edit Prompt…", lambda _s: open_prompt_override("dictation-cleanup.md"), t)
         row = self._model_row(
-            "Cleanup model", "cleanup_model", lambda: [DEFAULT_CLEANUP_MODEL], _cleanup_default, model_library.TEXT
+            "Cleanup model",
+            "cleanup_model",
+            lambda: model_library.choices(model_library.TEXT, DEFAULT_CLEANUP_MODEL, cached=self._status.cached_ids()),
+            _cleanup_default,
+            model_library.TEXT,
         )
         return cocoa_ui.group(
             [cocoa_ui.row("Clean up punctuation and self-corrections", self._cleanup), row.view,

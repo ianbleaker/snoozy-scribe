@@ -11,7 +11,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from snoozy_scribe import chat_client, cocoa_ui
+from snoozy_scribe import chat_client, cocoa_ui, model_library
+from snoozy_scribe.model_library import TEXT
 from snoozy_scribe.server import models
 from snoozy_scribe.server.controller import ServerController
 from snoozy_scribe.settings_sections.controls import NumberField
@@ -81,7 +82,9 @@ class ChatSection:
 
     def _sampling_choices(self) -> list[str]:
         downloaded = [
-            repo for repo in models.role_choices("chat", self._status.cached_ids()) if self._status.downloaded(repo)
+            repo
+            for repo in model_library.choices(TEXT, models.default_model("chat"), cached=self._status.cached_ids())
+            if self._status.downloaded(repo)
         ]
         assigned = models.assigned("chat")
         if assigned in downloaded:

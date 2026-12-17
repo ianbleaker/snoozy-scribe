@@ -303,60 +303,6 @@ def regenerate_api_key() -> str:
     return key
 
 
-def added(role: str) -> list[str]:
-    """Repo ids the user added to `role`'s choices with "Other repo id…"."""
-    section = server_state().get("added")
-    repos = section.get(role) if isinstance(section, dict) else None
-    return [r for r in repos if isinstance(r, str) and r] if isinstance(repos, list) else []
-
-
-def add_to_choices(saved: dict, role: str, repo: str) -> None:
-    """Add `repo` to `role`'s "Other repo id…" ids in the server state
-    `saved` (moved to the end if it's there)."""
-    section = saved.get("added") if isinstance(saved.get("added"), dict) else {}
-    section[role] = [*(r for r in section.get(role, []) if r != repo), repo]
-    saved["added"] = section
-
-
-def add_choice(role: str, repo: str) -> None:
-    """Add `repo` to `role`'s choices, as Sharing's "Other repo id…" does."""
-    update_server_state(lambda saved: add_to_choices(saved, role, repo))
-
-
-def guess_role(repo: str) -> str | None:
-    """The role a cached repo probably serves, from its cached config.json.
-
-    Lowercase substring match on model_type and architectures (and NeMo's
-    `target`, the only type field Parakeet's config has): whisper,
-    parakeet or asr is stt; tts, voxtral_tts or kokoro is tts; any other
-    config with a model_type is chat. No cached config: None.
-    """
-    import json
-
-    from huggingface_hub import try_to_load_from_cache
-
-    found = try_to_load_from_cache(repo, "config.json", cache_dir=cache_dir()[0])
-    if not isinstance(found, str):
-        return None
-    try:
-        config = json.loads(Path(found).read_text())
-    except (OSError, ValueError):
-        return None
-    if not isinstance(config, dict):
-        return None
-    model_type = config.get("model_type")
-    architectures = config.get("architectures")
-    names = [str(model_type or ""), str(config.get("target") or "")]
-    if isinstance(architectures, list):
-        names += [str(a) for a in architectures]
-    text = " ".join(names).lower()
-    if any(word in text for word in ("whisper", "parakeet", "asr")):
-        return "stt"
-    if any(word in text for word in ("tts", "voxtral_tts", "kokoro")):
-        return "tts"
-    return "chat" if model_type else None
-
-
 def _cached_json(repo: str, filename: str):
     """A cached repo file's JSON, or None (not cached, unreadable)."""
     import json
@@ -378,44 +324,6 @@ def _is_cached(repo: str, filename: str) -> bool:
         return isinstance(try_to_load_from_cache(repo, filename, cache_dir=cache_dir()[0]), str)
     except Exception:
         return False
-
-
-def is_whisper(repo: str) -> bool:
-    """Whether a cached repo is a Whisper checkpoint (its cached config.json's
-    `model_type` is "whisper"). Uncached: False."""
-    config = _cached_json(repo, "config.json")
-    return isinstance(config, dict) and config.get("model_type") == "whisper"
-
-
-def engine_cant_load(repo: str) -> bool:
-    """Whether a cached checkpoint is one the engine refuses: a Whisper repo
-    in the older MLX Whisper layout (no `preprocessor_config.json`, so mlx-audio
-    answers "Processor not found"), or a vision-language model whose weights
-    are in mlx-lm's text-only layout (every key under `model.` or
-    `lm_head`). mlx_vlm rejects all of the latter's tensors, as with
-    mlx-community/Qwen4-35B-A3B-4bit (converted with an mlx-lm PR); its own
-    conversions put them under `language_model.`/`vision_tower.`. Anything
-    it can't tell counts as loadable."""
-    config = _cached_json(repo, "config.json")
-    if isinstance(config, dict) and config.get("model_type") == "whisper":
-        return not _is_cached(repo, "preprocessor_config.json")
-    if not isinstance(config, dict) or "vision_config" not in config:
-        return False
-    index = _cached_json(repo, "model.safetensors.index.json")
-    weights = index.get("weight_map") if isinstance(index, dict) else None
-    if not isinstance(weights, dict) or not weights:
-        return False
-    return all(key.split(".", 1)[0] in ("model", "lm_head") for key in weights)
-
-
-def role_choices(role: str, cached_repos) -> list[str]:
-    """`role`'s popup entries, before None and Other: the default, cached
-    repos guessed to serve it (minus checkpoints the engine can't load),
-    then the user's added ids. No duplicates."""
-    choices = [default_model(role)]
-    choices += [repo for repo in cached_repos if guess_role(repo) == role and not engine_cant_load(repo)]
-    choices += added(role)
-    return list(dict.fromkeys(choices))
 
 
 def default_model(role: str) -> str:

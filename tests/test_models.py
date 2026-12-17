@@ -1,7 +1,7 @@
 """models.dictation_models: which speech and cleanup repos dictation loads."""
 
 from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
-from snoozy_scribe.models import dictation_models, dictation_speech_choices, dictation_speech_unavailable
+from snoozy_scribe.models import dictation_models, dictation_speech_notice
 from snoozy_scribe.server.models import default_model
 
 
@@ -19,23 +19,6 @@ def test_defaults_when_unset():
     assert dictation_models({}) == (default_model("stt"), DEFAULT_CLEANUP_MODEL)
 
 
-def test_speech_choices_are_model_servers_stt_list(monkeypatch):
-    from types import SimpleNamespace
-
-    from snoozy_scribe.server import models as server_models
-
-    monkeypatch.setattr(server_models, "cached_repos", lambda: [SimpleNamespace(repo_id="org/a")])
-    seen = []
-
-    def role_choices(role, repos):
-        seen.append((role, repos))
-        return ["org/default", "org/a"]
-
-    monkeypatch.setattr(server_models, "role_choices", role_choices)
-    assert dictation_speech_choices() == ["org/default", "org/a"]
-    assert seen == [("stt", ["org/a"])]
-
-
 def test_cleanup_off_gives_none():
     assert dictation_models({"dictation": {"cleanup": False, "cleanup_model": "x/y"}})[1] is None
 
@@ -51,46 +34,56 @@ def test_transcription_model_unset_is_stt_default():
     assert transcription_model({"whisper_model": ""}) == default_model("stt")
 
 
-def test_transcription_model_hf_layout_is_kept(monkeypatch):
-    from snoozy_scribe.models import transcription_model
+def _cached_configs(monkeypatch, configs: dict, preprocessor: bool = True):
+    """Fake cached config.json files (and preprocessor_config.json for all)."""
     from snoozy_scribe.server import models as server_models
 
-    monkeypatch.setattr(server_models, "engine_cant_load", lambda repo: False)
+    monkeypatch.setattr(
+        server_models, "_cached_json", lambda repo, filename: configs.get(repo) if filename == "config.json" else None
+    )
+    monkeypatch.setattr(server_models, "_is_cached", lambda repo, filename: preprocessor and repo in configs)
+
+
+def test_transcription_model_hf_layout_is_kept(monkeypatch):
+    from snoozy_scribe.models import transcription_model
+
+    _cached_configs(monkeypatch, {"org/whisper-asr": {"model_type": "whisper"}})
     assert transcription_model({"whisper_model": "org/whisper-asr"}) == "org/whisper-asr"
+    # Not cached and not in the library: nothing tells, so it's kept.
+    assert transcription_model({"whisper_model": "org/unknown"}) == "org/unknown"
 
 
 def test_transcription_model_mlx_layout_falls_back(monkeypatch, caplog):
     """A stale value in the older MLX Whisper layout gives the default, never a mapped twin (#217)."""
     from snoozy_scribe.models import transcription_model
-    from snoozy_scribe.server import models as server_models
 
-    def fake_json(repo, filename):
-        return {"model_type": "whisper"} if filename == "config.json" else None
-
-    monkeypatch.setattr(server_models, "_cached_json", fake_json)
-    monkeypatch.setattr(server_models, "_is_cached", lambda repo, filename: False)
+    _cached_configs(monkeypatch, {"mlx-community/whisper-large-v3-turbo": {"model_type": "whisper"}}, preprocessor=False)
     config = {"whisper_model": "mlx-community/whisper-large-v3-turbo"}
     assert transcription_model(config) == default_model("stt")
-    assert "older MLX Whisper layout" in caplog.text
+    assert "Older MLX Whisper layout" in caplog.text
     assert config == {"whisper_model": "mlx-community/whisper-large-v3-turbo"}
 
 
-def test_transcription_choices_are_whisper_only(monkeypatch):
-    from types import SimpleNamespace
+def test_transcription_model_non_whisper_falls_back(monkeypatch, caplog):
+    """Transcription decodes with mlx-audio's Whisper: Parakeet or a text model gives the default."""
+    from snoozy_scribe.models import transcription_model
 
-    from snoozy_scribe.models import transcription_choices
-    from snoozy_scribe.server import models as server_models
+    _cached_configs(monkeypatch, {"org/parakeet": {"model_type": "parakeet_tdt"}, "org/chat": {"model_type": "qwen3"}})
+    assert transcription_model({"whisper_model": "org/parakeet"}) == default_model("stt")
+    assert "Transcription needs a Whisper model" in caplog.text
+    assert transcription_model({"whisper_model": "org/chat"}) == default_model("stt")
 
-    configs = {
-        "org/whisper-asr": {"model_type": "whisper"},
-        "org/parakeet": {"target": "nemo.collections.asr.models.EncDecRNNTBPEModel"},
-    }
-    monkeypatch.setattr(server_models, "cached_repos", lambda: [SimpleNamespace(repo_id=r) for r in configs])
-    monkeypatch.setattr(server_models, "_cached_json", lambda repo, filename: configs.get(repo) if filename == "config.json" else None)
-    monkeypatch.setattr(server_models, "_is_cached", lambda repo, filename: True)
-    monkeypatch.setattr(server_models, "guess_role", lambda repo: "stt")
-    monkeypatch.setattr(server_models, "added", lambda role: [])
-    assert transcription_choices() == [default_model("stt"), "org/whisper-asr"]
+
+def test_dictation_models_fall_back_on_the_wrong_kind(monkeypatch, caplog):
+    _cached_configs(
+        monkeypatch,
+        {"org/chat": {"model_type": "qwen3"}, "org/parakeet": {"model_type": "parakeet_tdt"}},
+    )
+    config = {"dictation": {"whisper_model": "org/chat", "cleanup_model": "org/parakeet"}}
+    assert dictation_models(config) == (default_model("stt"), DEFAULT_CLEANUP_MODEL)
+    assert "dictation.whisper_model org/chat can't be used" in caplog.text
+    # Any speech model is fine for dictation, Whisper or not.
+    assert dictation_models({"dictation": {"whisper_model": "org/parakeet"}})[0] == "org/parakeet"
 
 
 # server.models sampling defaults (#172): the checkpoint's generation_config.json,
@@ -266,11 +259,15 @@ def test_cleanup_idle_defaults_to_15_minutes():
     assert DEFAULTS["dictation"]["cleanup_idle_minutes"] == 15
 
 
-def test_speech_model_outside_the_choices_is_unavailable(monkeypatch):
-    import snoozy_scribe.models as local_models
-
-    monkeypatch.setattr(local_models, "dictation_speech_choices", lambda: ["org/whisper-asr"])
-    assert dictation_speech_unavailable("org/whisper-asr") is None
-    assert dictation_speech_unavailable("mlx-community/whisper-large-v3-turbo") == (
-        "Speech model mlx-community/whisper-large-v3-turbo isn't available; pick one in Settings › Dictation."
+def test_speech_notice_names_an_unusable_choice(monkeypatch):
+    _cached_configs(
+        monkeypatch,
+        {"org/whisper-asr": {"model_type": "whisper"}, "mlx-community/whisper-large-v3-turbo": {"model_type": "whisper"}},
+    )
+    assert dictation_speech_notice({"dictation": {"whisper_model": "org/whisper-asr"}}) is None
+    assert dictation_speech_notice({}) is None
+    _cached_configs(monkeypatch, {"mlx-community/whisper-large-v3-turbo": {"model_type": "whisper"}}, preprocessor=False)
+    assert dictation_speech_notice({"dictation": {"whisper_model": "mlx-community/whisper-large-v3-turbo"}}) == (
+        "Speech model mlx-community/whisper-large-v3-turbo isn't available, so dictation uses the default; "
+        "pick one in Settings › Dictation."
     )

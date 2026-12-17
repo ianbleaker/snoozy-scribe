@@ -27,7 +27,7 @@ from pathlib import Path
 import rumps
 from PyObjCTools.AppHelper import callAfter
 
-from snoozy_scribe import activity, identity, paths, settings_store
+from snoozy_scribe import activity, identity, migrations, paths, settings_store
 from snoozy_scribe.dictation import updater
 from snoozy_scribe.dictation.appearance import AppearanceSettings
 from snoozy_scribe.dictation.cleanup import CleanupUnavailable, warm_up_messages
@@ -712,20 +712,16 @@ class DictateApp(rumps.App):
     def _apply_speech_engine(self) -> None:
         """Tell the pool which model dictation's speech runs on and how long
         it stays loaded, on a thread (pinning on "Never" downloads and warms
-        it). A model that isn't available releases the previous one's pin."""
+        it). A chosen model that can't be used gives the default
+        (dictation_models)."""
         model, idle = self._speech_choice(self._config)
         pool = self._server.pool
 
         def work() -> None:
-            from snoozy_scribe.models import dictation_speech_unavailable, resolve_model_path
+            from snoozy_scribe.models import resolve_model_path
             from snoozy_scribe.server.pool import SCRIBE_STT
 
             try:
-                message = dictation_speech_unavailable(model)
-                if message is not None:
-                    log.warning("%s", message)
-                    pool.keep_for_scribe(SCRIBE_STT, None, None)
-                    return
                 if idle is None:
                     resolve_model_path(model)
                 pool.keep_for_scribe(SCRIBE_STT, model, idle)
@@ -876,7 +872,7 @@ class DictateApp(rumps.App):
 
         from snoozy_scribe.dictation import pipeline
         from snoozy_scribe.dictation.speech import SpeechClient
-        from snoozy_scribe.models import dictation_speech_unavailable, resolve_model_path
+        from snoozy_scribe.models import dictation_speech_notice, resolve_model_path
 
         if self._models == "ready":
             return True
@@ -888,13 +884,9 @@ class DictateApp(rumps.App):
             callAfter(self._model_loading, notice, True)
         try:
             self._settings = pipeline.load_settings(self._config)
-            message = dictation_speech_unavailable(self._settings.speech_model)
+            message = dictation_speech_notice(self._config)
             if message is not None:
-                log.warning("%s", message)
-                self._unload_models()
-                self._load_error = message
                 callAfter(notify, message)
-                return False
             resolve_model_path(self._settings.speech_model)
             pipeline.warm_up(self._settings)
             self._speech = SpeechClient(self._server.pool, self._settings.speech_model)
@@ -1071,12 +1063,12 @@ def run_once(wav_path: str) -> None:
     except ConfigError as e:
         sys.exit(f"error: {e}")
     from snoozy_scribe.dictation.speech import SpeechClient
-    from snoozy_scribe.models import dictation_speech_unavailable, resolve_model_path
+    from snoozy_scribe.models import dictation_speech_notice, resolve_model_path
 
     settings = pipeline.load_settings(config)
-    message = dictation_speech_unavailable(settings.speech_model)
+    message = dictation_speech_notice(config)
     if message is not None:
-        sys.exit(f"error: {message}")
+        print(f"warning: {message}", file=sys.stderr)
     vocabs = VocabState(notify=print).current_vocabs()
     audio = pipeline.decode_audio_file(Path(wav_path))
     resolve_model_path(settings.speech_model)
@@ -1160,6 +1152,7 @@ def main() -> None:
 
     try:
         paths.ensure_user_dirs()
+        migrations.run()
         config = effective_config()
         app = DictateApp(config)
     except (ConfigError, ValueError, OSError) as e:

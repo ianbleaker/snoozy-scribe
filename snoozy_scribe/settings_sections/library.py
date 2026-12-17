@@ -19,7 +19,7 @@ import threading
 import AppKit
 from PyObjCTools.AppHelper import callAfter
 
-from snoozy_scribe import cocoa_ui, paths, settings_store
+from snoozy_scribe import cocoa_ui, model_library, paths, settings_store
 from snoozy_scribe import models as local_models
 from snoozy_scribe.dictation.permissions import running_as_bundle
 from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
@@ -498,12 +498,9 @@ class ModelsSection:
             AppKit.NSApp.activateIgnoringOtherApps_(True)
             cocoa_ui.alert(f"Couldn't delete {short(repo)}", error)
 
+        model_library.forget(repo)
+
         def change(saved: dict) -> None:
-            added = saved.get("added")
-            if isinstance(added, dict):
-                for role, repos in list(added.items()):
-                    if isinstance(repos, list):
-                        added[role] = [r for r in repos if r != repo]
             assigned = saved.get("models")
             if isinstance(assigned, dict):
                 for role in assigned_roles:

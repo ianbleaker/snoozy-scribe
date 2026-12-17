@@ -3,7 +3,7 @@
 Every model (dictation, audio file transcription, transcript cleanup and the
 model server) is downloaded into the shared Hugging Face hub cache named by
 `cache_dir()`. Copies an older version downloaded into `model_dir`
-(data/models) are still read in place until deleted in Settings › General.
+(data/models) are still read in place until deleted in Settings › Models.
 """
 
 from __future__ import annotations
@@ -26,32 +26,30 @@ log = logging.getLogger(__name__)
 DISK_MARGIN = 1.10
 
 
-def transcription_choices() -> list[str]:
-    """The Whisper models audio file transcription can use: Sharing's
-    speech-to-text list (its default, cached engine-loadable repos, the
-    user's added ids) minus non-Whisper repos, whose output lacks the
-    avg_logprob/compression_ratio the file pipeline filters on. The default
-    is always kept."""
-    from snoozy_scribe.server import models as server_models
+def _cant_use(repo: str, kind: str, whisper: bool = False) -> str | None:
+    """Why `repo` can't serve as a `kind` model, from its cached config (or
+    its library entry); None when it can, or when nothing tells."""
+    from snoozy_scribe import model_library
 
-    default = server_models.default_model("stt")
-    choices = server_models.role_choices("stt", [r.repo_id for r in server_models.cached_repos()])
-    return [repo for repo in choices if repo == default or server_models.is_whisper(repo)]
+    found = model_library.kind_of(repo)
+    return None if found is None else model_library.mismatch(found, kind, whisper)
 
 
 def transcription_model(config: dict) -> str:
     """Audio file transcription's Whisper repo: `whisper_model`, else the
-    model server's stt default. A cached repo in the older MLX Whisper layout
-    (no preprocessor_config.json; no longer supported) also gives the default, with a warning; config isn't
-    rewritten."""
+    model server's stt default. A repo whose cached kind isn't a loadable
+    Whisper (a value set in config.yaml, or the older MLX Whisper layout)
+    gives the default, with a warning; config isn't rewritten."""
+    from snoozy_scribe.model_library import SPEECH
     from snoozy_scribe.server import models as server_models
 
     default = server_models.default_model("stt")
     model = config.get("whisper_model")
     if not model:
         return default
-    if server_models.engine_cant_load(model):
-        log.warning("whisper_model %s is in the older MLX Whisper layout, which isn't supported; using %s", model, default)
+    problem = _cant_use(model, SPEECH, whisper=True)
+    if problem is not None:
+        log.warning("whisper_model %s can't be used (%s); using %s", model, problem, default)
         return default
     return model
 
@@ -60,33 +58,40 @@ def dictation_models(config: dict) -> tuple[str, str | None]:
     """Dictation's (speech repo, cleanup repo or None when cleanup is off).
 
     Speech: `dictation.whisper_model`, else the model server's stt default
-    (an engine-loadable repo, #204; the top-level `whisper_model` is
-    Transcription's own setting, so it isn't inherited). Cleanup:
-    `dictation.cleanup_model`, else local_llm's default.
+    (the top-level `whisper_model` is Transcription's own setting, so it
+    isn't inherited). Cleanup: `dictation.cleanup_model`, else local_llm's
+    default. A repo whose cached kind doesn't fit gives the default, with a
+    warning (see dictation_speech_notice).
     """
+    from snoozy_scribe.model_library import SPEECH, TEXT
     from snoozy_scribe.server.models import default_model
 
     dictation = config.get("dictation") if isinstance(config.get("dictation"), dict) else {}
     speech = dictation.get("whisper_model") or default_model("stt")
+    problem = _cant_use(speech, SPEECH)
+    if problem is not None:
+        log.warning("dictation.whisper_model %s can't be used (%s); using %s", speech, problem, default_model("stt"))
+        speech = default_model("stt")
     if not setting(config, "cleanup", "dictation"):
         return speech, None
-    return speech, dictation.get("cleanup_model") or DEFAULT_CLEANUP_MODEL
+    cleanup = dictation.get("cleanup_model") or DEFAULT_CLEANUP_MODEL
+    problem = _cant_use(cleanup, TEXT)
+    if problem is not None:
+        log.warning("dictation.cleanup_model %s can't be used (%s); using %s", cleanup, problem, DEFAULT_CLEANUP_MODEL)
+        cleanup = DEFAULT_CLEANUP_MODEL
+    return speech, cleanup
 
 
-def dictation_speech_choices() -> list[str]:
-    """The speech models dictation can use: Sharing's speech-to-text
-    list (its default, cached engine-loadable repos, the user's added ids)."""
-    from snoozy_scribe.server import models as server_models
+def dictation_speech_notice(config: dict) -> str | None:
+    """The notice when dictation's chosen speech model can't be used (so
+    dictation_models gave the default instead), else None."""
+    from snoozy_scribe.model_library import SPEECH
 
-    return server_models.role_choices("stt", [r.repo_id for r in server_models.cached_repos()])
-
-
-def dictation_speech_unavailable(model: str) -> str | None:
-    """The notice when `model` isn't one of dictation_speech_choices() (a repo
-    in the older MLX Whisper layout, say: it's rejected, never mapped, #204), else None."""
-    if model in dictation_speech_choices():
+    dictation = config.get("dictation") if isinstance(config.get("dictation"), dict) else {}
+    model = dictation.get("whisper_model")
+    if not model or _cant_use(model, SPEECH) is None:
         return None
-    return f"Speech model {model} isn't available; pick one in Settings › Dictation."
+    return f"Speech model {model} isn't available, so dictation uses the default; pick one in Settings › Dictation."
 
 
 def dictation_idle_seconds(value, default_minutes: float = 15) -> float | None:

@@ -22,7 +22,7 @@ import AppKit
 import Foundation
 from PyObjCTools.AppHelper import callAfter
 
-from snoozy_scribe import chat_client, cocoa_ui, identity
+from snoozy_scribe import chat_client, cocoa_ui, identity, model_library
 from snoozy_scribe.settings_sections.model_picker import set_warning, warning_line
 
 WINDOW_SIZE = (640, 720)
@@ -284,7 +284,9 @@ class ChatWindow:
         chosen = self._model.selectedItem().representedObject() if self._model.selectedItem() else None
         cached = [repo.repo_id for repo in models.cached_repos()]
         items = chat_client.model_choices(
-            models.assigned("chat"), models.role_choices("chat", cached), models.is_downloaded
+            models.assigned("chat"),
+            model_library.choices(model_library.TEXT, models.default_model("chat"), cached=cached),
+            models.is_downloaded,
         )
         self._model.removeAllItems()
         for title, value in items:

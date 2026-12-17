@@ -167,6 +167,18 @@ def _from_item(item: dict, cached: bool = False) -> Entry:
     )
 
 
+def kind_of(repo: str) -> Kind | None:
+    """`repo`'s kind from its cached config, else from its library entry;
+    None when neither tells."""
+    found = inspect_cached(repo)
+    if found.kind is not None:
+        return found
+    for item in _stored():
+        if item["repo"] == repo:
+            return Kind(item["kind"], item.get("whisper") is True, item.get("vision") is True)
+    return None
+
+
 def choices(kind: str, default: str, whisper: bool = False, cached: list[str] | None = None) -> list[str]:
     """A picker's repos: `default` first, then every library entry of `kind`
     (Whisper only with `whisper`) that the engine can load. No duplicates."""

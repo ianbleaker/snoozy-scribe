@@ -22,6 +22,7 @@ from snoozy_scribe import cocoa_ui, model_library, paths, settings_store
 from snoozy_scribe import models as local_models
 from snoozy_scribe.config import ConfigError, setting, transcription_settings
 from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
+from snoozy_scribe.server import models as server_models
 from snoozy_scribe.settings_sections.controls import ON, VocabularyChecklist, set_on
 from snoozy_scribe.settings_sections.model_picker import ModelPickerRow, ModelStatus, set_warning, warning_line
 from snoozy_scribe.settings_sections.transcription_advanced import TranscriptionAdvanced
@@ -114,7 +115,9 @@ class TranscriptionSection:
             "Whisper model",
             self._status,
             t,
-            choices=local_models.transcription_choices,
+            choices=lambda: model_library.choices(
+                model_library.SPEECH, server_models.default_model("stt"), whisper=True, cached=self._status.cached_ids()
+            ),
             current=lambda: local_models.transcription_model(settings_store.effective_config_or_empty()),
             default=self._whisper_default,
             has_override=lambda: _has_override("whisper_model"),
@@ -130,7 +133,7 @@ class TranscriptionSection:
             [whisper.view, cocoa_ui.row("Language", self._language)],
             heading="Speech",
             help="Used by Transcribe Audio… and transcribe.py; Dictation picks its own model. "
-            "Same list as Sharing's speech-to-text models (Whisper only). "
+            "Lists the Whisper models in Models: other speech models lack the scores transcription relies on. "
             "Detecting the language per track can guess wrong on a short first phrase.",
         )
 
@@ -243,7 +246,9 @@ class TranscriptionSection:
             "Cleanup model",
             self._status,
             t,
-            choices=lambda: [DEFAULT_CLEANUP_MODEL],
+            choices=lambda: model_library.choices(
+                model_library.TEXT, DEFAULT_CLEANUP_MODEL, cached=self._status.cached_ids()
+            ),
             current=lambda: settings_store.get("model", CLEANUP) or self._cleanup_default(),
             default=self._cleanup_default,
             has_override=lambda: _has_override("model", CLEANUP),
