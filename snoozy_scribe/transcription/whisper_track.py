@@ -72,6 +72,12 @@ def _redirect_whisper_progress(master: tqdm.tqdm):
         transcribe_module.tqdm = original_tqdm
 
 
+# Decode in float32, not mlx-audio's float16 default (#217): in float16 its
+# kernels round differently from mlx-whisper's, which sent twice as many hard
+# regions into high-temperature retries and flagged 64 lines where mlx-whisper
+# flagged 38 (analysis/mlx-audio-file-stt.md). In float32 it flagged 26, at
+# 0.90x mlx-whisper's wall time. _load_model casts; decoding passes fp16=False.
+
 # The loaded model, keyed by its folder: one load per run, shared by its tracks.
 _MODEL: tuple[Path, Any] | None = None
 
@@ -94,12 +100,20 @@ def check_model_layout(model_repo: str, model_path: Path) -> None:
 
 
 def _load_model(model_path: Path):
-    """mlx-audio's Whisper for `model_path`, loaded once per run."""
+    """mlx-audio's Whisper for `model_path`, loaded once per run and cast to
+    float32 (see above)."""
     global _MODEL
     if _MODEL is None or _MODEL[0] != model_path:
+        import mlx.core as mx
         from mlx_audio.stt.utils import load
 
-        _MODEL = (model_path, load(str(model_path)))
+        model = load(str(model_path))
+        # set_dtype casts floating-point arrays only, so quantized weights stay
+        # packed. The encoder's sinusoidal positions aren't a parameter.
+        model.set_dtype(mx.float32)
+        model.dtype = mx.float32
+        model.encoder._positional_embedding = model.encoder._positional_embedding.astype(mx.float32)
+        _MODEL = (model_path, model)
     return _MODEL[1]
 
 
@@ -200,7 +214,9 @@ def transcribe_track(
 
     audio = decode_mono16k(audio_path)
     model = _load_model(model_path)
-    options = {} if decode.best_of is None else {"best_of": decode.best_of}
+    options = {"fp16": False}
+    if decode.best_of is not None:
+        options["best_of"] = decode.best_of
 
     with _redirect_whisper_progress(progress):
         regions = list(zip(speech_regions[::2], speech_regions[1::2]))
