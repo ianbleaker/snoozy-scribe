@@ -1,22 +1,22 @@
-"""Whisper decoding of one track, region by region. The only transcription
-module that imports mlx, mlx_whisper or tqdm."""
+"""Whisper decoding of one track, region by region, with mlx-audio's Whisper
+in-process. The only transcription module that imports mlx, mlx_audio or
+tqdm."""
 
 from __future__ import annotations
 
 import contextlib
 import importlib
+import json
 import threading
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
-from snoozy_scribe import whisper_stubs  # noqa: F401  (must precede mlx_whisper)
-
-import mlx_whisper
 import tqdm
-from mlx_whisper.audio import HOP_LENGTH
+from mlx_audio.stt.models.whisper.audio import HOP_LENGTH
 
 from snoozy_scribe.audio_decode import SAMPLE_RATE, decode_mono16k
-from snoozy_scribe.transcription.common import Segment, TranscriptionCancelled
+from snoozy_scribe.transcription.common import Segment, TranscriptionCancelled, TranscriptionError
 from snoozy_scribe.transcription.partials import TrackPartial
 from snoozy_scribe.transcription.repetition import collapse_duplicate_segments
 from snoozy_scribe.transcription.settings import DecodeParams
@@ -26,7 +26,7 @@ def speech_frames(regions: list[float]) -> int:
     """Whisper mel-frame count Whisper will actually decode for these regions.
 
     Mirrors `transcribe_track`'s own sample-based slicing (seconds -> samples
-    -> mel frames) so this estimate and mlx_whisper's reported frame count
+    -> mel frames) so this estimate and Whisper's reported frame count
     for each region agree exactly.
     """
     samples = [round(ts * SAMPLE_RATE) for ts in regions]
@@ -52,7 +52,7 @@ class _ForwardingPbar:
 
 
 class _TqdmShim:
-    """Replaces the `tqdm` name mlx_whisper.transcribe's module sees."""
+    """Replaces the `tqdm` name mlx-audio's Whisper module sees."""
 
     def __init__(self, master: tqdm.tqdm):
         self._master = master
@@ -62,14 +62,60 @@ class _TqdmShim:
 
 
 @contextlib.contextmanager
-def _redirect_mlx_whisper_progress(master: tqdm.tqdm):
-    transcribe_module = importlib.import_module("mlx_whisper.transcribe")
+def _redirect_whisper_progress(master: tqdm.tqdm):
+    transcribe_module = importlib.import_module("mlx_audio.stt.models.whisper.whisper")
     original_tqdm = transcribe_module.tqdm
     transcribe_module.tqdm = _TqdmShim(master)
     try:
         yield
     finally:
         transcribe_module.tqdm = original_tqdm
+
+
+# Decode in float32, not mlx-audio's float16 default (#217). On Chapter 3's
+# raw output, float32 left Whisper failing (retries exhausted, loops or
+# other-script text) in 26 of 417 VAD regions, against 30 in float16 and 39
+# with the earlier MLX Whisper package, and agreed with both on clean speech
+# to within ~1.5% of words, at about the earlier package's speed.
+# _load_model casts; decoding passes fp16=False.
+
+# The loaded model, keyed by its folder: one load per run, shared by its tracks.
+_MODEL: tuple[Path, Any] | None = None
+
+
+def check_model_layout(model_repo: str, model_path: Path) -> None:
+    """Raise TranscriptionError when `model_path` holds a Whisper checkpoint in
+    the older MLX Whisper layout (no preprocessor_config.json), which mlx-audio can't
+    load; its own error ("Processor not found") isn't actionable."""
+    try:
+        config = json.loads((model_path / "config.json").read_text())
+    except (OSError, ValueError):
+        return
+    if isinstance(config, dict) and config.get("model_type") == "whisper" and not (
+        model_path / "preprocessor_config.json"
+    ).exists():
+        raise TranscriptionError(
+            f"{model_repo} is in the older MLX Whisper layout, which isn't supported; pick a model in "
+            "Settings › Transcription (e.g. mlx-community/whisper-large-v3-turbo-asr-fp16)."
+        )
+
+
+def _load_model(model_path: Path):
+    """mlx-audio's Whisper for `model_path`, loaded once per run and cast to
+    float32 (see above)."""
+    global _MODEL
+    if _MODEL is None or _MODEL[0] != model_path:
+        import mlx.core as mx
+        from mlx_audio.stt.utils import load
+
+        model = load(str(model_path))
+        # set_dtype casts floating-point arrays only, so quantized weights stay
+        # packed. The encoder's sinusoidal positions aren't a parameter.
+        model.set_dtype(mx.float32)
+        model.dtype = mx.float32
+        model.encoder._positional_embedding = model.encoder._positional_embedding.astype(mx.float32)
+        _MODEL = (model_path, model)
+    return _MODEL[1]
 
 
 def _tail_words(text: str, max_chars: int = 200) -> str:
@@ -93,11 +139,12 @@ def transcribe_track(
     """Transcribe one audio track into ((segment_start_offset, segment_end_offset,
     text, compression_ratio, avg_logprob) tuples, detected language).
 
-    Issues one mlx_whisper.transcribe() call per VAD speech region (not one
-    batched call for the whole track): mlx_whisper's own `clip_timestamps`
-    handling never resets its internal `seek` pointer between clips, so a
-    single batched call decodes straight through the silence between
-    regions. A single-clip-per-call shape sidesteps that entirely.
+    Issues one Whisper `generate()` call per VAD speech region (not one
+    batched call for the whole track): Whisper's own `clip_timestamps`
+    handling (mlx-audio's port of the original Whisper `transcribe`) never resets
+    its internal `seek` pointer between clips, so a single batched call
+    decodes straight through the silence between regions. A
+    single-clip-per-call shape sidesteps that entirely.
 
     `decode.language`, if set, is forced for every region's call instead of being
     auto-detected from the first region. Auto-detection runs Whisper's own
@@ -108,7 +155,7 @@ def transcribe_track(
     language (e.g. "en" for an English-speaking group) skips that guess
     entirely.
 
-    `decode.compression_ratio_threshold` controls how eagerly mlx_whisper retries a
+    `decode.compression_ratio_threshold` controls how eagerly Whisper retries a
     region's decode at a higher temperature: a segment whose gzip
     compression ratio exceeds it is treated as a repetition failure and
     retried. Lowering it triggers more retries (slower, but catches more
@@ -118,7 +165,7 @@ def transcribe_track(
 
     `decode.logprob_threshold` is the same idea for a different failure mode: a
     segment whose average per-token log-probability falls below it is a
-    low-confidence decode and mlx_whisper retries it the same way. This
+    low-confidence decode and Whisper retries it the same way. This
     catches garbled/wrong-language hallucinations that a high compression
     ratio misses — made-up words are high-entropy text, so they don't trip
     the ratio check even though the model had no real signal for them (e.g.
@@ -127,17 +174,17 @@ def transcribe_track(
     still decode as other-script gibberish). `merge_tracks` flags on this
     the same way, for the same reason.
 
-    `decode.best_of` only affects those same retries: mlx_whisper's first decode
+    `decode.best_of` only affects those same retries: Whisper's first decode
     attempt is always greedy (temperature 0), and `best_of` is silently
     disabled at temperature 0, so it has no effect unless a segment already
     failed and is being retried at a higher temperature. When it does apply,
-    mlx_whisper samples `best_of` independent decodes at that temperature and
-    keeps the one it ranks highest, instead of a single resample — mlx_whisper
+    Whisper samples `best_of` independent decodes at that temperature and
+    keeps the one it ranks highest, instead of a single resample — Whisper
     doesn't implement beam search (`beam_size` raises `NotImplementedError`),
     so this is the available way to spend extra compute on a hard segment.
 
     Each region's raw result is passed through `collapse_duplicate_segments()`
-    before it's used for anything, since mlx_whisper can hallucinate a loop
+    before it's used for anything, since Whisper can hallucinate a loop
     as several whole segments with identical text rather than one segment
     with repeated words inside it — the latter is what `collapse_repetition()`
     (used downstream in `merge_tracks()`) catches; this catches the former.
@@ -149,8 +196,8 @@ def transcribe_track(
     region, so the caller can save it and a crash or cancel mid-track only
     loses the region in flight.
     """
-    # verbose=None (not mlx_whisper's default False) suppresses its own prints,
-    # which would otherwise corrupt the live progress bar.
+    # verbose=None suppresses Whisper's own prints, which would otherwise
+    # corrupt the live progress bar.
     if not speech_regions:
         return [], None
 
@@ -167,26 +214,29 @@ def transcribe_track(
             prompt = ((initial_prompt or "") + " " + _tail_words(resume.last_region_text)).strip()
 
     audio = decode_mono16k(audio_path)
+    model = _load_model(model_path)
+    options = {"fp16": False}
+    if decode.best_of is not None:
+        options["best_of"] = decode.best_of
 
-    with _redirect_mlx_whisper_progress(progress):
+    with _redirect_whisper_progress(progress):
         regions = list(zip(speech_regions[::2], speech_regions[1::2]))
         for start, end in regions[regions_done:]:
             if cancelled is not None and cancelled.is_set():
                 raise TranscriptionCancelled()
             region_audio = audio[round(start * SAMPLE_RATE):round(end * SAMPLE_RATE)]
-            result = mlx_whisper.transcribe(
+            result = model.generate(
                 region_audio,
-                path_or_hf_repo=str(model_path),
                 verbose=None,
                 initial_prompt=prompt,
                 language=language,
                 compression_ratio_threshold=decode.compression_ratio_threshold,
                 logprob_threshold=decode.logprob_threshold,
-                best_of=decode.best_of,
+                **options,
             )
             if language is None:
-                language = result.get("language")
-            region_segments = collapse_duplicate_segments(result["segments"])
+                language = result.language
+            region_segments = collapse_duplicate_segments(result.segments)
             region_text = "".join(segment["text"] for segment in region_segments)
             prompt = ((initial_prompt or "") + " " + _tail_words(region_text)).strip()
             segments.extend(

@@ -92,9 +92,8 @@ def test_prompt_is_preamble_then_vocabulary(whisper):
     assert whisper.prompt == f"{EN_PREAMBLE} Snoozy, Scribe"
 
 
-def test_whisper_languages_match_mlx_whisper():
-    from snoozy_scribe import whisper_stubs  # noqa: F401  (must precede mlx_whisper)
-    from mlx_whisper.tokenizer import LANGUAGES
+def test_whisper_languages_match_mlx_audio():
+    from mlx_audio.stt.models.whisper.tokenizer import LANGUAGES
 
     assert pipeline.whisper_languages() == frozenset(LANGUAGES)
 
@@ -104,7 +103,7 @@ def test_pipeline_does_not_import_mlx():
     import subprocess
     import sys
 
-    code = "import sys, snoozy_scribe.dictation.pipeline as p; p.whisper_languages(); print(sorted(m for m in sys.modules if m.split('.')[0] in ('mlx', 'mlx_whisper')))"
+    code = "import sys, snoozy_scribe.dictation.pipeline as p; p.whisper_languages(); print(sorted(m for m in sys.modules if m.split('.')[0] in ('mlx', 'mlx_audio')))"
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]

@@ -784,13 +784,6 @@ mlx-vlm==0.8.5 \
     --hash=sha256:5754d4d75dbfc608fd2836d211d75db039cd506481f7f1000baf038d7126cb29 \
     --hash=sha256:7c5220d0d69191fca2c1d26713307002fd1a5cf24d32e740a404ed2dc56010e8
     # via -r requirements.lock
-mlx-whisper==0.4.3 \
-    --hash=sha256:6b82b6597a994643a3e5496c7bc229a672e5ca308458455bfe276e76ae024489
-    # via -r requirements.lock
-more-itertools==11.1.0 \
-    --hash=sha256:48e8f4d9e7e5878571ecf6f2b4e57634f93cd474cc8cfbd2376f2d11b396e30d \
-    --hash=sha256:4b65538ae22f6fed0ce4874efd317463a7489796a0939fa66824dd542125a192
-    # via -r requirements.lock
 multiprocess==0.70.19 \
     --hash=sha256:02e5c35d7d6cd2bdc89c1858867f7bde4012837411023a4696c148c1bdd7c80e \
     --hash=sha256:0d4b4397ed669d371c81dcd1ef33fd384a44d6c3de1bd0ca7ac06d837720d3c5 \

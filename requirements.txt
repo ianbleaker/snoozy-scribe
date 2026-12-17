@@ -1,13 +1,6 @@
 # Direct dependencies. requirements.lock pins the full resolved set; regenerate
 # it with the lock-regeneration steps in docs/development.md after editing this.
 
-# <0.5: transcribe.py relies on internals (tqdm shim, HOP_LENGTH, LANGUAGES).
-# mlx-whisper declares torch, but only its model-conversion script uses it, so
-# the lock is installed with --no-deps (see docs/development.md).
-# Its numba (with llvmlite) only serves word timestamps, which we never
-# request, so it's left out of the lock too and snoozy_scribe/whisper_stubs.py
-# stands in for it. scipy stays: mlx-audio needs it.
-mlx-whisper>=0.4.3,<0.5.0
 mlx>=0.32,<1.0
 # Also runs the vendored Silero VAD model (snoozy_scribe/silero.py).
 numpy>=2.0,<3.0
@@ -39,7 +32,9 @@ sounddevice>=0.5,<0.6
 # one process (0.8.4 for Qwen4). Also brings fastapi, uvicorn and httpx, which
 # the gateway uses.
 mlx-vlm>=0.8.5,<0.9
-# Speech models for mlx_vlm.server's /v1/audio/* routes (Voxtral TTS).
+# Speech models for mlx_vlm.server's /v1/audio/* routes (Voxtral TTS), and
+# audio file transcription's Whisper, in-process (transcription/whisper_track.py
+# relies on internals: the tqdm shim, HOP_LENGTH, LANGUAGES).
 mlx-audio[tts]>=0.6.8,<0.7
 # mlx_vlm's prefix cache reads free RAM before every prefill and store: with
 # psutil in microseconds, without it by spawning vm_stat (about 100 ms a

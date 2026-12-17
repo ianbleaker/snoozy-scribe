@@ -7,13 +7,14 @@
 # Relative paths in this file resolve against
 # ~/Library/Application Support/snoozy-scribe/, not the current directory.
 
-# Audio file transcription's mlx-whisper model repo (Hugging Face; dictation
-# picks its own in Settings › Dictation). Larger/non-quantized models are
-# slower but more accurate. Can be overridden per-run with
-# `transcribe.py --model <repo-id>`. The fp16 turbo model avoided a
-# repetition-hallucination failure mode the 4-bit quantized version hit, at
-# comparable speed.
-whisper_model: mlx-community/whisper-large-v3-turbo
+# Audio file transcription's Whisper model repo (Hugging Face; dictation
+# picks its own in Settings › Dictation). Unset, it's the model server's
+# speech-to-text default, mlx-community/whisper-large-v3-turbo-asr-fp16. It
+# must be a Whisper repo in the Hugging Face layout (an -asr- conversion with
+# a preprocessor_config.json): a repo in the older MLX Whisper layout, such as
+# mlx-community/whisper-large-v3-turbo, isn't supported and falls back to the
+# default. Can be overridden per-run with `transcribe.py --model <repo-id>`.
+# whisper_model: mlx-community/whisper-large-v3-turbo-asr-fp16
 
 # Where every model is downloaded: a Hugging Face hub cache, shared with
 # other MLX tools and with the model server. Chosen in Settings › General ›
@@ -51,21 +52,21 @@ speaker_map:
 # region of each track; a short, noisy, or ambiguous one can guess wrong,
 # and that wrong guess is then pinned for the rest of the track, producing
 # hallucinated non-English text throughout. Forcing a known language skips
-# that guess entirely. Optional — omit to auto-detect (mlx-whisper's
+# that guess entirely. Optional — omit to auto-detect (Whisper's
 # default). Overridable per-run with `transcribe.py --language <code>`.
 language: en
 
-# Gzip compression ratio above which mlx_whisper retries a region's decode
+# Gzip compression ratio above which Whisper retries a region's decode
 # at a higher temperature, treating it as a repetition failure. A segment
 # still above this threshold after retrying is flagged with a "!! " prefix
 # in the transcript for human review. Lowering it triggers more retries
 # (slower, but catches more repetitive/garbled decodes); raising it lets
 # more repetitive text through unflagged and unretried. Defaults to 2.4 if
-# omitted, matching mlx-whisper's own default. Overridable per-run with
+# omitted, matching Whisper's own default. Overridable per-run with
 # `transcribe.py --compression-ratio-threshold <value>`.
 compression_ratio_threshold: 2.4
 
-# Average per-token log-probability below which mlx_whisper retries a
+# Average per-token log-probability below which Whisper retries a
 # region's decode at a higher temperature, treating it as a low-confidence
 # failure. A segment still below this threshold after retrying is flagged
 # with a "!! " prefix in the transcript for human review. Catches garbled/
@@ -73,7 +74,7 @@ compression_ratio_threshold: 2.4
 # words are high-entropy text, so they don't trip the ratio check even
 # though the model had low confidence in them. Raising it (closer to 0)
 # triggers more retries/flags; lowering it lets more low-confidence text
-# through unflagged. Defaults to -1.0 if omitted, matching mlx-whisper's own
+# through unflagged. Defaults to -1.0 if omitted, matching Whisper's own
 # default. Overridable per-run with `transcribe.py --logprob-threshold
 # <value>`.
 logprob_threshold: -1.0
@@ -81,11 +82,11 @@ logprob_threshold: -1.0
 # When a segment is retried at a higher temperature (see
 # compression_ratio_threshold above), sample this many independent decodes
 # at that temperature and keep the best-ranked one instead of just one
-# resample. Has no effect on the initial greedy decode (mlx_whisper disables
+# resample. Has no effect on the initial greedy decode (Whisper disables
 # best_of at temperature 0), so it only spends extra time on segments
-# already flagged as hard. mlx_whisper doesn't implement beam search
+# already flagged as hard. Whisper doesn't implement beam search
 # (beam_size), so this is the available way to add search on retries.
-# Optional — omit to leave mlx_whisper's default (a single resample per
+# Optional — omit to leave Whisper's default (a single resample per
 # retry, no ranking). Overridable per-run with `transcribe.py --best-of <n>`.
 # Benchmarked at 5 and NOT recommended: it ranks retry candidates by average
 # log-probability, which can favor a confident repetition loop over a
@@ -386,8 +387,8 @@ server:
   # models:
   #   # mlx-community/gemma-4-12B-it-4bit on Macs with less than 32 GB.
   #   chat: mlx-community/gemma-4-26b-a4b-it-4bit
-  #   # Must be the -asr- conversion: dictation's whisper-large-v3-turbo
-  #   # doesn't load in the server.
+  #   # Must be an -asr- (Hugging Face layout) conversion: the older MLX
+  #   # Whisper layout of whisper-large-v3-turbo doesn't load in the server.
   #   stt: mlx-community/whisper-large-v3-turbo-asr-fp16
   #   tts: mlx-community/Voxtral-4B-TTS-2603-mlx-4bit
   # Sampling for chat requests that send none of temperature, top_p or

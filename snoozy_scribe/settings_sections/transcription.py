@@ -22,6 +22,7 @@ from snoozy_scribe import cocoa_ui, paths, settings_store
 from snoozy_scribe import models as local_models
 from snoozy_scribe.config import ConfigError, setting, transcription_settings
 from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
+from snoozy_scribe.server import models as server_models
 from snoozy_scribe.settings_sections.controls import ON, VocabularyChecklist, set_on
 from snoozy_scribe.settings_sections.model_picker import ModelPickerRow, ModelStatus, set_warning, warning_line
 from snoozy_scribe.settings_sections.transcription_advanced import TranscriptionAdvanced
@@ -103,16 +104,23 @@ class TranscriptionSection:
 
     def _speech_group(self):
         t = self._targets
+
+        def other(repo):
+            # One list with Model Server's speech-to-text (and Dictation's).
+            server_models.add_choice("stt", repo)
+            settings_store.set_override("whisper_model", repo)
+
         whisper = ModelPickerRow(
             "Whisper model",
             self._status,
             t,
-            choices=lambda: [repo for _label, repo in local_models.WHISPER_CHOICES],
+            choices=local_models.transcription_choices,
             current=lambda: local_models.transcription_model(settings_store.effective_config_or_empty()),
             default=self._whisper_default,
             has_override=lambda: _has_override("whisper_model"),
             on_pick=lambda repo: settings_store.set_override("whisper_model", repo),
             on_reset=lambda: settings_store.set_override("whisper_model", None),
+            on_other=other,
         )
         self._pickers.append(whisper)
         self._language = cocoa_ui.popup([], lambda _s: self._language_picked(), t, 200)
@@ -120,6 +128,7 @@ class TranscriptionSection:
             [whisper.view, cocoa_ui.row("Language", self._language)],
             heading="Speech",
             help="Used by Transcribe Audio… and transcribe.py; Dictation picks its own model. "
+            "Same list as Model Server's speech-to-text models (Whisper only). "
             "Detecting the language per track can guess wrong on a short first phrase.",
         )
 

@@ -69,9 +69,10 @@ if [ ! -x .venv/bin/python ] || venv_wrong_python || venv_moved; then
     VENV_RECREATED=1
 fi
 
-# 6. Dependencies. --no-deps skips torch, which mlx-whisper declares but
-# doesn't need (docs/development.md). The lock carries sha256 hashes, so a
-# tampered or changed wheel is refused.
+# 6. Dependencies. The lock is the full resolved set, so --no-deps installs
+# exactly what it pins and nothing a package's metadata adds
+# (docs/development.md). The lock carries sha256 hashes, so a tampered or
+# changed wheel is refused.
 echo "Installing dependencies from requirements.lock"
 .venv/bin/pip install --quiet --disable-pip-version-check --require-hashes --no-deps -r requirements.lock
 # pytest for the deterministic-logic tests in tests/ (docs/development.md);

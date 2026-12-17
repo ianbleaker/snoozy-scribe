@@ -2,7 +2,7 @@
 
 A local CLI tool that transcribes audio into a Markdown transcript with per-line timestamps. It takes a Craig-recorded Discord session (one audio file per speaker plus an `info.txt` manifest), a single audio file, or a folder of audio files. Several tracks are merged chronologically across speakers.
 
-Runs fully offline via [`mlx-whisper`](https://github.com/ml-explore/mlx-examples) on Apple Silicon's Metal GPU — no cloud API calls.
+Runs fully offline via [mlx-audio](https://github.com/Blaizzy/mlx-audio)'s Whisper, in-process on Apple Silicon's Metal GPU — no cloud API calls.
 
 The dictation app is covered in [Dictation](dictation.md).
 
@@ -38,7 +38,7 @@ The transcript is written to `output_dir` (`~/Documents/snoozy-scribe/transcript
 Options:
 
 - `--config <path>` — use a config file other than the Application Support `settings/config.yaml`.
-- `--model <repo-id>` — override the configured `whisper_model`.
+- `--model <repo-id>` — override the configured `whisper_model`. It must be a Whisper repo in the Hugging Face layout (an `-asr-` conversion such as `mlx-community/whisper-large-v3-turbo-asr-fp16`); a repo in the older MLX Whisper layout (`mlx-community/whisper-large-v3-turbo`) stops the run with an error naming the supported layout.
 - `--title <title>` — override the transcript title (defaults to the input's basename, without the `.zip` or audio extension if applicable).
 - `--speaker NAME` — speaker name for a single audio file, or for every file with `--separate` (default `Speaker`). Rejected for Craig and merged-folder input.
 - `--separate` — with a folder of audio files, transcribe each file into its own transcript, in one process so the model loads once. A file that fails is reported and skipped; the run ends with a summary and exits 1 if any file failed. Cancelling stops the batch, and finished files keep their transcripts. Can't be combined with `--title`, `--output-name`, `--start`/`--end`/`--test` or `--shared-mic`. Files whose names differ only by extension (`a.wav`, `a.m4a`) get it appended to their titles (`a-wav`, `a-m4a`).

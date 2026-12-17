@@ -1,12 +1,8 @@
 """models.dictation_models: which speech and cleanup repos dictation loads."""
 
 from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
-from snoozy_scribe.models import DEFAULT_WHISPER_MODEL, WHISPER_CHOICES, dictation_models, dictation_speech_choices, dictation_speech_unavailable
+from snoozy_scribe.models import dictation_models, dictation_speech_choices, dictation_speech_unavailable
 from snoozy_scribe.server.models import default_model
-
-
-def test_default_whisper_is_a_choice():
-    assert DEFAULT_WHISPER_MODEL in [repo for _label, repo in WHISPER_CHOICES]
 
 
 def test_section_override_wins():
@@ -15,7 +11,7 @@ def test_section_override_wins():
 
 
 def test_top_level_whisper_model_is_ignored():
-    """Transcription's mlx-whisper repo isn't one the engine can load (#204)."""
+    """Transcription's own whisper_model isn't inherited by dictation (#204)."""
     assert dictation_models({"whisper_model": "top/model", "dictation": {}})[0] == default_model("stt")
 
 
@@ -48,11 +44,53 @@ def test_custom_cleanup_model():
     assert dictation_models({"dictation": {"cleanup_model": "custom/llm"}})[1] == "custom/llm"
 
 
-def test_transcription_model():
+def test_transcription_model_unset_is_stt_default():
     from snoozy_scribe.models import transcription_model
 
-    assert transcription_model({"whisper_model": "a/b"}) == "a/b"
-    assert transcription_model({}) == DEFAULT_WHISPER_MODEL
+    assert transcription_model({}) == default_model("stt")
+    assert transcription_model({"whisper_model": ""}) == default_model("stt")
+
+
+def test_transcription_model_hf_layout_is_kept(monkeypatch):
+    from snoozy_scribe.models import transcription_model
+    from snoozy_scribe.server import models as server_models
+
+    monkeypatch.setattr(server_models, "engine_cant_load", lambda repo: False)
+    assert transcription_model({"whisper_model": "org/whisper-asr"}) == "org/whisper-asr"
+
+
+def test_transcription_model_mlx_layout_falls_back(monkeypatch, caplog):
+    """A stale value in the older MLX Whisper layout gives the default, never a mapped twin (#217)."""
+    from snoozy_scribe.models import transcription_model
+    from snoozy_scribe.server import models as server_models
+
+    def fake_json(repo, filename):
+        return {"model_type": "whisper"} if filename == "config.json" else None
+
+    monkeypatch.setattr(server_models, "_cached_json", fake_json)
+    monkeypatch.setattr(server_models, "_is_cached", lambda repo, filename: False)
+    config = {"whisper_model": "mlx-community/whisper-large-v3-turbo"}
+    assert transcription_model(config) == default_model("stt")
+    assert "older MLX Whisper layout" in caplog.text
+    assert config == {"whisper_model": "mlx-community/whisper-large-v3-turbo"}
+
+
+def test_transcription_choices_are_whisper_only(monkeypatch):
+    from types import SimpleNamespace
+
+    from snoozy_scribe.models import transcription_choices
+    from snoozy_scribe.server import models as server_models
+
+    configs = {
+        "org/whisper-asr": {"model_type": "whisper"},
+        "org/parakeet": {"target": "nemo.collections.asr.models.EncDecRNNTBPEModel"},
+    }
+    monkeypatch.setattr(server_models, "cached_repos", lambda: [SimpleNamespace(repo_id=r) for r in configs])
+    monkeypatch.setattr(server_models, "_cached_json", lambda repo, filename: configs.get(repo) if filename == "config.json" else None)
+    monkeypatch.setattr(server_models, "_is_cached", lambda repo, filename: True)
+    monkeypatch.setattr(server_models, "guess_role", lambda repo: "stt")
+    monkeypatch.setattr(server_models, "added", lambda role: [])
+    assert transcription_choices() == [default_model("stt"), "org/whisper-asr"]
 
 
 # server.models sampling defaults (#172): the checkpoint's generation_config.json,

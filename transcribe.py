@@ -24,12 +24,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import mlx.core as mx
-
-from snoozy_scribe import whisper_stubs  # noqa: F401  (must precede mlx_whisper)
-
 import numpy as np
 import tqdm
-from mlx_whisper.tokenizer import LANGUAGES
+from mlx_audio.stt.models.whisper.tokenizer import LANGUAGES
 
 from snoozy_scribe import identity, paths
 from snoozy_scribe.audio_decode import (
@@ -42,7 +39,7 @@ from snoozy_scribe.audio_decode import (
 from snoozy_scribe.audio_input import InputError, InputKind, detect_input
 from snoozy_scribe.config import ConfigError, setting, transcription_settings
 from snoozy_scribe.settings_store import effective_config
-from snoozy_scribe.models import resolve_model_path
+from snoozy_scribe.models import resolve_model_path, transcription_model
 from snoozy_scribe.transcribe_runner import PROGRESS_EVENT_PREFIX
 from snoozy_scribe.text_filters import compile_hallucination_patterns
 from snoozy_scribe.transcript_format import slugify
@@ -78,7 +75,7 @@ from snoozy_scribe.transcription.settings import (
     parse_shared_mic,
 )
 from snoozy_scribe.transcription.vad import detect_speech_regions, speech_seconds
-from snoozy_scribe.transcription.whisper_track import speech_frames, transcribe_track
+from snoozy_scribe.transcription.whisper_track import check_model_layout, speech_frames, transcribe_track
 from snoozy_scribe.transcription.writer import write_transcript
 from snoozy_scribe.vocabulary import (
     VocabularyParseError,
@@ -385,6 +382,7 @@ def resolve_whisper_model(settings: RunSettings) -> Path:
         _progress_events.step("Downloading Whisper model (first run)")
 
     model_path = resolve_model_path(settings.model_repo, on_download=announce_download)
+    check_model_layout(settings.model_repo, model_path)
     print()
     return model_path
 
@@ -591,7 +589,7 @@ def transcribe_audio(
         leave=False,
     ) as progress:
         if _progress_events.enabled:
-            # Every transcription progress tick (mlx_whisper's own, via
+            # Every transcription progress tick (Whisper's own, via
             # _ForwardingPbar, and the resume path's) lands in
             # progress.update(), so hooking it here covers them all.
             # `username` is read at call time, i.e. the loop's current track.
@@ -836,9 +834,9 @@ def main() -> None:
 
     use_system_trust_store()
 
-    # mlx_whisper's temperature-retry decodes (anything above the initial
+    # Whisper's temperature-retry decodes (anything above the initial
     # greedy temperature-0 attempt) sample via mx.random.categorical, and
-    # mlx_whisper never seeds MLX's global RNG itself — left alone, every
+    # mlx-audio's Whisper never seeds MLX's global RNG itself — left alone, every
     # run draws different retry tokens, so a segment that needed a retry
     # (often the exact segments worth scrutinizing) reads differently from
     # one run to the next on identical audio. Seeding here doesn't make
@@ -876,7 +874,11 @@ def main() -> None:
         metavar="PATH",
         help="Write transcript files here instead of the config `output_dir`.",
     )
-    parser.add_argument("--model", help="Override the configured whisper_model")
+    parser.add_argument(
+        "--model",
+        help="Override the configured whisper_model (a Whisper repo in the Hugging Face layout, "
+        "e.g. mlx-community/whisper-large-v3-turbo-asr-fp16)",
+    )
     parser.add_argument(
         "--language",
         help="Force this language code (e.g. 'en') for every track instead of "
@@ -886,7 +888,7 @@ def main() -> None:
         "--compression-ratio-threshold",
         type=float,
         default=None,
-        help="Gzip compression ratio above which mlx_whisper retries a decode "
+        help="Gzip compression ratio above which Whisper retries a decode "
         "at a higher temperature, and above which a segment still failing "
         "after retries is flagged for review. Lower catches more repetitive/"
         "garbled decodes at the cost of more retries. Defaults to 2.4 if "
@@ -896,7 +898,7 @@ def main() -> None:
         "--logprob-threshold",
         type=float,
         default=None,
-        help="Average per-token log-probability below which mlx_whisper retries a "
+        help="Average per-token log-probability below which Whisper retries a "
         "decode at a higher temperature, and below which a segment still failing "
         "after retries is flagged for review. Catches low-confidence garbled/"
         "wrong-language decodes that compression-ratio-threshold misses. Higher "
@@ -909,8 +911,8 @@ def main() -> None:
         default=None,
         help="Sample this many independent decodes and keep the best-ranked one, "
         "but only for segments already being retried at a higher temperature "
-        "(mlx_whisper disables best_of on its initial greedy decode). "
-        "mlx_whisper doesn't implement beam search. Omit to leave mlx_whisper's "
+        "(Whisper disables best_of on its initial greedy decode). "
+        "Whisper here doesn't implement beam search. Omit to leave Whisper's "
         "default (a single resample per retry). Overrides the config `best_of` key.",
     )
     parser.add_argument("--title", help="Override the transcript title")
@@ -1134,14 +1136,12 @@ def main() -> None:
             print(f"  removed {paths.PARTIAL_CACHE_DIR / slug}")
         print(f"Pruned {len(removed)} cached recording(s).")
         return
-    if not args.model and "whisper_model" not in config:
-        sys.exit(f"error: whisper_model is missing from {args.config} and --model wasn't passed")
     try:
         shared = transcription_settings(config)
     except ConfigError as e:
         sys.exit(f"error: {e}")
 
-    model_repo = args.model or shared.whisper_model
+    model_repo = args.model or transcription_model(config)
     language = args.language or shared.language
     if language is not None and language not in LANGUAGES:
         sys.exit(f"error: unknown language code '{language}'")

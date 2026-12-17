@@ -16,12 +16,12 @@ import yaml
 DEFAULTS = {
     "vad_min_silence_ms": 800,
     "vad_min_speech_ms": 250,
-    # Both match mlx_whisper.transcribe's own defaults: a segment past either
-    # after mlx_whisper's temperature retries is flagged as a failed decode
+    # Both match Whisper's own transcribe defaults: a segment past either
+    # after Whisper's temperature retries is flagged as a failed decode
     # (see snoozy_scribe/transcription/common.py).
     "compression_ratio_threshold": 2.4,
     "logprob_threshold": -1.0,
-    # None: mlx_whisper's single resample per temperature retry.
+    # None: Whisper's single resample per temperature retry.
     "best_of": None,
     "partial_max_age_days": 30,
     "merge_gap_ms": 2000,
@@ -148,8 +148,9 @@ class TranscriptionSettings:
     """The transcription choices shared by transcribe.py, Settings ›
     Transcription and the Transcribe audio window (read when a run starts)."""
 
-    # No fallback: transcribe.py errors without one; Settings applies
-    # models.DEFAULT_WHISPER_MODEL itself.
+    # No fallback here: models.transcription_model() picks the default (and
+    # replaces a stale repo in the older MLX Whisper layout) for transcribe.py
+    # and Settings.
     whisper_model: str | None
     language: str | None
     input_dir: Path
