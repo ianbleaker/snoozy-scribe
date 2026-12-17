@@ -35,6 +35,8 @@ If omitted, the oldest `.zip` file in `input_dir` (`data/input/` by default) is 
 
 The transcript is written to `output_dir` (`~/Documents/snoozy-scribe/transcripts/` by default; the first run asks for Documents access) as `<title>.md`. Lines Whisper's decode couldn't be trusted for show `!! [inaudible]` in the transcript, and a stretch Whisper couldn't decode at all shows as a single such line; if the run had any, the original garbled text is written alongside it to `<title>.errors.md` for manual review against the audio. Lines deliberately dropped as filler, crosstalk backchannels or laughter are logged, with the reason, to `<title>.pruned.md`.
 
+A run keeps the Mac from idle-sleeping until it ends or is cancelled, while the display may still sleep (it shows in `pmset -g assertions`). Closing the lid or choosing Sleep still sleeps the Mac. Set `keep_awake: false` in `settings/config.yaml`, or turn off **Keep Mac awake while working** in Settings › General, to let it idle-sleep; a change applies from the next run.
+
 Options:
 
 - `--config <path>` — use a config file other than the Application Support `settings/config.yaml`.
