@@ -57,14 +57,14 @@ Your settings and data live outside the repo, in `~/Library/Application Support/
 settings/config.yaml           your config
 settings/vocabulary/<name>.md  vocabularies
 settings/prompts/<name>.md     optional prompt overrides (see settings.md, Config)
-data/models/                   model weights from older versions (still used until deleted)
+data/models/                   model weights from older versions (still used until deleted in Settings › Models)
 data/input/                    drop folder for Craig exports
 data/cache/partial/            per-track segment cache for audio file transcription
-data/dictation-state.json      menu and Settings choices (vocabularies, hotkeys, model server, appearance)
+data/dictation-state.json      menu and Settings choices (vocabularies, hotkeys, model server, model library, appearance)
 server.json                    the model server's address, while it's on
 ```
 
-Relative paths in the config resolve against that folder. Transcripts go to `~/Documents/snoozy-scribe/transcripts/` by default (config `output_dir`), so they're easy to find in Finder. Set the `SNOOZY_SCRIBE_HOME` environment variable to use a different folder, e.g. to try a fresh install.
+Relative paths in the config resolve against that folder. Transcripts go to `~/Documents/snoozy-scribe/transcripts/` by default (config `output_dir`), so they're easy to find in Finder. Models download into the shared Hugging Face cache (`~/.cache/huggingface/hub` by default); **Settings… › Models** shows what's in it and sets the folder. Set the `SNOOZY_SCRIBE_HOME` environment variable to use a different folder, e.g. to try a fresh install.
 
 ## Troubleshooting
 

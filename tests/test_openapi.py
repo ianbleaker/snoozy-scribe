@@ -2,7 +2,6 @@
 current, self-contained, matches the form models, and the response models
 match what the routes really return."""
 
-import json
 from pathlib import Path
 
 import pytest

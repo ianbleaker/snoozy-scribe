@@ -1,4 +1,4 @@
-"""The model server's lifecycle, driven by Settings › Model Server.
+"""The model server's lifecycle, driven by Settings › Sharing.
 
 Owns the engine pool from app launch to quit (#196: Scribe's own cleanup
 engine runs in it whatever the Access setting) and the Gateway, which serves
@@ -82,9 +82,10 @@ class ServerController:
             return f"running ≈{total / 1024**3:.0f} GB" if total else "running"
         return "idle" if self.running else "off"
 
-    def pin_error(self, role: str) -> str | None:
-        """Why `role`'s pinned model couldn't be kept loaded, while running."""
-        return self._gateway.pin_errors.get(role) if self.running else None
+    def pin_error(self, repo: str) -> str | None:
+        """Why `repo`, set to Keep loaded, couldn't be kept loaded for a
+        server role, while running."""
+        return self._gateway.pin_errors.get(repo) if self.running else None
 
     @property
     def lan_access(self) -> bool:
@@ -211,10 +212,11 @@ class ServerController:
         threading.Thread(target=work, name="model-server-replace", daemon=True).start()
 
     def refresh_pins(self) -> None:
-        """Pin or unpin models per each role's idle choice (models.role_pinned)
-        while running, on a thread (pinning warms the model)."""
-        if self.running:
-            threading.Thread(target=self._gateway.pin_roles, name="model-pin", daemon=True).start()
+        """Pin or unpin models per their unload setting (#219), on a thread
+        (pinning warms the model): the server roles' while running, and
+        Scribe's own always."""
+        target = self._gateway.pin_roles if self.running else self.pool.refresh_scribe_pins
+        threading.Thread(target=target, name="model-pin", daemon=True).start()
 
     def _pool_changed(self, _state: str) -> None:
         """The pool's on_change (any thread): server.json's pids, then the UI."""

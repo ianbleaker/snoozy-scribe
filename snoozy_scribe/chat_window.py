@@ -22,7 +22,7 @@ import AppKit
 import Foundation
 from PyObjCTools.AppHelper import callAfter
 
-from snoozy_scribe import chat_client, cocoa_ui, identity
+from snoozy_scribe import chat_client, cocoa_ui, identity, model_library
 from snoozy_scribe.settings_sections.model_picker import set_warning, warning_line
 
 WINDOW_SIZE = (640, 720)
@@ -32,7 +32,7 @@ TURN_SPACING = 16
 BUBBLE_PADDING = 12
 BUBBLE_RADIUS = 12
 SYSTEM_PROMPT_HEIGHT = 64
-SERVER_OFF = "The model server is off. Turn it on in Settings › Model Server."
+SERVER_OFF = "The model server is off. Turn it on in Settings › Sharing."
 UNREACHABLE = "Couldn't reach the model server."
 MODEL_TOOLTIP = "Another model loads beside the chat role's, if memory allows."
 # Within this many points of the bottom counts as "following" the reply.
@@ -128,7 +128,7 @@ class _AssistantTurn:
 
 
 class ChatWindow:
-    """The Chat window. `on_open_settings()` opens Settings › Model Server."""
+    """The Chat window. `on_open_settings()` opens Settings › Sharing."""
 
     def __init__(self, on_open_settings: Callable[[], None]) -> None:
         self._on_open_settings = on_open_settings
@@ -284,7 +284,9 @@ class ChatWindow:
         chosen = self._model.selectedItem().representedObject() if self._model.selectedItem() else None
         cached = [repo.repo_id for repo in models.cached_repos()]
         items = chat_client.model_choices(
-            models.assigned("chat"), models.role_choices("chat", cached), models.is_downloaded
+            chat_client.default_model(),
+            model_library.choices(model_library.TEXT, models.default_model("chat"), cached=cached),
+            models.is_downloaded,
         )
         self._model.removeAllItems()
         for title, value in items:

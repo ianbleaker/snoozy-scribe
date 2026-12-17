@@ -1,5 +1,5 @@
-"""Settings › Model Server: who can reach the server, which model serves
-each role, and whether they fit in memory.
+"""Settings › Sharing: who can reach the server and which model
+serves each role. Running engines and memory are in Models.
 
 Access is one choice of three (Closed to other apps / This Mac only / This
 Mac and local network): a network bind includes this Mac, so "network but
@@ -18,70 +18,25 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Callable
 from urllib.parse import urlsplit
 
 import AppKit
 from PyObjCTools.AppHelper import callAfter
 
-from snoozy_scribe import cocoa_ui
+from snoozy_scribe import cocoa_ui, model_library
 from snoozy_scribe.server import models, stats
 from snoozy_scribe.server.controller import ServerController
-from snoozy_scribe.server.pool import MAX_ENGINES, SCRIBE_CLEANUP, SCRIBE_STT
-from snoozy_scribe.sysutil import format_gb
 from snoozy_scribe.settings_sections.controls import ListField, NumberField, advanced_area
 from snoozy_scribe.settings_sections.model_picker import (
     ModelPickerRow,
     ModelStatus,
-    fill,
-    set_warning,
-    short,
-    warning_line,
 )
 
 log = logging.getLogger(__name__)
 
 ROLE_LABELS = {"chat": "Chat", "stt": "Speech to text", "tts": "Text to speech"}
-IDLE_ROLE_LABELS = {"chat": "Chat model", "stt": "Speech-to-text model", "tts": "Text-to-speech model"}
-# Per-role idle choices (#164): minutes with their titles; "default",
-# models.NEVER and models.PINNED (#165) are the other items.
-IDLE_CHOICES = [
-    (5, "After 5 minutes"),
-    (15, "After 15 minutes"),
-    (30, "After 30 minutes"),
-    (60, "After 1 hour"),
-    (240, "After 4 hours"),
-]
-IDLE_DEFAULT = "default"
-
-
-def idle_minutes_title(minutes: float) -> str:
-    """"5 min", "1.5 min": the default's minutes in the Default item."""
-    return f"{minutes:g} min"
-
-
-def idle_item_key(value) -> str:
-    """A per-role idle popup item's key for a stored value (None: default)."""
-    if value is None:
-        return IDLE_DEFAULT
-    if value in (models.NEVER, models.PINNED):
-        return value
-    return f"{float(value):g}"
-
-
-SAMPLING_LABELS = {"temperature": "Temperature", "top_p": "Top P", "top_k": "Top K"}
-
-
-# An engine row's label for each of Scribe's own models (#196, #204).
-SCRIBE_LABELS = {SCRIBE_CLEANUP: "Dictation cleanup", SCRIBE_STT: "Dictation speech"}
-
-
-def engine_detail(row: dict) -> str:
-    """An engine row's secondary line: roles (and Scribe's own uses), state
-    and memory (#165)."""
-    labels = [ROLE_LABELS[role] for role in row["roles"]]
-    labels += [SCRIBE_LABELS[owner] for owner in row.get("scribe", [])]
-    roles = ", ".join(labels) or "no role"
-    return f"{roles} · {row['state']} · {format_gb(row['memory_bytes'])}"
+ROLE_KINDS = {"chat": model_library.TEXT, "stt": model_library.SPEECH, "tts": model_library.VOICE}
 
 
 ACCESS_OFF = "off"
@@ -114,12 +69,15 @@ def validate_origins(values: list[str]) -> str | None:
     return None
 
 
-class ModelServerSection:
-    title = "Model Server"
-    symbol = "server.rack"
+class SharingSection:
+    title = "Sharing"
+    symbol = "antenna.radiowaves.left.and.right"
 
-    def __init__(self, server: ServerController, status: ModelStatus) -> None:
+    def __init__(
+        self, server: ServerController, status: ModelStatus, show_section: Callable[[str], None] | None = None
+    ) -> None:
         self._server = server
+        self._show_section = show_section
         self._status = status
         self._downloader = status.downloader
         self._targets: list = []
@@ -129,14 +87,6 @@ class ModelServerSection:
         # the main thread; a newer serial drops an older read.
         self._stats_repeater = cocoa_ui.Repeater(5.0, self._refresh_stats)
         self._stats_serial = 0
-        # Running engines (#165): the same 5 s refresh, read off the main
-        # thread, into one fixed row per possible engine.
-        self._engines_repeater = cocoa_ui.Repeater(5.0, self._refresh_engines)
-        self._engines_serial = 0
-        self._engine_slots: list[dict] = []
-        # A pinned role whose model was downloading pins once it lands (#165).
-        self._last_download = self._downloader.active_repo
-        self._downloader.add_listener(self._download_changed)
 
     # --- build ---------------------------------------------------------------
 
@@ -144,29 +94,20 @@ class ModelServerSection:
         def pick(repo):
             self._assign(role, repo)
 
-        def other(repo):
-            old = models.assigned(role)
-
-            def change(saved):
-                models.add_to_choices(saved, role, repo)
-                assigned = saved.get("models") if isinstance(saved.get("models"), dict) else {}
-                assigned[role] = repo
-                saved["models"] = assigned
-
-            models.update_server_state(change)
-            self._reassigned(role, old)
-
         return ModelPickerRow(
             ROLE_LABELS[role],
             self._status,
             self._targets,
-            choices=lambda: models.role_choices(role, self._status.cached_ids()),
+            choices=lambda: model_library.choices(
+                ROLE_KINDS[role], models.default_model(role), cached=self._status.cached_kinds()
+            ),
             current=lambda: models.assigned(role),
             default=lambda: models.default_model(role),
             has_override=lambda: self._has_override(role),
             on_pick=pick,
             on_reset=lambda: self._reset(role),
-            on_other=other,
+            kind=ROLE_KINDS[role],
+            reveal_models=lambda: self._show_section and self._show_section("Models"),
             allow_none=True,
             switch=(lambda: models.endpoint_enabled(role), lambda on: self._endpoint_changed(role, on)),
         )
@@ -177,8 +118,6 @@ class ModelServerSection:
             [(title, value) for value, title in ACCESS_ITEMS], lambda _s: self._access_picked(), t, 240
         )
         self._access.setAutoenablesItems_(False)
-        self._status_label = cocoa_ui.label("", secondary=True)
-        self._unload = cocoa_ui.button("Unload models", lambda _s: self._server.unload(), t)
         self._address = cocoa_ui.label("", secondary=True)
         self._address.setSelectable_(True)
         self._address_more = cocoa_ui.label("", size=11, secondary=True)
@@ -201,32 +140,16 @@ class ModelServerSection:
         self._copy_pin = cocoa_ui.button("Copy", lambda _s: self._copy(self._server.lan_pin()), t)
         export = cocoa_ui.button("Export…", lambda _s: self._export_certificate(), t)
         self._pin_row = cocoa_ui.row("Certificate", self._pin, self._copy_pin, export)
-        # One row per running engine (at most MAX_ENGINES), filled by
-        # _engines_loaded and hidden while unused.
-        for _ in range(MAX_ENGINES):
-            slot = {"model": None}
-            slot["name"] = cocoa_ui.label("")
-            slot["detail"] = cocoa_ui.label("", size=11, secondary=True)
-            slot["kept"] = cocoa_ui.label("kept loaded", secondary=True)
-            slot["unload"] = cocoa_ui.button(
-                "Unload", lambda _s, slot=slot: slot["model"] and self._server.unload_model(slot["model"]), t
-            )
-            slot["row"] = cocoa_ui.row(
-                cocoa_ui.stack([slot["name"], slot["detail"]], spacing=2), slot["kept"], slot["unload"]
-            )
-            self._engine_slots.append(slot)
         server_group = cocoa_ui.group(
             [
                 cocoa_ui.row("Access", self._access),
                 self._address_row,
                 self._key_row,
                 self._pin_row,
-                cocoa_ui.row(self._status_label, self._unload),
-                *(slot["row"] for slot in self._engine_slots),
             ],
             heading="Model server",
             help="Serves the models below to other apps. They load on the first request. Closed to other apps, "
-            "the engines Scribe uses itself, like dictation cleanup, still run and show here. Opening it to the local "
+            "the engines Scribe uses itself, like dictation cleanup, still run (see Models). Opening it to the local "
             "network restarts the server and requires the API key from every app. Other devices connect over "
             "HTTPS and find it over Bonjour; they trust it by pinning the certificate, or by installing the "
             "exported one.",
@@ -247,49 +170,16 @@ class ModelServerSection:
             help="Turned-off endpoints answer 403 and their models never load.",
         )
 
-        self._memory = cocoa_ui.label("", secondary=True)
-        self._memory.setFont_(AppKit.NSFont.monospacedDigitSystemFontOfSize_weight_(13, AppKit.NSFontWeightRegular))
-        self._allow = cocoa_ui.checkbox("Allow loading anyway", lambda _s: self._allow_changed(), t)
-        self._idle = NumberField(self._default_idle_changed, t, minimum=1, maximum=1440)
-        self._role_idle = {
-            role: cocoa_ui.popup([], lambda s, r=role: self._role_idle_picked(r, s), t, 200) for role in models.ROLES
-        }
-        # Why a pinned role's model couldn't be kept loaded (#165).
-        self._pin_warnings = {role: warning_line() for role in models.ROLES}
-        role_idle_rows = []
-        for role, popup in self._role_idle.items():
-            top = cocoa_ui.row(IDLE_ROLE_LABELS[role], popup)
-            cell = cocoa_ui.stack([top, self._pin_warnings[role][0]], spacing=6)
-            fill(top, cell)
-            role_idle_rows.append(cell)
-        memory_group = cocoa_ui.group(
-            [
-                cocoa_ui.row("Default: unload after", self._idle.field, cocoa_ui.label("minutes idle", secondary=True)),
-                *role_idle_rows,
-                cocoa_ui.row(self._memory),
-                cocoa_ui.row(self._allow),
-            ],
-            heading="Memory",
-            help=f"Over {models.MEMORY_LIMIT:.0%} of RAM, models can't all stay loaded at once, so they unload each "
-            "other or are refused, unless allowed. A role set to Never keeps its model in memory until you unload it "
-            "or turn the server off. A pinned model loads when the server starts and is never unloaded for memory "
-            "or idleness.",
-        )
-
         self._column = cocoa_ui.stack(
             [
                 server_group,
                 roles_group,
                 self._status_group(),
-                memory_group,
-                self._sampling_group(),
                 self._advanced_area(),
             ],
             spacing=cocoa_ui.SECTION_SPACING,
             fill=True,
         )
-        for slot in self._engine_slots:
-            cocoa_ui.set_row_hidden(slot["row"], True)
         self._refresh_server()
         self._refresh_roles()
         self._refresh_advanced()
@@ -388,125 +278,6 @@ class ModelServerSection:
                 cocoa_ui.alert("Couldn't clear the stats", str(e))
             self._refresh_stats()
 
-    def _default_idle_changed(self, minutes) -> None:
-        models.update_server_state(lambda saved: saved.__setitem__("idle_minutes", minutes))
-        self._refresh_role_idle()
-
-    def _refresh_role_idle(self) -> None:
-        default = idle_minutes_title(models.idle_minutes())
-        for role, popup in self._role_idle.items():
-            value = models.role_idle_minutes(role)
-            items = [(f"Default ({default})", IDLE_DEFAULT), *((title, str(m)) for m, title in IDLE_CHOICES)]
-            key = idle_item_key(value)
-            if key not in {k for _t, k in items} and key not in (models.NEVER, models.PINNED):
-                items.append((f"After {key} minutes", key))
-            items.append(("Never", models.NEVER))
-            items.append(("Keep loaded (pinned)", models.PINNED))
-            popup.removeAllItems()
-            for title, item_key in items:
-                popup.addItemWithTitle_(title)
-                popup.lastItem().setRepresentedObject_(item_key)
-            popup.selectItemAtIndex_(popup.indexOfItemWithRepresentedObject_(key))
-            error = self._server.pin_error(role) if key == models.PINNED else None
-            line, text = self._pin_warnings[role]
-            set_warning(line, text, f"Couldn't keep it loaded: {error}" if error else None)
-            text.setToolTip_(error)
-
-    def _role_idle_picked(self, role: str, popup) -> None:
-        key = popup.selectedItem().representedObject()
-        if key == IDLE_DEFAULT:
-            value = None
-        elif key in (models.NEVER, models.PINNED):
-            value = key
-        else:
-            value = float(key)
-            value = int(value) if value == int(value) else value
-        if value != models.role_idle_minutes(role):
-            models.set_role_idle_minutes(role, value)
-            self._server.refresh_pins()
-        self._refresh_role_idle()
-
-    def _sampling_group(self):
-        """Per-model sampling overrides (#172) for the chat role's downloaded
-        models; an empty field uses the checkpoint's value."""
-        t = self._targets
-        self._sampling_repo: str | None = None
-        self._sampling_model = cocoa_ui.popup([], lambda _s: self._sampling_picked(), t, 300)
-        self._sampling_fields: dict[str, NumberField] = {}
-        rows = [cocoa_ui.row("Model", self._sampling_model)]
-        for field, (low, high, integer) in models.SAMPLING_FIELDS.items():
-            number = NumberField(
-                lambda v, f=field: self._set_sampling(f, v),
-                t,
-                minimum=low,
-                maximum=high,
-                integer=integer,
-                width=150,
-                parse=lambda text, f=field: models.parse_sampling(f, text),
-            )
-            self._sampling_fields[field] = number
-            rows.append(cocoa_ui.row(SAMPLING_LABELS[field], number.field))
-        self._sampling_reset = cocoa_ui.button("Use model defaults", lambda _s: self._clear_sampling(), t)
-        rows.append(cocoa_ui.row("", self._sampling_reset))
-        return cocoa_ui.group(
-            rows,
-            heading="Sampling",
-            help="Applies when a client sends no sampling settings. Clients that send their own keep them.",
-        )
-
-    def _sampling_choices(self) -> list[str]:
-        downloaded = [
-            repo for repo in models.role_choices("chat", self._status.cached_ids()) if self._status.downloaded(repo)
-        ]
-        assigned = models.assigned("chat")
-        if assigned in downloaded:
-            downloaded.remove(assigned)
-            downloaded.insert(0, assigned)
-        return downloaded
-
-    def _refresh_sampling(self) -> None:
-        choices = self._sampling_choices()
-        popup = self._sampling_model
-        popup.removeAllItems()
-        for repo in choices:
-            popup.addItemWithTitle_(repo)
-            popup.lastItem().setRepresentedObject_(repo)
-        if self._sampling_repo not in choices:
-            self._sampling_repo = choices[0] if choices else None
-        if self._sampling_repo is None:
-            popup.addItemWithTitle_("No chat models downloaded")
-            popup.setEnabled_(False)
-        else:
-            popup.setEnabled_(True)
-            popup.selectItemAtIndex_(popup.indexOfItemWithRepresentedObject_(self._sampling_repo))
-        self._refresh_sampling_fields()
-
-    def _refresh_sampling_fields(self) -> None:
-        repo = self._sampling_repo
-        checkpoint = models.checkpoint_sampling(repo) if repo else {}
-        overrides = models.sampling_overrides(repo) if repo else {}
-        for field, number in self._sampling_fields.items():
-            number.field.setPlaceholderString_(models.sampling_placeholder(field, checkpoint) if repo else "")
-            number.set_value(overrides.get(field))
-            number.field.setEnabled_(repo is not None)
-        self._sampling_reset.setEnabled_(bool(overrides))
-
-    def _sampling_picked(self) -> None:
-        self._sampling_repo = self._sampling_model.selectedItem().representedObject()
-        self._refresh_sampling_fields()
-
-    def _set_sampling(self, field: str, value) -> None:
-        if self._sampling_repo is None:
-            return
-        models.set_sampling_override(self._sampling_repo, field, value)
-        self._refresh_sampling_fields()
-
-    def _clear_sampling(self) -> None:
-        if self._sampling_repo is None:
-            return
-        models.clear_sampling_overrides(self._sampling_repo)
-        self._refresh_sampling_fields()
-
     def _advanced_area(self):
         t = self._targets
         self._port = NumberField(lambda v: self._set_advanced("port", v), t, minimum=1024, maximum=65535)
@@ -551,12 +322,10 @@ class ModelServerSection:
         self._status.rescan()
         self._refresh_stats()
         self._stats_repeater.start()
-        self._engines_repeater.start()
 
     def did_hide(self) -> None:
         self._shown = False
         self._stats_repeater.stop()
-        self._engines_repeater.stop()
         self._server.remove_listener(self._refresh_server)
         self._status.remove_listener(self._status_changed)
 
@@ -638,43 +407,6 @@ class ModelServerSection:
         pin = self._server.lan_pin()
         self._pin.setStringValue_(pin or "Shown while the server runs")
         self._copy_pin.setEnabled_(pin is not None)
-        self._idle.set_value(models.idle_minutes())
-        self._refresh_role_idle()
-        self._status_label.setStringValue_(self._server.status_label())
-        self._refresh_engines()
-
-    def _refresh_engines(self) -> None:
-        """Main thread: read the running engines on a worker (#165)."""
-        self._engines_serial += 1
-        serial = self._engines_serial
-
-        def work() -> None:
-            try:
-                rows = self._server.engines()
-            except Exception:
-                log.exception("model server: couldn't read the running engines")
-                return
-            callAfter(self._engines_loaded, serial, rows)
-
-        threading.Thread(target=work, name="engines-read", daemon=True).start()
-
-    def _engines_loaded(self, serial: int, rows: list[dict]) -> None:
-        if serial != self._engines_serial:
-            return
-        for index, slot in enumerate(self._engine_slots):
-            row = rows[index] if index < len(rows) else None
-            slot["model"] = row["model"] if row else None
-            cocoa_ui.set_row_hidden(slot["row"], row is None)
-            if row is None:
-                continue
-            slot["name"].setStringValue_(short(row["model"]))
-            slot["name"].setToolTip_(row["model"])
-            slot["detail"].setStringValue_(engine_detail(row))
-            slot["kept"].setHidden_(not row["pinned"])
-            slot["unload"].setHidden_(row["pinned"])
-        # "Unload models" stops the unpinned engines: hidden when there are none.
-        self._unload.setHidden_(not any(not row["pinned"] for row in rows))
-        self._status_label.setStringValue_(self._server.status_label())
 
     def _endpoint_changed(self, name: str, on: bool) -> None:
         models.set_endpoint_enabled(name, on)
@@ -696,44 +428,10 @@ class ModelServerSection:
             row.refresh()
         for name, box in self._scribe_boxes.items():
             box.setState_(AppKit.NSControlStateValueOn if models.endpoint_enabled(name) else AppKit.NSControlStateValueOff)
-        self._refresh_memory()
-        self._refresh_sampling()
 
     def _has_override(self, role: str) -> bool:
         saved = models.server_state().get("models")
         return isinstance(saved, dict) and role in saved
-
-    def _refresh_memory(self) -> None:
-        status = self._status
-        scan = status.scan
-        if scan is None:
-            self._memory.setStringValue_("Assigned models: measuring…")
-            return
-        total, missing, unknown = 0, False, False
-        enabled = [role for role in models.ROLES if models.endpoint_enabled(role)]
-        for repo in dict.fromkeys(r for r in (models.assigned(role) for role in enabled) if r):
-            if status.downloaded(repo):
-                total += status.size_on_disk(repo) or 0
-            elif status.remote.get(repo) is not None:
-                total += status.remote[repo]
-                missing = True
-            else:
-                unknown = True
-        ram = scan["ram"]
-        limit = ram * models.MEMORY_LIMIT
-        text = f"Assigned models: {format_gb(total)} of {format_gb(ram)} RAM (limit {format_gb(int(limit))})"
-        if missing:
-            text += ", incl. not downloaded"
-        if unknown:
-            text += ", some size unknown"
-        over = total > limit
-        self._memory.setStringValue_(text)
-        self._memory.setTextColor_(
-            AppKit.NSColor.systemOrangeColor() if over else AppKit.NSColor.secondaryLabelColor()
-        )
-        allowed = models.allow_over_memory()
-        self._allow.setState_(AppKit.NSControlStateValueOn if allowed else AppKit.NSControlStateValueOff)
-        self._allow.setEnabled_(over or allowed)
 
     # --- actions -------------------------------------------------------------
 
@@ -743,13 +441,6 @@ class ModelServerSection:
         stop = old_model and old_model != models.assigned(role) and not self._still_served(old_model)
         self._server.replace_model(old_model if stop else None)
         self._refresh_roles()
-
-    def _download_changed(self) -> None:
-        active = self._downloader.active_repo
-        if active != self._last_download:
-            finished, self._last_download = self._last_download is not None and active is None, active
-            if finished:
-                self._server.refresh_pins()
 
     def _assign(self, role: str, repo: str | None) -> None:
         old = models.assigned(role)
@@ -774,12 +465,3 @@ class ModelServerSection:
 
         models.update_server_state(change)
         self._reassigned(role, old)
-
-    def _allow_changed(self) -> None:
-        allowed = self._allow.state() == AppKit.NSControlStateValueOn
-
-        def change(saved):
-            saved["allow_over_memory"] = allowed
-
-        models.update_server_state(change)
-        self._refresh_memory()

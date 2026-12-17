@@ -1,11 +1,10 @@
 """Settings › Dictation: hotkeys, vocabularies, the speech and cleanup
-models, the dictation pill and when models unload.
+models, whether the pill shows and Recent Dictations' size.
 
 Hotkeys validate and save through HotkeyBindings. Vocabulary ticks are the
 `vocabularies` list in data/dictation-state.json. Every other choice is a
 Settings override (settings_store) under `dictation`, which the app applies
-live (see DictateApp._settings_changed). Pill colours write through
-AppearanceSettings, whose listeners restyle the pill and the preview.
+live (see DictateApp._settings_changed). Pill colours are in Appearance.
 Main thread only.
 """
 
@@ -15,11 +14,9 @@ from collections.abc import Callable
 
 import AppKit
 
-from snoozy_scribe import cocoa_ui, settings_store
+from snoozy_scribe import cocoa_ui, model_library, settings_store
 from snoozy_scribe import models as local_models
 from snoozy_scribe.config import per_language, setting
-from snoozy_scribe.dictation import appearance as appearance_mod
-from snoozy_scribe.dictation.appearance import COLOR_IDS, AppearanceSettings
 from snoozy_scribe.dictation.cleanup import open_prompt_override
 from snoozy_scribe.dictation.hotkey_bindings import (
     HOTKEY_ROLES,
@@ -27,12 +24,9 @@ from snoozy_scribe.dictation.hotkey_bindings import (
     set_hotkey_dictation,
 )
 from snoozy_scribe.dictation.hotkeys import display_binding
-from snoozy_scribe.dictation.overlay import HEIGHT, Pill
 from snoozy_scribe.dictation.vocab_state import get_selected_vocabularies, set_vocabulary_selected
 from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
 from snoozy_scribe.server import models as server_models
-from snoozy_scribe.server.models import NEVER
-from snoozy_scribe.settings_sections.model_server import IDLE_CHOICES
 from snoozy_scribe.settings_sections.controls import (
     ListField,
     NumberField,
@@ -58,16 +52,6 @@ def _dictation_setting(key: str):
     return setting(settings_store.effective_config_or_empty(), key, SECTION)
 
 
-def idle_popup_key(value) -> str:
-    """A Memory idle popup's item key for a stored value: "never", or its
-    minutes ("15", "7.5"). A value that's neither shows as the default."""
-    if value == NEVER:
-        return NEVER
-    if not isinstance(value, bool) and isinstance(value, (int, float)) and value > 0:
-        return f"{float(value):g}"
-    return f"{float(setting({}, 'idle_minutes', SECTION)):g}"
-
-
 def _has_override(key: str) -> bool:
     saved = settings_store.overrides().get(SECTION)
     return isinstance(saved, dict) and key in saved
@@ -80,7 +64,7 @@ def _base_dictation() -> dict:
 
 def _whisper_default() -> str:
     """Dictation's speech model with no override: config.yaml's
-    dictation.whisper_model, else Model Server's speech-to-text default."""
+    dictation.whisper_model, else Sharing's speech-to-text default."""
     return local_models.dictation_models(settings_store.base_config())[0]
 
 
@@ -98,19 +82,15 @@ class DictationSection:
     def __init__(
         self,
         bindings,
-        appearance: AppearanceSettings,
         status: ModelStatus,
         show_section: Callable[[str], None] | None = None,
     ) -> None:
         self._bindings = bindings
-        self._settings = appearance
         self._status = status
         self._show_section = show_section
         self._targets: list = []
         self._values: dict[str, AppKit.NSTextField] = {}
         self._clear: AppKit.NSButton | None = None
-        self._swatches: dict[str, list[cocoa_ui.Swatch]] = {}
-        self._pills: list[tuple[Pill, str]] = []
         self._pickers: list[ModelPickerRow] = []
 
     # --- build ---------------------------------------------------------------
@@ -118,7 +98,7 @@ class DictationSection:
     def build(self):
         column = cocoa_ui.stack(
             [self._hotkeys_group(), self._vocab_group(), self._models_group(), self._cleanup_group(),
-             self._pill_group(), self._memory_group(), self._advanced_area()],
+             self._pill_group(), self._history_group(), self._advanced_area()],
             spacing=cocoa_ui.SECTION_SPACING,
             fill=True,
         )
@@ -161,7 +141,7 @@ class DictationSection:
             help="Terms from the ticked vocabularies correct what Whisper hears. Edit them in Vocabulary.",
         )
 
-    def _model_row(self, label: str, key: str, choices, default, on_other=None) -> ModelPickerRow:
+    def _model_row(self, label: str, key: str, choices, default, kind: str) -> ModelPickerRow:
         row = ModelPickerRow(
             label,
             self._status,
@@ -172,24 +152,26 @@ class DictationSection:
             has_override=lambda: _has_override(key),
             on_pick=lambda repo: settings_store.set_override(key, repo, SECTION),
             on_reset=lambda: settings_store.set_override(key, None, SECTION),
-            on_other=on_other,
+            kind=kind,
+            reveal_models=lambda: self._show_section and self._show_section("Models"),
         )
         self._pickers.append(row)
         return row
 
     def _models_group(self):
-        def other(repo):
-            # One list with Model Server's speech-to-text, so dictation can use it.
-            server_models.add_choice("stt", repo)
-            settings_store.set_override("whisper_model", repo, SECTION)
-
         row = self._model_row(
-            "Model", "whisper_model", local_models.dictation_speech_choices, _whisper_default, on_other=other
+            "Model",
+            "whisper_model",
+            lambda: model_library.choices(
+                model_library.SPEECH, server_models.default_model("stt"), cached=self._status.cached_kinds()
+            ),
+            _whisper_default,
+            model_library.SPEECH,
         )
         return cocoa_ui.group(
             [row.view],
             heading="Speech model",
-            help="Separate from Transcription's model. Same list as Model Server's speech-to-text models.",
+            help="Separate from Transcription's model. Lists every speech model in Models.",
         )
 
     def _cleanup_group(self):
@@ -201,7 +183,13 @@ class DictationSection:
             t,
         )
         edit = cocoa_ui.button("Edit Prompt…", lambda _s: open_prompt_override("dictation-cleanup.md"), t)
-        row = self._model_row("Cleanup model", "cleanup_model", lambda: [DEFAULT_CLEANUP_MODEL], _cleanup_default)
+        row = self._model_row(
+            "Cleanup model",
+            "cleanup_model",
+            lambda: model_library.choices(model_library.TEXT, DEFAULT_CLEANUP_MODEL, cached=self._status.cached_kinds()),
+            _cleanup_default,
+            model_library.TEXT,
+        )
         return cocoa_ui.group(
             [cocoa_ui.row("Clean up punctuation and self-corrections", self._cleanup), row.view,
              cocoa_ui.row(self._context, edit)],
@@ -211,74 +199,23 @@ class DictationSection:
         )
 
     def _pill_group(self):
-        s = self._settings
-        t = self._targets
-        self._overlay = switch(lambda on: settings_store.set_override("overlay", on, SECTION), t)
-        self._glow = switch(lambda on: s.set(message_glow=on), t)
-        self._glow_row = self._swatch_row("Message glow colour", "message_glow_color")
-        rows = [
-            cocoa_ui.row("Show pill", self._overlay),
-            self._swatch_row("Recording", "recording_color"),
-            self._swatch_row("Transcribing", "transcribing_color"),
-            cocoa_ui.row("Glow on messages", self._glow),
-            self._glow_row,
-            self._preview(),
-        ]
-        group = cocoa_ui.group(
-            rows,
+        self._overlay = switch(lambda on: settings_store.set_override("overlay", on, SECTION), self._targets)
+        return cocoa_ui.group(
+            [cocoa_ui.row("Show pill", self._overlay)],
             heading="Dictation pill",
-            help="Messages appear at the toast position set in General. Showing or hiding the pill "
-            "takes effect after relaunch; without it, messages go to Notification Center.",
+            help="Colours are in Appearance. Showing or hiding the pill takes effect after relaunch; "
+            "without it, messages go to Notification Center.",
         )
-        # The glow colour row's separator hides with it.
-        self._glow_holder = self._glow_row.superview()
-        siblings = list(self._glow_holder.superview().arrangedSubviews())
-        self._glow_line = siblings[siblings.index(self._glow_holder) - 1]
-        return group
 
-    def _memory_group(self):
-        t = self._targets
-        # Whisper (in-process) and the cleanup engine (#196) idle out
-        # independently; each popup is "<key>" in the dictation section.
-        self._idle_popups = {
-            key: cocoa_ui.popup([], lambda s, k=key: self._idle_picked(k, s), t, 200)
-            for key in ("idle_minutes", "cleanup_idle_minutes")
-        }
+    def _history_group(self):
         self._history = NumberField(
-            lambda v: settings_store.set_override("history_size", v, SECTION), t, minimum=1, maximum=200
+            lambda v: settings_store.set_override("history_size", v, SECTION), self._targets, minimum=1, maximum=200
         )
         return cocoa_ui.group(
-            [
-                cocoa_ui.row("Unload speech model after", self._idle_popups["idle_minutes"]),
-                cocoa_ui.row("Unload cleanup model after", self._idle_popups["cleanup_idle_minutes"]),
-                cocoa_ui.row("Recent Dictations keeps", self._history.field, cocoa_ui.label("entries", secondary=True)),
-            ],
-            heading="Memory",
-            help="Unload times count from the last dictation. Recent Dictations live in memory only.",
+            [cocoa_ui.row("Recent Dictations keeps", self._history.field, cocoa_ui.label("entries", secondary=True))],
+            heading="History",
+            help="Recent Dictations live in memory only. When the models unload is set per model in Models.",
         )
-
-    def _refresh_idle(self) -> None:
-        for key, popup in self._idle_popups.items():
-            value = _dictation_setting(key)
-            items = [(title, f"{minutes:g}") for minutes, title in IDLE_CHOICES]
-            selected = idle_popup_key(value)
-            if selected not in {k for _t, k in items} and selected != NEVER:
-                items.append((f"After {selected} minutes", selected))
-            items.append(("Never", NEVER))
-            popup.removeAllItems()
-            for title, item_key in items:
-                popup.addItemWithTitle_(title)
-                popup.lastItem().setRepresentedObject_(item_key)
-            popup.selectItemAtIndex_(popup.indexOfItemWithRepresentedObject_(selected))
-
-    def _idle_picked(self, key: str, popup) -> None:
-        picked = popup.selectedItem().representedObject()
-        if picked == NEVER:
-            value = NEVER
-        else:
-            value = float(picked)
-            value = int(value) if value == int(value) else value
-        settings_store.set_override(key, value, SECTION)
 
     def _advanced_area(self):
         t = self._targets
@@ -339,51 +276,10 @@ class DictationSection:
             current = language if language in codes else "en"
         self._filler_language.selectItemAtIndex_(self._filler_language.indexOfItemWithRepresentedObject_(current))
 
-    def _swatch_row(self, title: str, key: str):
-        def paint(color_id, oval):
-            appearance_mod.color(color_id).setFill()
-            oval.fill()
-
-        choices = [(c, "Accent" if c == "accent" else c.capitalize()) for c in COLOR_IDS]
-        row, self._swatches[key] = cocoa_ui.swatches(choices, paint, lambda c: self._settings.set(**{key: c}))
-        return cocoa_ui.row(title, row)
-
-    def _preview(self):
-        """A recording, a transcribing and a toast pill, built like the real one."""
-        views = []
-        for mode in ("recording", "transcribing", "text"):
-            pill = Pill(self._settings)
-            if mode == "recording":
-                width = pill.show_recording()
-                pill.set_level(0.55)
-            elif mode == "transcribing":
-                width = pill.show_transcribing()
-            else:
-                width = pill.show_text("Hold to talk: ⌃⌥K")
-            pill.layout(width)
-            view = pill.view
-            view.setAutoresizingMask_(AppKit.NSViewNotSizable)
-            view.setTranslatesAutoresizingMaskIntoConstraints_(False)
-            view.widthAnchor().constraintEqualToConstant_(width).setActive_(True)
-            view.heightAnchor().constraintEqualToConstant_(HEIGHT).setActive_(True)
-            self._pills.append((pill, mode))
-            views.append(view)
-        # Stacked, not side by side: three pills in a row (~470 pt) would set
-        # the Settings window's minimum width.
-        strip = cocoa_ui.stack(views, spacing=8)
-        strip.setAlignment_(AppKit.NSLayoutAttributeTrailing)
-        title = cocoa_ui.label("Preview", secondary=True)
-        row = cocoa_ui.row(title, strip)
-        title.setContentCompressionResistancePriority_forOrientation_(
-            AppKit.NSLayoutPriorityRequired, AppKit.NSLayoutConstraintOrientationHorizontal
-        )
-        return row
-
     # --- shown / hidden ------------------------------------------------------
 
     def did_show(self) -> None:
         self._bindings.add_listener(self._refresh)
-        self._settings.add_listener(self._refresh_pill)
         self._status.add_listener(self._refresh_models)
         settings_store.add_listener(self._refresh)
         self._refresh()
@@ -392,7 +288,6 @@ class DictationSection:
     def did_hide(self) -> None:
         self._bindings.remove_listener(self._refresh)
         self._bindings.cancel()
-        self._settings.remove_listener(self._refresh_pill)
         self._status.remove_listener(self._refresh_models)
         settings_store.remove_listener(self._refresh)
 
@@ -415,26 +310,14 @@ class DictationSection:
         set_on(self._cleanup, bool(_dictation_setting("cleanup")))
         set_on(self._context, bool(_dictation_setting("app_context")))
         set_on(self._overlay, bool(_dictation("overlay", True)))
-        self._refresh_idle()
         self._history.set_value(_dictation_setting("history_size"))
         self._refresh_filler_languages(config)
         self._load_fillers()
-        self._refresh_pill()
         self._refresh_models()
 
     def _refresh_models(self) -> None:
         for row in self._pickers:
             row.refresh()
-
-    def _refresh_pill(self) -> None:
-        s = self._settings
-        set_on(self._glow, s.message_glow)
-        self._glow_holder.setHidden_(not s.message_glow)
-        self._glow_line.setHidden_(not s.message_glow)
-        for key, swatches in self._swatches.items():
-            cocoa_ui.select_swatch(swatches, getattr(s, key))
-        for pill, _mode in self._pills:
-            pill.restyle()
 
     # --- actions -------------------------------------------------------------
 

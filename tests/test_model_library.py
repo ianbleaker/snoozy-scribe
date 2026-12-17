@@ -1,0 +1,340 @@
+import json
+
+import pytest
+
+from snoozy_scribe import model_library, paths
+from snoozy_scribe.model_library import MLX_LM_LAYOUT, OLD_WHISPER, UNKNOWN, Kind, classify
+
+PRE = {"preprocessor_config.json"}
+
+
+# --- classify -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "config, files, kind",
+    [
+        ({"model_type": "whisper"}, PRE, Kind("speech", whisper=True)),
+        ({"model_type": "parakeet_tdt"}, set(), Kind("speech")),
+        ({"model_type": "x", "architectures": ["FooForASR"]}, set(), Kind("speech")),
+        # Parakeet's NeMo config names its type only in `target`.
+        ({"model_type": "nemo", "target": "nemo.collections.asr.models.EncDecRNNTBPEModel"}, set(), Kind("speech")),
+        ({"model_type": "voxtral_tts"}, set(), Kind("voice")),
+        ({"model_type": "kokoro"}, set(), Kind("voice")),
+        ({"model_type": "qwen3"}, set(), Kind("text")),
+        ({"model_type": "gemma4", "vision_config": {}}, set(), Kind("text", vision=True)),
+    ],
+)
+def test_kinds(config, files, kind):
+    assert classify(config, files, None) == kind
+
+
+@pytest.mark.parametrize("config", [None, {}, {"architectures": ["Foo"]}, {"model_type": ""}, ["not", "a", "dict"]])
+def test_unknown_is_refused(config):
+    assert classify(config, set(), None) == Kind(None, refused=UNKNOWN)
+
+
+def test_old_mlx_whisper_layout_is_refused():
+    kind = classify({"model_type": "whisper"}, set(), None)
+    assert kind.kind == "speech" and kind.whisper and kind.refused == OLD_WHISPER
+
+
+def test_vision_in_mlx_lm_layout_is_refused():
+    vlm = {"model_type": "qwen4_moe", "vision_config": {}}
+    assert classify(vlm, set(), ["model.layers.0.w", "lm_head.w"]).refused == MLX_LM_LAYOUT
+    assert classify(vlm, set(), ["language_model.model.layers.0.w", "vision_tower.w"]) == Kind("text", vision=True)
+    assert classify(vlm, set(), None) == Kind("text", vision=True)  # no index: loadable
+    # A text-only model in that layout is fine.
+    assert classify({"model_type": "qwen3"}, set(), ["model.layers.0.w"]) == Kind("text")
+
+
+# --- inspect_cached -----------------------------------------------------------
+
+
+def _checkpoint_files(monkeypatch, files: dict):
+    """Fake the hub cache: {(repo, filename): json-able}."""
+    import huggingface_hub
+
+    def fake(repo, filename, cache_dir=None):
+        if (repo, filename) not in files:
+            return None
+        path = paths.DATA_DIR / f"fake-{repo.replace('/', '-')}-{filename}"
+        path.write_text(json.dumps(files[(repo, filename)]))
+        return str(path)
+
+    monkeypatch.setattr(huggingface_hub, "try_to_load_from_cache", fake)
+
+
+def test_inspect_cached(monkeypatch):
+    vlm = {"model_type": "qwen4_moe", "vision_config": {}}
+    _checkpoint_files(
+        monkeypatch,
+        {
+            ("org/lm-layout", "config.json"): vlm,
+            ("org/lm-layout", "model.safetensors.index.json"): {
+                "weight_map": {"model.layers.0.w": "a", "lm_head.w": "a"}
+            },
+            ("org/vlm-layout", "config.json"): vlm,
+            ("org/vlm-layout", "model.safetensors.index.json"): {
+                "weight_map": {"language_model.model.layers.0.w": "a", "vision_tower.w": "a"}
+            },
+            ("org/mlx-whisper", "config.json"): {"model_type": "whisper"},
+            ("org/hf-whisper", "config.json"): {"model_type": "whisper"},
+            ("org/hf-whisper", "preprocessor_config.json"): {},
+        },
+    )
+    assert model_library.inspect_cached("org/lm-layout").refused == MLX_LM_LAYOUT
+    assert model_library.inspect_cached("org/vlm-layout") == Kind("text", vision=True)
+    assert model_library.inspect_cached("org/mlx-whisper").refused == OLD_WHISPER
+    assert model_library.inspect_cached("org/hf-whisper") == Kind("speech", whisper=True)
+    assert model_library.inspect_cached("org/uncached") == Kind(None, refused=UNKNOWN)
+
+
+# --- library storage ----------------------------------------------------------
+
+from snoozy_scribe.dictation.state import STATE_PATH, load_state  # noqa: E402
+
+
+@pytest.fixture
+def state():
+    """Write data/dictation-state.json; restored after."""
+    saved = STATE_PATH.read_text() if STATE_PATH.exists() else None
+
+    def write(data: dict):
+        STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        STATE_PATH.write_text(json.dumps(data))
+
+    write({})
+    yield write
+    if saved is None:
+        STATE_PATH.unlink(missing_ok=True)
+    else:
+        STATE_PATH.write_text(saved)
+
+
+def _fake_kinds(monkeypatch, kinds: dict):
+    monkeypatch.setattr(model_library, "inspect_cached", lambda repo: kinds.get(repo, Kind(None, refused=UNKNOWN)))
+
+
+def test_choices_filter_by_kind(monkeypatch, state):
+    _fake_kinds(
+        monkeypatch,
+        {
+            "org/whisper": Kind("speech", whisper=True),
+            "org/parakeet": Kind("speech"),
+            "org/old-whisper": Kind("speech", whisper=True, refused=OLD_WHISPER),
+            "org/chat": Kind("text"),
+            "org/weird": Kind(None, refused=UNKNOWN),
+        },
+    )
+    model_library.remember("org/added-voice", "voice")
+    model_library.remember("org/added-whisper", "speech", whisper=True)
+    cached = ["org/whisper", "org/parakeet", "org/old-whisper", "org/chat", "org/weird"]
+    assert model_library.choices("speech", "org/default", cached=cached) == [
+        "org/default", "org/whisper", "org/parakeet", "org/added-whisper",
+    ]
+    assert model_library.choices("speech", "org/whisper", whisper=True, cached=cached) == [
+        "org/whisper", "org/added-whisper",
+    ]
+    assert model_library.choices("text", "org/default", cached=cached) == ["org/default", "org/chat"]
+    assert model_library.choices("voice", "org/default", cached=cached) == ["org/default", "org/added-voice"]
+    other = [e for e in model_library.entries(cached) if e.repo == "org/weird"]
+    assert other[0].kind is None and other[0].cached
+
+
+def test_remember_and_forget(monkeypatch, state):
+    _fake_kinds(monkeypatch, {})
+    model_library.remember("org/a", "text", vision=True, mlx=False)
+    model_library.remember("org/a", "text", vision=True, mlx=False)
+    [entry] = model_library.entries([])
+    assert entry == model_library.Entry("org/a", "text", vision=True, mlx=False)
+    model_library.forget("org/a")
+    assert model_library.entries([]) == []
+
+
+def test_migration_moves_added_repos(monkeypatch, state):
+    _fake_kinds(monkeypatch, {"org/whisper": Kind("speech", whisper=True), "org/vlm": Kind("text", vision=True)})
+    state(
+        {
+            "server": {
+                "port": 1234,
+                "added": {"stt": ["org/whisper", "org/uncached-stt"], "chat": ["org/vlm"], "tts": ["org/voice"]},
+            }
+        }
+    )
+    model_library.migrate()
+    saved = load_state()
+    assert saved["library_migrated"] is True
+    assert saved["server"] == {"port": 1234}
+    assert saved["library"] == [
+        {"repo": "org/whisper", "kind": "speech", "whisper": True, "vision": False, "mlx": True},
+        {"repo": "org/uncached-stt", "kind": "speech", "whisper": False, "vision": False, "mlx": True},
+        {"repo": "org/vlm", "kind": "text", "whisper": False, "vision": True, "mlx": True},
+        {"repo": "org/voice", "kind": "voice", "whisper": False, "vision": False, "mlx": True},
+    ]
+
+
+def test_migration_runs_once(monkeypatch, state):
+    _fake_kinds(monkeypatch, {})
+    state({"server": {"added": {"chat": ["org/a"]}}})
+    model_library.migrate()
+    first = STATE_PATH.read_text()
+    model_library.migrate()
+    assert STATE_PATH.read_text() == first
+    # Even if an older version writes server.added again.
+    state({**json.loads(first), "server": {"added": {"chat": ["org/b"]}}})
+    model_library.migrate()
+    assert [item["repo"] for item in load_state()["library"]] == ["org/a"]
+
+
+def test_migration_with_no_state(monkeypatch, state):
+    _fake_kinds(monkeypatch, {})
+    model_library.migrate()
+    assert load_state() == {"library": [], "library_migrated": True}
+
+
+# --- add check ------------------------------------------------------------------
+
+from types import SimpleNamespace  # noqa: E402
+
+import huggingface_hub  # noqa: E402
+from huggingface_hub.errors import GatedRepoError, RepositoryNotFoundError  # noqa: E402
+
+from snoozy_scribe.model_library import NEEDS_WHISPER, NETWORK, NOT_MLX  # noqa: E402
+
+
+def _fake_hub(monkeypatch, repos: dict, downloads: list | None = None):
+    """repos: {repo: ({filename: json-able}, tags) or an exception}."""
+
+    class Api:
+        def model_info(self, repo, files_metadata=False):
+            found = repos[repo]
+            if isinstance(found, Exception):
+                raise found
+            files, tags = found
+            siblings = [SimpleNamespace(rfilename=name, size=1000) for name in files]
+            return SimpleNamespace(siblings=siblings, tags=tags, library_name=None)
+
+    def download(repo, filename, cache_dir=None):
+        if downloads is not None:
+            downloads.append((repo, filename, cache_dir))
+        path = paths.DATA_DIR / f"hub-{repo.replace('/', '-')}-{filename}"
+        path.write_text(json.dumps(repos[repo][0][filename]))
+        return str(path)
+
+    monkeypatch.setattr(huggingface_hub, "HfApi", Api)
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", download)
+
+
+WHISPER = ({"config.json": {"model_type": "whisper"}, "preprocessor_config.json": {}, "w.safetensors": 0}, ["mlx"])
+PARAKEET = ({"config.json": {"model_type": "parakeet_tdt"}}, ["mlx"])
+CHAT = ({"config.json": {"model_type": "qwen3"}}, ["mlx"])
+
+
+def test_inspect_remote_uses_a_scratch_cache(monkeypatch, state):
+    downloads = []
+    vlm = {"model_type": "x", "vision_config": {}}
+    _fake_hub(
+        monkeypatch,
+        {"org/vlm": ({"config.json": vlm, "model.safetensors.index.json": {"weight_map": {"model.a": "f"}}}, [])},
+        downloads,
+    )
+    kind, size, mlx = model_library.inspect_remote("org/vlm")
+    assert kind.refused == MLX_LM_LAYOUT and size == 2000 and mlx is False
+    from snoozy_scribe import models as local_models
+
+    real = str(local_models.cache_dir()[0])
+    assert [f for _r, f, _c in downloads] == ["config.json", "model.safetensors.index.json"]
+    assert all(cache and cache != real for _r, _f, cache in downloads)
+
+
+def test_add_remembers_the_kind(monkeypatch, state):
+    _fake_hub(monkeypatch, {"org/whisper": WHISPER})
+    entry, message = model_library.add("org/whisper", "speech", whisper=True)
+    assert message is None
+    assert entry == model_library.Entry("org/whisper", "speech", whisper=True)
+    assert load_state()["library"] == [
+        {"repo": "org/whisper", "kind": "speech", "whisper": True, "vision": False, "mlx": True}
+    ]
+
+
+def test_add_refuses_the_wrong_kind(monkeypatch, state):
+    _fake_hub(monkeypatch, {"org/chat": CHAT, "org/parakeet": PARAKEET})
+    assert model_library.add("org/chat", "speech") == (
+        None, "This is a Text model; this picker needs a Speech model.",
+    )
+    assert model_library.add("org/parakeet", "speech", whisper=True) == (None, NEEDS_WHISPER)
+    assert "library" not in load_state() or load_state()["library"] == []
+
+
+def test_add_refuses_what_the_engine_cant_load(monkeypatch, state):
+    _fake_hub(
+        monkeypatch,
+        {"org/old": ({"config.json": {"model_type": "whisper"}}, ["mlx"]), "org/none": ({"README.md": 0}, ["mlx"])},
+    )
+    assert model_library.add("org/old") == (None, OLD_WHISPER)
+    assert model_library.add("org/none") == (None, UNKNOWN)
+
+
+def test_add_warns_on_non_mlx(monkeypatch, state):
+    _fake_hub(monkeypatch, {"org/hf": ({"config.json": {"model_type": "qwen3"}}, ["transformers"])})
+    entry, message = model_library.add("org/hf", "text")
+    assert entry.mlx is False and message == NOT_MLX
+    assert model_library.entries([])[0].mlx is False
+
+
+@pytest.mark.parametrize(
+    "error, message",
+    [
+        (GatedRepoError.__new__(GatedRepoError), "org/x is gated"),
+        (RepositoryNotFoundError.__new__(RepositoryNotFoundError), "Not found: org/x"),
+        (ConnectionError("offline"), NETWORK),
+    ],
+)
+def test_add_errors(monkeypatch, state, error, message):
+    _fake_hub(monkeypatch, {"org/x": error})
+    entry, text = model_library.add("org/x")
+    assert entry is None and text.startswith(message)
+
+
+# --- used_by --------------------------------------------------------------------
+
+
+def test_used_by(monkeypatch, server):
+    from snoozy_scribe import settings_store
+
+    monkeypatch.setattr(model_library, "inspect_cached", lambda repo: Kind(None, refused=UNKNOWN))
+    config = {
+        "dictation": {"whisper_model": "org/whisper", "cleanup_model": "org/llm"},
+        "whisper_model": "org/whisper",
+        "transcript_cleanup": {"model": "org/llm"},
+    }
+    monkeypatch.setattr(settings_store, "effective_config_or_empty", lambda: config)
+    server(state={"models": {"chat": "org/llm", "stt": "org/whisper", "tts": None}, "endpoints": {"stt": False}})
+    assert model_library.used_by("org/whisper") == ["Dictation", "Transcription"]
+    assert model_library.used_by("org/llm") == ["Dictation", "Transcript cleanup", "Sharing"]
+    from snoozy_scribe import chat_client
+
+    chat_client.set_default_model("org/llm")
+    assert model_library.used_by("org/llm") == ["Dictation", "Transcript cleanup", "Chat", "Sharing"]
+    assert model_library.used_by("org/other") == []
+
+
+def test_entries_use_a_scans_kinds_without_reading_files(monkeypatch, state):
+    def boom(repo):
+        raise AssertionError("read the cache")
+
+    monkeypatch.setattr(model_library, "inspect_cached", boom)
+    kinds = {"org/whisper": Kind("speech", whisper=True), "org/chat": Kind("text")}
+    assert model_library.choices("speech", "org/default", whisper=True, cached=kinds) == ["org/default", "org/whisper"]
+
+
+def test_models_in_use(monkeypatch, server):
+    from snoozy_scribe import chat_client, settings_store
+
+    monkeypatch.setattr(model_library, "inspect_cached", lambda repo: Kind(None, refused=UNKNOWN))
+    config = {"dictation": {"whisper_model": "org/whisper", "cleanup_model": "org/llm"}, "whisper_model": "org/file"}
+    monkeypatch.setattr(settings_store, "effective_config_or_empty", lambda: config)
+    server(state={"models": {"chat": "org/llm", "stt": "org/server-stt", "tts": None}, "endpoints": {"stt": False}})
+    chat_client.set_default_model("org/chat-window")
+    assert model_library.models_in_use() == ["org/llm", "org/whisper", "org/chat-window"]

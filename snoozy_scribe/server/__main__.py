@@ -13,7 +13,7 @@ import logging
 import signal
 import threading
 
-from snoozy_scribe import paths
+from snoozy_scribe import migrations, paths
 from snoozy_scribe.server.gateway import DISCOVERY_PATH, Gateway
 from snoozy_scribe.server.pool import Pool
 
@@ -24,6 +24,7 @@ def main() -> None:
     use_system_trust_store()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     paths.ensure_user_dirs()
+    migrations.run()
     gateway: Gateway | None = None
 
     def engines_changed(state: str) -> None:

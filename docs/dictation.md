@@ -4,7 +4,9 @@ Hold a key, speak, release: snoozy-scribe transcribes what you said, tidies it u
 
 ## Models and memory
 
-The models (roughly 3–4 GB) load on first use and unload after 15 minutes with no dictation, so an idle app holds no model memory. Each has its own time in **Settings… › Dictation › Memory** (`dictation.idle_minutes` for Whisper, `dictation.cleanup_idle_minutes` for the cleanup model), including **Never**, which loads it at launch and keeps it. Whisper and the cleanup model each run in their own engine process, the same kind the model server uses, whether or not the model server is open to other apps. If cleanup can't run, the raw transcript is pasted and a notice says so (at most once every 10 minutes); if Whisper can't run after one retry, the dictation fails with a notice. Recording starts at once; the first dictation after a while waits a few seconds longer while they load. They also preload when the Mac wakes or the screen unlocks. The menu shows "Ready (models load on use)" while they're unloaded.
+Dictation uses two models, both picked in **Settings… › Dictation**: a speech model (any speech model in **Settings… › Models**, Whisper or not) and a cleanup model (any text model; the default is marked, and a bigger one is slower). Each picker lists only models of its kind, and **Add Speech model…** or **Add Text model…** checks a Hugging Face repo id first, refusing one of another kind. A model set in config.yaml that turns out to be the wrong kind falls back to the default, with a notice.
+
+The models (roughly 3–4 GB) load on first use and unload when idle, so an idle app holds no model memory. When each unloads is set per model in **Settings… › Models** (**Unload** on its row): the default time, a few durations, **Never** (kept once loaded), or **Keep loaded**, which loads it at launch and keeps it. A model dictation shares with another use, such as Transcription's Whisper, has one setting for both. Whisper and the cleanup model each run in their own engine process, the same kind the model server uses, whether or not the model server is open to other apps. If cleanup can't run, the raw transcript is pasted and a notice says so (at most once every 10 minutes); if Whisper can't run after one retry, the dictation fails with a notice. Recording starts at once; the first dictation after a while waits a few seconds longer while they load. They also preload when the Mac wakes or the screen unlocks. The menu shows "Ready (models load on use)" while they're unloaded.
 
 ## Hotkeys
 
@@ -16,7 +18,7 @@ Rebind any of them in **Settings… › Dictation › Hotkeys**: click **Change�
 
 ## The pill and toasts
 
-A glass pill near the bottom of the screen shows a glowing level meter while recording, then a soft pulsing glow while transcribing. It never takes focus, so the paste lands where you were typing. Confirmations ("Added X to my-vocabulary.md"), prompts and "Loading … model" notices show in a second pill, at the top right under the menu bar unless you pick another corner in Settings › General. If the focused field is a password field, the text is left on the clipboard instead.
+A glass pill near the bottom of the screen shows a glowing level meter while recording, then a soft pulsing glow while transcribing. It never takes focus, so the paste lands where you were typing. Confirmations ("Added X to my-vocabulary.md"), prompts and "Loading … model" notices show in a second pill, at the top right under the menu bar unless you pick another corner in Settings › Appearance. If the focused field is a password field, the text is left on the clipboard instead.
 
 ## Menu
 

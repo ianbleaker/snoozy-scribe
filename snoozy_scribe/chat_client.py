@@ -24,7 +24,6 @@ THINKING_BUDGET = 5000
 CLIENT_NAME = "Scribe Chat"
 EFFORTS = [("Off", "off"), ("Low", "low"), ("High", "high")]
 DEFAULT_EFFORT = "low"
-CHAT_ROLE = "chat"
 
 _EVENT_END = re.compile(rb"\r?\n\r?\n")
 
@@ -193,17 +192,72 @@ def format_stats(usage: dict | None, timings: dict | None, ttft_s: float | None)
     return " · ".join(parts)
 
 
-def model_choices(
-    assigned: str | None, choices: list[str], downloaded: Callable[[str], bool]
-) -> list[tuple[str, str]]:
-    """The model popup's (label, model) items: the chat role first (sends
-    `chat`), then each other downloaded repo by id."""
-    role_label = f"Chat role ({assigned.rsplit('/', 1)[-1]})" if assigned else "Chat role (none assigned)"
-    items = [(role_label, CHAT_ROLE)]
-    seen = {assigned}
+def model_choices(default: str, choices: list[str], downloaded: Callable[[str], bool]) -> list[tuple[str, str]]:
+    """The model popup's (label, model) items: "Default (<short name>)",
+    sending the default's repo id, then each other downloaded repo by id."""
+    items = [(f"Default ({default.rsplit('/', 1)[-1]})", default)]
+    seen = {default}
     for repo in choices:
         if repo in seen or not repo or not downloaded(repo):
             continue
         seen.add(repo)
         items.append((repo, repo))
     return items
+
+
+# --- the window's default model (#219) ----------------------------------------
+# `chat.model` in data/dictation-state.json, separate from Sharing's chat role
+# (server.models.chat), which is for other apps only.
+
+CHAT_KEY = "chat"
+MIGRATED_KEY = "chat_model_migrated"
+
+
+def _chat_state() -> dict:
+    from snoozy_scribe.dictation.state import load_state
+
+    section = load_state().get(CHAT_KEY)
+    return section if isinstance(section, dict) else {}
+
+
+def has_default_model() -> bool:
+    """Whether the default was chosen (Reset has something to undo)."""
+    model = _chat_state().get("model")
+    return isinstance(model, str) and bool(model)
+
+
+def default_model() -> str:
+    """The Chat window's default model: `chat.model`, else the server's
+    chat default."""
+    if has_default_model():
+        return _chat_state()["model"]
+    from snoozy_scribe.server import models
+
+    return models.default_model("chat")
+
+
+def set_default_model(repo: str | None) -> None:
+    """Save the Chat window's default model; None goes back to the server's
+    chat default."""
+    from snoozy_scribe.dictation.state import update_state
+
+    section = _chat_state()
+    if repo:
+        section["model"] = repo
+    else:
+        section.pop("model", None)
+    update_state(**{CHAT_KEY: section or None})
+
+
+def migrate_default_model() -> None:
+    """Once: the window used Sharing's chat role, so its default starts as
+    that role's model, and nothing changes on upgrade."""
+    from snoozy_scribe.dictation.state import load_state, update_state
+    from snoozy_scribe.server import models
+
+    if load_state().get(MIGRATED_KEY) is True:
+        return
+    assigned = models.assigned("chat")
+    if assigned and not has_default_model():
+        set_default_model(assigned)
+    update_state(**{MIGRATED_KEY: True})

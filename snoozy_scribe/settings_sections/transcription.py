@@ -18,7 +18,7 @@ import AppKit
 import Foundation
 import objc
 
-from snoozy_scribe import cocoa_ui, paths, settings_store
+from snoozy_scribe import cocoa_ui, model_library, paths, settings_store
 from snoozy_scribe import models as local_models
 from snoozy_scribe.config import ConfigError, setting, transcription_settings
 from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
@@ -81,8 +81,14 @@ class TranscriptionSection:
     title = "Transcription"
     symbol = "waveform"
 
-    def __init__(self, status: ModelStatus, open_transcribe: Callable[[], None]) -> None:
+    def __init__(
+        self,
+        status: ModelStatus,
+        open_transcribe: Callable[[], None],
+        show_section: Callable[[str], None] | None = None,
+    ) -> None:
         self._status = status
+        self._show_section = show_section
         # Shown by the Settings window as a floating glass button over the section.
         self.floating_action = ("Transcribe audio…", open_transcribe)
         self._targets: list = []
@@ -105,22 +111,21 @@ class TranscriptionSection:
     def _speech_group(self):
         t = self._targets
 
-        def other(repo):
-            # One list with Model Server's speech-to-text (and Dictation's).
-            server_models.add_choice("stt", repo)
-            settings_store.set_override("whisper_model", repo)
-
         whisper = ModelPickerRow(
             "Whisper model",
             self._status,
             t,
-            choices=local_models.transcription_choices,
+            choices=lambda: model_library.choices(
+                model_library.SPEECH, server_models.default_model("stt"), whisper=True, cached=self._status.cached_kinds()
+            ),
             current=lambda: local_models.transcription_model(settings_store.effective_config_or_empty()),
             default=self._whisper_default,
             has_override=lambda: _has_override("whisper_model"),
             on_pick=lambda repo: settings_store.set_override("whisper_model", repo),
             on_reset=lambda: settings_store.set_override("whisper_model", None),
-            on_other=other,
+            kind=model_library.SPEECH,
+            whisper=True,
+            reveal_models=self._reveal_models,
         )
         self._pickers.append(whisper)
         self._language = cocoa_ui.popup([], lambda _s: self._language_picked(), t, 200)
@@ -128,9 +133,13 @@ class TranscriptionSection:
             [whisper.view, cocoa_ui.row("Language", self._language)],
             heading="Speech",
             help="Used by Transcribe Audio… and transcribe.py; Dictation picks its own model. "
-            "Same list as Model Server's speech-to-text models (Whisper only). "
+            "Lists the Whisper models in Models: other speech models lack the scores transcription relies on. "
             "Detecting the language per track can guess wrong on a short first phrase.",
         )
+
+    def _reveal_models(self) -> None:
+        if self._show_section is not None:
+            self._show_section("Models")
 
     @staticmethod
     def _whisper_default() -> str:
@@ -237,12 +246,16 @@ class TranscriptionSection:
             "Cleanup model",
             self._status,
             t,
-            choices=lambda: [DEFAULT_CLEANUP_MODEL],
+            choices=lambda: model_library.choices(
+                model_library.TEXT, DEFAULT_CLEANUP_MODEL, cached=self._status.cached_kinds()
+            ),
             current=lambda: settings_store.get("model", CLEANUP) or self._cleanup_default(),
             default=self._cleanup_default,
             has_override=lambda: _has_override("model", CLEANUP),
             on_pick=lambda repo: settings_store.set_override("model", repo, CLEANUP),
             on_reset=lambda: settings_store.set_override("model", None, CLEANUP),
+            kind=model_library.TEXT,
+            reveal_models=self._reveal_models,
         )
         self._pickers.append(model)
         return cocoa_ui.group(

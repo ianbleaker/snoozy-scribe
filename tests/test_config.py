@@ -38,7 +38,7 @@ def test_setting_present_value_wins():
 
 def test_setting_falls_back_to_default():
     assert setting({}, "vad_min_silence_ms") == 800
-    assert setting({"dictation": {}}, "idle_minutes", "dictation") == 15
+    assert setting({"dictation": {}}, "history_size", "dictation") == 20
     assert setting({"dictation": None}, "cleanup", "dictation") is True
 
 
