@@ -22,6 +22,7 @@ from snoozy_scribe.settings_sections.model_picker import ModelPickerRow, ModelSt
 
 SAMPLING_LABELS = {"temperature": "Temperature", "top_p": "Top P", "top_k": "Top K"}
 SERVER_OFF = "The Chat window needs Sharing open to this Mac."
+ENDPOINT_OFF = "The Chat window needs Sharing's Chat endpoint on."
 
 
 class ChatSection:
@@ -179,6 +180,7 @@ class ChatSection:
         self._refresh_sampling()
 
     def _refresh_server(self) -> None:
-        on = self._server.running and chat_client.server_endpoint() is not None
-        self._off_label.setStringValue_(SERVER_OFF)
-        cocoa_ui.set_row_hidden(self._off_row, on)
+        server_on = self._server.running and chat_client.server_endpoint() is not None
+        endpoint_on = models.endpoint_enabled("chat")
+        self._off_label.setStringValue_(SERVER_OFF if not server_on else ENDPOINT_OFF)
+        cocoa_ui.set_row_hidden(self._off_row, server_on and endpoint_on)
