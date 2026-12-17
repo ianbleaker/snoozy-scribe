@@ -459,11 +459,10 @@ class ModelsSection:
         status = self._status
         scan = status.scan
         if scan is None:
-            self._memory.setStringValue_("Assigned models: measuring…")
+            self._memory.setStringValue_("Models in use: measuring…")
             return
         total, missing, unknown = 0, False, False
-        enabled = [role for role in models.ROLES if models.endpoint_enabled(role)]
-        for repo in dict.fromkeys(r for r in (models.assigned(role) for role in enabled) if r):
+        for repo in model_library.models_in_use():
             if status.downloaded(repo):
                 total += status.size_on_disk(repo) or 0
             elif status.remote.get(repo) is not None:
@@ -473,7 +472,7 @@ class ModelsSection:
                 unknown = True
         ram = scan["ram"]
         limit = ram * models.MEMORY_LIMIT
-        text = f"Assigned models: {format_gb(total)} of {format_gb(ram)} RAM (limit {format_gb(int(limit))})"
+        text = f"Models in use: {format_gb(total)} of {format_gb(ram)} RAM (limit {format_gb(int(limit))})"
         if missing:
             text += ", incl. not downloaded"
         if unknown:

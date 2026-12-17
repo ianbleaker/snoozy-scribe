@@ -327,3 +327,14 @@ def test_entries_use_a_scans_kinds_without_reading_files(monkeypatch, state):
     monkeypatch.setattr(model_library, "inspect_cached", boom)
     kinds = {"org/whisper": Kind("speech", whisper=True), "org/chat": Kind("text")}
     assert model_library.choices("speech", "org/default", whisper=True, cached=kinds) == ["org/default", "org/whisper"]
+
+
+def test_models_in_use(monkeypatch, server):
+    from snoozy_scribe import chat_client, settings_store
+
+    monkeypatch.setattr(model_library, "inspect_cached", lambda repo: Kind(None, refused=UNKNOWN))
+    config = {"dictation": {"whisper_model": "org/whisper", "cleanup_model": "org/llm"}, "whisper_model": "org/file"}
+    monkeypatch.setattr(settings_store, "effective_config_or_empty", lambda: config)
+    server(state={"models": {"chat": "org/llm", "stt": "org/server-stt", "tts": None}, "endpoints": {"stt": False}})
+    chat_client.set_default_model("org/chat-window")
+    assert model_library.models_in_use() == ["org/llm", "org/whisper", "org/chat-window"]

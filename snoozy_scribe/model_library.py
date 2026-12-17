@@ -380,6 +380,21 @@ def used_by(repo: str) -> list[str]:
     return labels
 
 
+def models_in_use() -> list[str]:
+    """The models that load on the engines when used, for the memory total:
+    each enabled server role's, dictation's speech and cleanup models, and
+    the Chat window's default. Transcription's Whisper isn't one: it decodes
+    in the transcribe process."""
+    from snoozy_scribe import models as local_models
+    from snoozy_scribe import settings_store
+    from snoozy_scribe.server import models
+
+    repos = [models.assigned(role) for role in models.ROLES if models.endpoint_enabled(role)]
+    repos += list(local_models.dictation_models(settings_store.effective_config_or_empty()))
+    repos.append(chat_default())
+    return list(dict.fromkeys(repo for repo in repos if repo))
+
+
 def chat_default() -> str | None:
     """The Chat window's default model."""
     from snoozy_scribe import chat_client
