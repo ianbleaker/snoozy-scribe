@@ -32,9 +32,12 @@ sounddevice>=0.5,<0.6
 # one process (0.8.4 for Qwen4). Also brings fastapi, uvicorn and httpx, which
 # the gateway uses.
 mlx-vlm>=0.8.5,<0.9
-# Speech models for mlx_vlm.server's /v1/audio/* routes (Voxtral TTS), and
-# audio file transcription's Whisper, in-process (transcription/whisper_track.py
-# relies on internals: the tqdm shim, HOP_LENGTH, LANGUAGES).
+# Not a second engine: mlx-vlm requires mlx-audio and its /v1/audio/* routes
+# run on it. Listed for two reasons only: the [tts] extra (mistral-common, for
+# Voxtral TTS), which mlx-vlm doesn't install, and our own direct imports, so
+# their version is bounded here. Audio file transcription runs its Whisper
+# in-process (transcription/whisper_track.py relies on internals: the tqdm
+# shim, HOP_LENGTH, LANGUAGES).
 mlx-audio[tts]>=0.6.8,<0.7
 # mlx_vlm's prefix cache reads free RAM before every prefill and store: with
 # psutil in microseconds, without it by spawning vm_stat (about 100 ms a
