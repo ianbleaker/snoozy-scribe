@@ -88,3 +88,106 @@ def test_inspect_cached(monkeypatch):
     assert model_library.inspect_cached("org/mlx-whisper").refused == OLD_WHISPER
     assert model_library.inspect_cached("org/hf-whisper") == Kind("speech", whisper=True)
     assert model_library.inspect_cached("org/uncached") == Kind(None, refused=UNKNOWN)
+
+
+# --- library storage ----------------------------------------------------------
+
+from snoozy_scribe.dictation.state import STATE_PATH, load_state  # noqa: E402
+
+
+@pytest.fixture
+def state():
+    """Write data/dictation-state.json; restored after."""
+    saved = STATE_PATH.read_text() if STATE_PATH.exists() else None
+
+    def write(data: dict):
+        STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        STATE_PATH.write_text(json.dumps(data))
+
+    write({})
+    yield write
+    if saved is None:
+        STATE_PATH.unlink(missing_ok=True)
+    else:
+        STATE_PATH.write_text(saved)
+
+
+def _fake_kinds(monkeypatch, kinds: dict):
+    monkeypatch.setattr(model_library, "inspect_cached", lambda repo: kinds.get(repo, Kind(None, refused=UNKNOWN)))
+
+
+def test_choices_filter_by_kind(monkeypatch, state):
+    _fake_kinds(
+        monkeypatch,
+        {
+            "org/whisper": Kind("speech", whisper=True),
+            "org/parakeet": Kind("speech"),
+            "org/old-whisper": Kind("speech", whisper=True, refused=OLD_WHISPER),
+            "org/chat": Kind("text"),
+            "org/weird": Kind(None, refused=UNKNOWN),
+        },
+    )
+    model_library.remember("org/added-voice", "voice")
+    model_library.remember("org/added-whisper", "speech", whisper=True)
+    cached = ["org/whisper", "org/parakeet", "org/old-whisper", "org/chat", "org/weird"]
+    assert model_library.choices("speech", "org/default", cached=cached) == [
+        "org/default", "org/whisper", "org/parakeet", "org/added-whisper",
+    ]
+    assert model_library.choices("speech", "org/whisper", whisper=True, cached=cached) == [
+        "org/whisper", "org/added-whisper",
+    ]
+    assert model_library.choices("text", "org/default", cached=cached) == ["org/default", "org/chat"]
+    assert model_library.choices("voice", "org/default", cached=cached) == ["org/default", "org/added-voice"]
+    other = [e for e in model_library.entries(cached) if e.repo == "org/weird"]
+    assert other[0].kind is None and other[0].cached
+
+
+def test_remember_and_forget(monkeypatch, state):
+    _fake_kinds(monkeypatch, {})
+    model_library.remember("org/a", "text", vision=True, mlx=False)
+    model_library.remember("org/a", "text", vision=True, mlx=False)
+    [entry] = model_library.entries([])
+    assert entry == model_library.Entry("org/a", "text", vision=True, mlx=False)
+    model_library.forget("org/a")
+    assert model_library.entries([]) == []
+
+
+def test_migration_moves_added_repos(monkeypatch, state):
+    _fake_kinds(monkeypatch, {"org/whisper": Kind("speech", whisper=True), "org/vlm": Kind("text", vision=True)})
+    state(
+        {
+            "server": {
+                "port": 1234,
+                "added": {"stt": ["org/whisper", "org/uncached-stt"], "chat": ["org/vlm"], "tts": ["org/voice"]},
+            }
+        }
+    )
+    model_library.migrate()
+    saved = load_state()
+    assert saved["library_migrated"] is True
+    assert saved["server"] == {"port": 1234}
+    assert saved["library"] == [
+        {"repo": "org/whisper", "kind": "speech", "whisper": True, "vision": False, "mlx": True},
+        {"repo": "org/uncached-stt", "kind": "speech", "whisper": False, "vision": False, "mlx": True},
+        {"repo": "org/vlm", "kind": "text", "whisper": False, "vision": True, "mlx": True},
+        {"repo": "org/voice", "kind": "voice", "whisper": False, "vision": False, "mlx": True},
+    ]
+
+
+def test_migration_runs_once(monkeypatch, state):
+    _fake_kinds(monkeypatch, {})
+    state({"server": {"added": {"chat": ["org/a"]}}})
+    model_library.migrate()
+    first = STATE_PATH.read_text()
+    model_library.migrate()
+    assert STATE_PATH.read_text() == first
+    # Even if an older version writes server.added again.
+    state({**json.loads(first), "server": {"added": {"chat": ["org/b"]}}})
+    model_library.migrate()
+    assert [item["repo"] for item in load_state()["library"]] == ["org/a"]
+
+
+def test_migration_with_no_state(monkeypatch, state):
+    _fake_kinds(monkeypatch, {})
+    model_library.migrate()
+    assert load_state() == {"library": [], "library_migrated": True}

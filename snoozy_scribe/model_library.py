@@ -88,3 +88,140 @@ def inspect_cached(repo: str) -> Kind:
     config = _cached_json(repo, "config.json")
     files = {PREPROCESSOR} if _is_cached(repo, PREPROCESSOR) else set()
     return classify(config, files, _weight_keys(_cached_json(repo, WEIGHT_INDEX)))
+
+
+# --- the library ----------------------------------------------------------------
+
+# Old "Other repo id…" lists were per server role (server.added).
+ROLE_KINDS = {"stt": SPEECH, "chat": TEXT, "tts": VOICE}
+LIBRARY_KEY = "library"
+MIGRATED_KEY = "library_migrated"
+
+
+class Entry(NamedTuple):
+    repo: str
+    kind: str | None  # None: a cached repo of no known kind ("Other")
+    whisper: bool = False
+    vision: bool = False
+    mlx: bool = True  # False: added with the "not an MLX conversion" warning
+    refused: str | None = None  # a cached repo the engine can't load
+    cached: bool = False
+
+
+def _stored() -> list[dict]:
+    """The `library` list in data/dictation-state.json: valid entries only."""
+    from snoozy_scribe.dictation.state import load_state
+
+    items = load_state().get(LIBRARY_KEY)
+    if not isinstance(items, list):
+        return []
+    return [
+        item
+        for item in items
+        if isinstance(item, dict) and isinstance(item.get("repo"), str) and item["repo"] and item.get("kind") in KINDS
+    ]
+
+
+def _write(items: list[dict]) -> None:
+    from snoozy_scribe.dictation.state import update_state
+
+    update_state(**{LIBRARY_KEY: items})
+
+
+def entries(cached: list[str] | None = None) -> list[Entry]:
+    """Every cached repo with its kind, then the added repos that aren't
+    cached. `cached` is the cached repo ids when the caller has them (a
+    Settings scan); else the cache is scanned."""
+    if cached is None:
+        from snoozy_scribe.server.models import cached_repos
+
+        cached = [repo.repo_id for repo in cached_repos()]
+    stored = {item["repo"]: item for item in _stored()}
+    result = []
+    for repo in cached:
+        kind = inspect_cached(repo)
+        item = stored.get(repo, {})
+        mlx = item.get("mlx") is not False
+        if kind.kind is None and item:
+            # Added but its config isn't cached (a partial download): trust the add.
+            result.append(_from_item(item, cached=True))
+        else:
+            result.append(Entry(repo, kind.kind, kind.whisper, kind.vision, mlx, kind.refused, True))
+    listed = set(cached)
+    result += [_from_item(item) for repo, item in stored.items() if repo not in listed]
+    return result
+
+
+def _from_item(item: dict, cached: bool = False) -> Entry:
+    return Entry(
+        item["repo"],
+        item["kind"],
+        item.get("whisper") is True,
+        item.get("vision") is True,
+        item.get("mlx") is not False,
+        None,
+        cached,
+    )
+
+
+def choices(kind: str, default: str, whisper: bool = False, cached: list[str] | None = None) -> list[str]:
+    """A picker's repos: `default` first, then every library entry of `kind`
+    (Whisper only with `whisper`) that the engine can load. No duplicates."""
+    picked = [
+        e.repo for e in entries(cached) if e.kind == kind and e.refused is None and (e.whisper or not whisper)
+    ]
+    return list(dict.fromkeys([default, *picked]))
+
+
+def remember(repo: str, kind: str, whisper: bool = False, vision: bool = False, mlx: bool = True) -> None:
+    """Add `repo` to the library (replacing an earlier entry for it)."""
+    items = [item for item in _stored() if item["repo"] != repo]
+    items.append({"repo": repo, "kind": kind, "whisper": whisper, "vision": vision, "mlx": mlx})
+    _write(items)
+
+
+def forget(repo: str) -> None:
+    """Drop `repo` from the added entries (a cached copy stays listed)."""
+    items = _stored()
+    kept = [item for item in items if item["repo"] != repo]
+    if len(kept) != len(items):
+        _write(kept)
+
+
+def migrate() -> None:
+    """Once: move the old per-role "Other repo id…" lists (server.added) into
+    the library, with stt as speech, chat as text and tts as voice."""
+    from snoozy_scribe.dictation.state import load_state, update_state
+
+    state = load_state()
+    if state.get(MIGRATED_KEY) is True:
+        return
+    server = state.get("server") if isinstance(state.get("server"), dict) else {}
+    added = server.get("added")
+    items = _stored()
+    known = {item["repo"] for item in items}
+    if isinstance(added, dict):
+        for role, repos in added.items():
+            kind = ROLE_KINDS.get(role)
+            if kind is None or not isinstance(repos, list):
+                continue
+            for repo in repos:
+                if not isinstance(repo, str) or not repo or repo in known:
+                    continue
+                found = inspect_cached(repo)
+                cached_ok = found.kind == kind
+                items.append(
+                    {
+                        "repo": repo,
+                        "kind": kind,
+                        "whisper": found.whisper if cached_ok else False,
+                        "vision": found.vision if cached_ok else False,
+                        "mlx": True,
+                    }
+                )
+                known.add(repo)
+    server.pop("added", None)
+    changes = {LIBRARY_KEY: items, MIGRATED_KEY: True}
+    if "server" in state:
+        changes["server"] = server
+    update_state(**changes)
