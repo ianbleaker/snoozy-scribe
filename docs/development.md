@@ -40,7 +40,7 @@ settings.py       RunSettings, DecodeParams (Whisper decode options), --shared-m
 craig.py          Craig zip, info.txt manifest, track matching
 partials.py       partial output cache (per-track checkpoints, _meta.json)
 vad.py            Silero speech regions and the loudness envelope
-whisper_track.py  per-region Whisper decoding; the only module that imports mlx, mlx_whisper or tqdm
+whisper_track.py  per-region Whisper decoding (mlx-audio, in-process); the only module that imports mlx, mlx_audio or tqdm
 repetition.py     repetition-hallucination collapse
 bleed.py          co-located mic bleed dedup
 merge.py          merge_tracks: flagging, filler/crosstalk/laughter pruning, same-speaker merge
@@ -69,7 +69,7 @@ There's no config step: the first run creates the config in Application Support.
 
 The app's name, bundle ID, Application Support folder name, log path and certificate name all come from `snoozy_scribe/identity.py`; `make-app.sh` and `setup.sh` read them with `.venv/bin/python -m snoozy_scribe.identity --shell`. There are two builds: the dev build from this repo ("snoozy-scribe Dev", bundle ID `local.snoozy-scribe.gui`, the `snoozy-scribe Code Signing` certificate) and the downloadable release ("snoozy-scribe", `io.github.ianbleaker.snoozy-scribe`, the `snoozy-scribe Release` certificate; `--shell --release` prints its values). Separate bundle IDs keep separate permission grants. Both share the Application Support folder. At runtime the code knows it's the release build from the enclosing bundle's `Info.plist`.
 
-`--no-deps` matters: mlx-whisper declares torch but doesn't need it for transcription, and a normal install would pull in ~700MB of torch.
+`--no-deps` installs exactly what the lock pins, nothing a package's metadata adds.
 
 Upgrading an existing install from before torch was dropped: delete `.venv` and rerun the steps above to reclaim about 700MB.
 
@@ -95,13 +95,12 @@ If scripting it fails, create it by hand: Keychain Access → Certificate Assist
 
 ## Dependencies and the lock
 
-`requirements.lock` pins the exact tested set. `requirements.txt` lists the direct dependencies with version ranges. If you change it, regenerate the lock in a throwaway venv, removing torch and the packages only it pulls in. Passing the current lock's pins as a constraint (`-c`; just the `name==version` lines, since hashes in a constraints file switch pip into require-hashes mode) keeps already-pinned packages at their tested versions and only adds what's new:
+`requirements.lock` pins the exact tested set. `requirements.txt` lists the direct dependencies with version ranges. If you change it, regenerate the lock in a throwaway venv. Passing the current lock's pins as a constraint (`-c`; just the `name==version` lines, since hashes in a constraints file switch pip into require-hashes mode) keeps already-pinned packages at their tested versions and only adds what's new:
 
 ```sh
 python3.14 -m venv /tmp/lockvenv
 grep -o '^[^ #][^ ]*==[^ ]*' requirements.lock > /tmp/lockvenv/pins.txt
 /tmp/lockvenv/bin/pip install -r requirements.txt -c /tmp/lockvenv/pins.txt
-/tmp/lockvenv/bin/pip uninstall -y torch sympy mpmath networkx setuptools numba llvmlite
 /tmp/lockvenv/bin/pip freeze > requirements.lock
 /tmp/lockvenv/bin/pip install uv
 MACOSX_DEPLOYMENT_TARGET=15.0 /tmp/lockvenv/bin/uv pip compile requirements.lock --no-deps --generate-hashes \
@@ -110,7 +109,7 @@ MACOSX_DEPLOYMENT_TARGET=15.0 /tmp/lockvenv/bin/uv pip compile requirements.lock
 
 The last step adds sha256 hashes to every pin without changing a version, so installs are reproducible: `setup.sh` installs with `--require-hashes`, and the packaged app's first launch syncs the same lock with `uv`. `MACOSX_DEPLOYMENT_TARGET=15.0` matches the app's minimum macOS; without it uv targets macOS 13 and fails. The lock holds the hashes of every wheel for each pin, so each Mac still installs the wheel built for its own macOS version.
 
-numba and llvmlite come out too: mlx-whisper only uses them for word timestamps, which we never request, and `snoozy_scribe/whisper_stubs.py` stands in for them at import. Requesting `word_timestamps=True` would raise. scipy, which mlx-whisper also wants only for word timestamps, stays in the lock: mlx-audio (the model server's speech models) needs it, and the stub only applies when it is missing.
+mlx-whisper left the lock with #217 (file transcription runs on mlx-audio's Whisper), taking `more-itertools` and the `whisper_stubs.py` import shims with it; nothing the lock installs declares torch or numba any more. scipy stays: mlx-audio needs it.
 
 When a resolve fails because a pin in the constraints file conflicts with a new requirement (adding `mlx-vlm` and `mlx-audio` moved mlx, transformers, certifi, filelock and typer, among others), drop that package's line from `pins.txt` and rerun the install, rather than pinning around it in `requirements.txt`. Before hashing, check that every new pin has a cp314, abi3 or pure-Python wheel for macOS 15 arm64: add `--only-binary :all: --no-binary rumps` to the `uv pip compile` step once and see what it rejects. rumps is the known exception (an sdist that builds without a compiler).
 
@@ -118,7 +117,7 @@ The model server's dependencies (`mlx-vlm`, `mlx-audio[tts]`, with fastapi, uvic
 
 Jinja2 and MarkupSafe stay in the lock: transformers (pulled in by mlx-vlm) needs jinja2 to render chat templates, the cleanup model's included. mlx-lm left the lock with #196 (cleanup runs on an mlx-vlm engine), taking protobuf with it. psutil is in it for mlx-vlm's prefix cache, which otherwise spawns `vm_stat` to read free RAM on every request (#200).
 
-Then rebuild `.venv` from the lock: `rm -rf .venv && python3.14 -m venv .venv && .venv/bin/pip install --require-hashes --no-deps -r requirements.lock`. `pip check` will report that mlx-whisper requires torch and numba, which are not installed — that's expected.
+Then rebuild `.venv` from the lock: `rm -rf .venv && python3.14 -m venv .venv && .venv/bin/pip install --require-hashes --no-deps -r requirements.lock`. `pip check` should then report no broken requirements.
 
 ### Version pins
 
