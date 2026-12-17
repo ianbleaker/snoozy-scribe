@@ -148,8 +148,8 @@ class TranscriptionSettings:
     """The transcription choices shared by transcribe.py, Settings ›
     Transcription and the Transcribe audio window (read when a run starts)."""
 
-    # No fallback: transcribe.py errors without one; Settings applies
-    # models.DEFAULT_WHISPER_MODEL itself.
+    # No fallback here: models.transcription_model() picks the default (and
+    # replaces a stale mlx-whisper-layout repo) for transcribe.py and Settings.
     whisper_model: str | None
     language: str | None
     input_dir: Path
