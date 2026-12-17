@@ -145,7 +145,7 @@ class ModelsSection:
         self._last_download = self._downloader.active_repo
         self._downloader.add_listener(self._download_changed)
         # Repos not in the cache yet still get their Hub size.
-        status.watch(lambda: [e.repo for e in model_library.entries(status.cached_ids()) if not e.cached])
+        status.watch(lambda: [e.repo for e in model_library.entries(status.cached_kinds()) if not e.cached])
 
     # --- build ---------------------------------------------------------------
 
@@ -233,7 +233,7 @@ class ModelsSection:
         if scan is None:
             rows.append(cocoa_ui.row(cocoa_ui.label("Reading the cache…", secondary=True)))
         else:
-            for entry in model_library.entries(self._status.cached_ids()):
+            for entry in model_library.entries(self._status.cached_kinds()):
                 rows.append(self._library_row(entry))
             if not rows:
                 rows.append(cocoa_ui.row(cocoa_ui.label("No models yet.", secondary=True)))

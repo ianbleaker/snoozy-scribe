@@ -116,6 +116,10 @@ class ModelStatus:
     def cached_ids(self) -> list[str]:
         return [repo for repo, _size in self.scan["cached"]] if self.scan else []
 
+    def cached_kinds(self) -> dict:
+        """Cached repo -> its model_library.Kind, classified by the last scan."""
+        return self.scan["kinds"] if self.scan else {}
+
     # --- scanning (worker thread, results on the main thread) -------------------
 
     def rescan(self) -> None:
@@ -136,6 +140,7 @@ class ModelStatus:
                     local[repo] = "legacy" if path.is_relative_to(legacy_dir) else "cache"
             scan = {
                 "cached": cached,
+                "kinds": {repo: model_library.inspect_cached(repo) for repo, _size in cached},
                 "sizes": dict(cached),
                 "local": local,
                 "wanted": wanted,

@@ -51,7 +51,7 @@ class ChatSection:
             "Default model",
             self._status,
             self._targets,
-            choices=lambda: model_library.choices(TEXT, models.default_model("chat"), cached=self._status.cached_ids()),
+            choices=lambda: model_library.choices(TEXT, models.default_model("chat"), cached=self._status.cached_kinds()),
             current=chat_client.default_model,
             default=lambda: models.default_model("chat"),
             has_override=chat_client.has_default_model,
@@ -105,7 +105,7 @@ class ChatSection:
     def _sampling_choices(self) -> list[str]:
         downloaded = [
             repo
-            for repo in model_library.choices(TEXT, models.default_model("chat"), cached=self._status.cached_ids())
+            for repo in model_library.choices(TEXT, models.default_model("chat"), cached=self._status.cached_kinds())
             if self._status.downloaded(repo)
         ]
         assigned = models.assigned("chat")

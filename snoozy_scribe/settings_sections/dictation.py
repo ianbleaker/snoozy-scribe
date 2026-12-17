@@ -163,7 +163,7 @@ class DictationSection:
             "Model",
             "whisper_model",
             lambda: model_library.choices(
-                model_library.SPEECH, server_models.default_model("stt"), cached=self._status.cached_ids()
+                model_library.SPEECH, server_models.default_model("stt"), cached=self._status.cached_kinds()
             ),
             _whisper_default,
             model_library.SPEECH,
@@ -186,7 +186,7 @@ class DictationSection:
         row = self._model_row(
             "Cleanup model",
             "cleanup_model",
-            lambda: model_library.choices(model_library.TEXT, DEFAULT_CLEANUP_MODEL, cached=self._status.cached_ids()),
+            lambda: model_library.choices(model_library.TEXT, DEFAULT_CLEANUP_MODEL, cached=self._status.cached_kinds()),
             _cleanup_default,
             model_library.TEXT,
         )

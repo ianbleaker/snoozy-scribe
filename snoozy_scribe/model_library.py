@@ -17,6 +17,7 @@ refused with a reason.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable, Mapping
 from typing import NamedTuple
 
 log = logging.getLogger(__name__)
@@ -131,18 +132,21 @@ def _write(items: list[dict]) -> None:
     update_state(**{LIBRARY_KEY: items})
 
 
-def entries(cached: list[str] | None = None) -> list[Entry]:
+def entries(cached: Iterable[str] | Mapping[str, Kind] | None = None) -> list[Entry]:
     """Every cached repo with its kind, then the added repos that aren't
-    cached. `cached` is the cached repo ids when the caller has them (a
-    Settings scan); else the cache is scanned."""
+    cached. `cached` is the cached repo ids when the caller has them, or a
+    Settings scan's {repo: kind} (classified on its worker, so a refresh
+    reads no files); None scans the cache."""
     if cached is None:
         from snoozy_scribe.server.models import cached_repos
 
         cached = [repo.repo_id for repo in cached_repos()]
+    kinds = cached if isinstance(cached, Mapping) else {}
+    cached = list(cached)
     stored = {item["repo"]: item for item in _stored()}
     result = []
     for repo in cached:
-        kind = inspect_cached(repo)
+        kind = kinds.get(repo) or inspect_cached(repo)
         item = stored.get(repo, {})
         mlx = item.get("mlx") is not False
         if kind.kind is None and item:
@@ -179,7 +183,9 @@ def kind_of(repo: str) -> Kind | None:
     return None
 
 
-def choices(kind: str, default: str, whisper: bool = False, cached: list[str] | None = None) -> list[str]:
+def choices(
+    kind: str, default: str, whisper: bool = False, cached: Iterable[str] | Mapping[str, Kind] | None = None
+) -> list[str]:
     """A picker's repos: `default` first, then every library entry of `kind`
     (Whisper only with `whisper`) that the engine can load. No duplicates."""
     picked = [

@@ -116,7 +116,7 @@ class TranscriptionSection:
             self._status,
             t,
             choices=lambda: model_library.choices(
-                model_library.SPEECH, server_models.default_model("stt"), whisper=True, cached=self._status.cached_ids()
+                model_library.SPEECH, server_models.default_model("stt"), whisper=True, cached=self._status.cached_kinds()
             ),
             current=lambda: local_models.transcription_model(settings_store.effective_config_or_empty()),
             default=self._whisper_default,
@@ -247,7 +247,7 @@ class TranscriptionSection:
             self._status,
             t,
             choices=lambda: model_library.choices(
-                model_library.TEXT, DEFAULT_CLEANUP_MODEL, cached=self._status.cached_ids()
+                model_library.TEXT, DEFAULT_CLEANUP_MODEL, cached=self._status.cached_kinds()
             ),
             current=lambda: settings_store.get("model", CLEANUP) or self._cleanup_default(),
             default=self._cleanup_default,

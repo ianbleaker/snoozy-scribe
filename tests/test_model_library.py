@@ -318,3 +318,12 @@ def test_used_by(monkeypatch, server):
     chat_client.set_default_model("org/llm")
     assert model_library.used_by("org/llm") == ["Dictation", "Transcript cleanup", "Chat", "Sharing"]
     assert model_library.used_by("org/other") == []
+
+
+def test_entries_use_a_scans_kinds_without_reading_files(monkeypatch, state):
+    def boom(repo):
+        raise AssertionError("read the cache")
+
+    monkeypatch.setattr(model_library, "inspect_cached", boom)
+    kinds = {"org/whisper": Kind("speech", whisper=True), "org/chat": Kind("text")}
+    assert model_library.choices("speech", "org/default", whisper=True, cached=kinds) == ["org/default", "org/whisper"]

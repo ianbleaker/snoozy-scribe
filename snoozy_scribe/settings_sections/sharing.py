@@ -99,7 +99,7 @@ class SharingSection:
             self._status,
             self._targets,
             choices=lambda: model_library.choices(
-                ROLE_KINDS[role], models.default_model(role), cached=self._status.cached_ids()
+                ROLE_KINDS[role], models.default_model(role), cached=self._status.cached_kinds()
             ),
             current=lambda: models.assigned(role),
             default=lambda: models.default_model(role),
