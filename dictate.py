@@ -618,6 +618,7 @@ class DictateApp(rumps.App):
             from snoozy_scribe.settings_sections.appearance import AppearanceSection
             from snoozy_scribe.settings_sections.dictation import DictationSection
             from snoozy_scribe.settings_sections.general import GeneralSection
+            from snoozy_scribe.settings_sections.library import ModelsSection
             from snoozy_scribe.settings_sections.model_picker import ModelStatus
             from snoozy_scribe.settings_sections.model_server import ModelServerSection
             from snoozy_scribe.settings_sections.permissions import PermissionsSection
@@ -629,8 +630,6 @@ class DictateApp(rumps.App):
             self._settings_window = SettingsWindow(
                 [
                     GeneralSection(
-                        self._server,
-                        status,
                         on_check_updates=self._check_for_updates if self._updater is not None else None,
                         on_repair=(lambda: self._after_menu(self._repair)) if identity.IS_RELEASE else None,
                         permissions=PermissionsSection(
@@ -644,6 +643,7 @@ class DictateApp(rumps.App):
                     TranscriptionSection(status, open_transcribe=self._open_transcribe_window),
                     VocabularySection(),
                     ModelServerSection(self._server, status),
+                    ModelsSection(self._server, status),
                 ],
                 appearance=self._appearance,
             )

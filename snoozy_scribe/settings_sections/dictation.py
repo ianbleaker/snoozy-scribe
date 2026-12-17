@@ -28,7 +28,7 @@ from snoozy_scribe.dictation.vocab_state import get_selected_vocabularies, set_v
 from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
 from snoozy_scribe.server import models as server_models
 from snoozy_scribe.server.models import NEVER
-from snoozy_scribe.settings_sections.model_server import IDLE_CHOICES
+from snoozy_scribe.settings_sections.library import IDLE_CHOICES
 from snoozy_scribe.settings_sections.controls import (
     ListField,
     NumberField,
