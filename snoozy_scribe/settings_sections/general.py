@@ -1,6 +1,6 @@
-"""Settings › General: launch at login, the settings folder, updates and
-repair, then Permissions (settings_sections/permissions.py) as the last
-group. Main thread only.
+"""Settings › General: launch at login and keeping the Mac awake, the
+settings folder, updates and repair, then Permissions
+(settings_sections/permissions.py) as the last group. Main thread only.
 """
 
 from __future__ import annotations
@@ -12,8 +12,10 @@ import AppKit
 import Foundation
 from PyObjCTools.AppHelper import callAfter
 
-from snoozy_scribe import cocoa_ui, paths
+from snoozy_scribe import cocoa_ui, paths, settings_store
+from snoozy_scribe.config import setting
 from snoozy_scribe.login_item import login_item_enabled, set_login_item
+from snoozy_scribe.settings_sections.controls import set_on, switch
 from snoozy_scribe.settings_sections.model_picker import fill, set_warning, warning_line
 from snoozy_scribe.settings_sections.permissions import PermissionsSection
 
@@ -66,7 +68,13 @@ class GeneralSection:
         login_row = cocoa_ui.row("Launch at login", self._login)
         login_cell = cocoa_ui.stack([login_row, self._login_warning], spacing=6)
         fill(login_row, login_cell)
-        startup = cocoa_ui.group([login_cell], heading="Startup")
+        self._keep_awake = switch(lambda on: settings_store.set_override("keep_awake", on), t)
+        startup = cocoa_ui.group(
+            [login_cell, cocoa_ui.row("Keep Mac awake while working", self._keep_awake)],
+            heading="Startup",
+            help="Transcriptions and model-server requests hold off idle sleep. The display can still sleep, "
+            "and closing the lid or choosing Sleep still sleeps the Mac.",
+        )
 
         settings_label = cocoa_ui.label(tilde(paths.SETTINGS_DIR), secondary=True)
         settings_label.setLineBreakMode_(AppKit.NSLineBreakByTruncatingMiddle)
@@ -132,6 +140,7 @@ class GeneralSection:
     def _refresh(self) -> None:
         on = login_item_enabled()
         self._login.setState_(AppKit.NSControlStateValueOn if on else AppKit.NSControlStateValueOff)
+        set_on(self._keep_awake, bool(setting(settings_store.effective_config_or_empty(), "keep_awake")))
 
     # --- actions -------------------------------------------------------------
 
