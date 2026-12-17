@@ -312,6 +312,9 @@ def test_used_by(monkeypatch, server):
     monkeypatch.setattr(settings_store, "effective_config_or_empty", lambda: config)
     server(state={"models": {"chat": "org/llm", "stt": "org/whisper", "tts": None}, "endpoints": {"stt": False}})
     assert model_library.used_by("org/whisper") == ["Dictation", "Transcription"]
-    # The chat role is enabled; until #219's Chat default lands, the window uses it too.
+    assert model_library.used_by("org/llm") == ["Dictation", "Transcript cleanup", "Sharing"]
+    from snoozy_scribe import chat_client
+
+    chat_client.set_default_model("org/llm")
     assert model_library.used_by("org/llm") == ["Dictation", "Transcript cleanup", "Chat", "Sharing"]
     assert model_library.used_by("org/other") == []

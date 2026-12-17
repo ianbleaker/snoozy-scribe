@@ -121,11 +121,40 @@ def test_format_stats():
 
 
 def test_model_choices():
-    cached = {"org/a", "org/assigned", "org/b"}
-    listed = ["org/assigned", "org/a", "org/missing", "org/a", "org/b"]
-    items = model_choices("org/assigned", listed, cached.__contains__)
-    assert items == [("Chat role (assigned)", "chat"), ("org/a", "org/a"), ("org/b", "org/b")]
-    assert model_choices(None, [], cached.__contains__) == [("Chat role (none assigned)", "chat")]
+    cached = {"org/a", "org/default", "org/b"}
+    listed = ["org/default", "org/a", "org/missing", "org/a", "org/b"]
+    items = model_choices("org/default", listed, cached.__contains__)
+    assert items == [("Default (default)", "org/default"), ("org/a", "org/a"), ("org/b", "org/b")]
+    # The default is listed (and sent by id) even before it's downloaded.
+    assert model_choices("org/new", [], cached.__contains__) == [("Default (new)", "org/new")]
+
+
+def test_default_model_and_migration(server):
+    from snoozy_scribe import chat_client
+    from snoozy_scribe.dictation.state import load_state
+    from snoozy_scribe.server import models
+
+    server(state={"models": {"chat": "org/role-model"}})
+    assert chat_client.default_model() == models.default_model("chat")
+    chat_client.migrate_default_model()
+    assert chat_client.default_model() == "org/role-model"
+    assert load_state()["chat_model_migrated"] is True
+    # Separate from Sharing's chat role from now on, and migrated only once.
+    models.update_server_state(lambda saved: saved.__setitem__("models", {"chat": "org/other"}))
+    chat_client.set_default_model(None)
+    chat_client.migrate_default_model()
+    assert chat_client.default_model() == models.default_model("chat")
+    chat_client.set_default_model("org/mine")
+    assert chat_client.default_model() == "org/mine" and chat_client.has_default_model()
+
+
+def test_migration_with_the_role_set_to_none(server):
+    from snoozy_scribe import chat_client
+    from snoozy_scribe.server import models
+
+    server(state={"models": {"chat": None}})
+    chat_client.migrate_default_model()
+    assert chat_client.default_model() == models.default_model("chat")
 
 
 def test_server_endpoint(tmp_path):

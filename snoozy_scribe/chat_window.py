@@ -284,7 +284,7 @@ class ChatWindow:
         chosen = self._model.selectedItem().representedObject() if self._model.selectedItem() else None
         cached = [repo.repo_id for repo in models.cached_repos()]
         items = chat_client.model_choices(
-            models.assigned("chat"),
+            chat_client.default_model(),
             model_library.choices(model_library.TEXT, models.default_model("chat"), cached=cached),
             models.is_downloaded,
         )

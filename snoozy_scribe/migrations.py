@@ -11,12 +11,13 @@ log = logging.getLogger(__name__)
 
 
 def run() -> None:
-    from snoozy_scribe import model_library
+    from snoozy_scribe import chat_client, model_library
     from snoozy_scribe.server import models
 
     steps = (
         ("model library", model_library.migrate),
         ("unload settings", models.migrate_model_idle),
+        ("Chat window model", chat_client.migrate_default_model),
     )
     for name, migrate in steps:
         try:

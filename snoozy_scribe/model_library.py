@@ -376,6 +376,6 @@ def used_by(repo: str) -> list[str]:
 
 def chat_default() -> str | None:
     """The Chat window's default model."""
-    from snoozy_scribe.server import models
+    from snoozy_scribe import chat_client
 
-    return models.assigned("chat")
+    return chat_client.default_model()
