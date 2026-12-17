@@ -1,5 +1,5 @@
-"""Theme, toast position and the feather icon's colourways (Settings ›
-General › Appearance) and pill colours (Settings › Dictation).
+"""Theme, toast position, the feather icon's colourways and pill colours
+(Settings › Appearance).
 
 The icon has a colourway for light and one for dark (feather.COLOURWAYS,
 Native for both by default): the menu bar picks by its own appearance, an

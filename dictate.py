@@ -615,6 +615,7 @@ class DictateApp(rumps.App):
     def _open_settings_window(self, section: str | None = None, anchor: str | None = None) -> None:
         # Built on first open; kept, so sections keep their state.
         if self._settings_window is None:
+            from snoozy_scribe.settings_sections.appearance import AppearanceSection
             from snoozy_scribe.settings_sections.dictation import DictationSection
             from snoozy_scribe.settings_sections.general import GeneralSection
             from snoozy_scribe.settings_sections.model_picker import ModelStatus
@@ -628,7 +629,6 @@ class DictateApp(rumps.App):
             self._settings_window = SettingsWindow(
                 [
                     GeneralSection(
-                        self._appearance,
                         self._server,
                         status,
                         on_check_updates=self._check_for_updates if self._updater is not None else None,
@@ -637,8 +637,9 @@ class DictateApp(rumps.App):
                             tap_active=lambda: self._tap.active, can_relaunch=running_as_bundle()
                         ),
                     ),
+                    AppearanceSection(self._appearance),
                     DictationSection(
-                        self._bindings, self._appearance, status, show_section=lambda name: self._settings_window.show(name)
+                        self._bindings, status, show_section=lambda name: self._settings_window.show(name)
                     ),
                     TranscriptionSection(status, open_transcribe=self._open_transcribe_window),
                     VocabularySection(),

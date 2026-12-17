@@ -1,11 +1,10 @@
 """Settings › Dictation: hotkeys, vocabularies, the speech and cleanup
-models, the dictation pill and when models unload.
+models, whether the pill shows and when models unload.
 
 Hotkeys validate and save through HotkeyBindings. Vocabulary ticks are the
 `vocabularies` list in data/dictation-state.json. Every other choice is a
 Settings override (settings_store) under `dictation`, which the app applies
-live (see DictateApp._settings_changed). Pill colours write through
-AppearanceSettings, whose listeners restyle the pill and the preview.
+live (see DictateApp._settings_changed). Pill colours are in Appearance.
 Main thread only.
 """
 
@@ -18,8 +17,6 @@ import AppKit
 from snoozy_scribe import cocoa_ui, settings_store
 from snoozy_scribe import models as local_models
 from snoozy_scribe.config import per_language, setting
-from snoozy_scribe.dictation import appearance as appearance_mod
-from snoozy_scribe.dictation.appearance import COLOR_IDS, AppearanceSettings
 from snoozy_scribe.dictation.cleanup import open_prompt_override
 from snoozy_scribe.dictation.hotkey_bindings import (
     HOTKEY_ROLES,
@@ -27,7 +24,6 @@ from snoozy_scribe.dictation.hotkey_bindings import (
     set_hotkey_dictation,
 )
 from snoozy_scribe.dictation.hotkeys import display_binding
-from snoozy_scribe.dictation.overlay import HEIGHT, Pill
 from snoozy_scribe.dictation.vocab_state import get_selected_vocabularies, set_vocabulary_selected
 from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
 from snoozy_scribe.server import models as server_models
@@ -98,19 +94,15 @@ class DictationSection:
     def __init__(
         self,
         bindings,
-        appearance: AppearanceSettings,
         status: ModelStatus,
         show_section: Callable[[str], None] | None = None,
     ) -> None:
         self._bindings = bindings
-        self._settings = appearance
         self._status = status
         self._show_section = show_section
         self._targets: list = []
         self._values: dict[str, AppKit.NSTextField] = {}
         self._clear: AppKit.NSButton | None = None
-        self._swatches: dict[str, list[cocoa_ui.Swatch]] = {}
-        self._pills: list[tuple[Pill, str]] = []
         self._pickers: list[ModelPickerRow] = []
 
     # --- build ---------------------------------------------------------------
@@ -211,30 +203,13 @@ class DictationSection:
         )
 
     def _pill_group(self):
-        s = self._settings
-        t = self._targets
-        self._overlay = switch(lambda on: settings_store.set_override("overlay", on, SECTION), t)
-        self._glow = switch(lambda on: s.set(message_glow=on), t)
-        self._glow_row = self._swatch_row("Message glow colour", "message_glow_color")
-        rows = [
-            cocoa_ui.row("Show pill", self._overlay),
-            self._swatch_row("Recording", "recording_color"),
-            self._swatch_row("Transcribing", "transcribing_color"),
-            cocoa_ui.row("Glow on messages", self._glow),
-            self._glow_row,
-            self._preview(),
-        ]
-        group = cocoa_ui.group(
-            rows,
+        self._overlay = switch(lambda on: settings_store.set_override("overlay", on, SECTION), self._targets)
+        return cocoa_ui.group(
+            [cocoa_ui.row("Show pill", self._overlay)],
             heading="Dictation pill",
-            help="Messages appear at the toast position set in General. Showing or hiding the pill "
-            "takes effect after relaunch; without it, messages go to Notification Center.",
+            help="Colours are in Appearance. Showing or hiding the pill takes effect after relaunch; "
+            "without it, messages go to Notification Center.",
         )
-        # The glow colour row's separator hides with it.
-        self._glow_holder = self._glow_row.superview()
-        siblings = list(self._glow_holder.superview().arrangedSubviews())
-        self._glow_line = siblings[siblings.index(self._glow_holder) - 1]
-        return group
 
     def _memory_group(self):
         t = self._targets
@@ -339,51 +314,10 @@ class DictationSection:
             current = language if language in codes else "en"
         self._filler_language.selectItemAtIndex_(self._filler_language.indexOfItemWithRepresentedObject_(current))
 
-    def _swatch_row(self, title: str, key: str):
-        def paint(color_id, oval):
-            appearance_mod.color(color_id).setFill()
-            oval.fill()
-
-        choices = [(c, "Accent" if c == "accent" else c.capitalize()) for c in COLOR_IDS]
-        row, self._swatches[key] = cocoa_ui.swatches(choices, paint, lambda c: self._settings.set(**{key: c}))
-        return cocoa_ui.row(title, row)
-
-    def _preview(self):
-        """A recording, a transcribing and a toast pill, built like the real one."""
-        views = []
-        for mode in ("recording", "transcribing", "text"):
-            pill = Pill(self._settings)
-            if mode == "recording":
-                width = pill.show_recording()
-                pill.set_level(0.55)
-            elif mode == "transcribing":
-                width = pill.show_transcribing()
-            else:
-                width = pill.show_text("Hold to talk: ⌃⌥K")
-            pill.layout(width)
-            view = pill.view
-            view.setAutoresizingMask_(AppKit.NSViewNotSizable)
-            view.setTranslatesAutoresizingMaskIntoConstraints_(False)
-            view.widthAnchor().constraintEqualToConstant_(width).setActive_(True)
-            view.heightAnchor().constraintEqualToConstant_(HEIGHT).setActive_(True)
-            self._pills.append((pill, mode))
-            views.append(view)
-        # Stacked, not side by side: three pills in a row (~470 pt) would set
-        # the Settings window's minimum width.
-        strip = cocoa_ui.stack(views, spacing=8)
-        strip.setAlignment_(AppKit.NSLayoutAttributeTrailing)
-        title = cocoa_ui.label("Preview", secondary=True)
-        row = cocoa_ui.row(title, strip)
-        title.setContentCompressionResistancePriority_forOrientation_(
-            AppKit.NSLayoutPriorityRequired, AppKit.NSLayoutConstraintOrientationHorizontal
-        )
-        return row
-
     # --- shown / hidden ------------------------------------------------------
 
     def did_show(self) -> None:
         self._bindings.add_listener(self._refresh)
-        self._settings.add_listener(self._refresh_pill)
         self._status.add_listener(self._refresh_models)
         settings_store.add_listener(self._refresh)
         self._refresh()
@@ -392,7 +326,6 @@ class DictationSection:
     def did_hide(self) -> None:
         self._bindings.remove_listener(self._refresh)
         self._bindings.cancel()
-        self._settings.remove_listener(self._refresh_pill)
         self._status.remove_listener(self._refresh_models)
         settings_store.remove_listener(self._refresh)
 
@@ -419,22 +352,11 @@ class DictationSection:
         self._history.set_value(_dictation_setting("history_size"))
         self._refresh_filler_languages(config)
         self._load_fillers()
-        self._refresh_pill()
         self._refresh_models()
 
     def _refresh_models(self) -> None:
         for row in self._pickers:
             row.refresh()
-
-    def _refresh_pill(self) -> None:
-        s = self._settings
-        set_on(self._glow, s.message_glow)
-        self._glow_holder.setHidden_(not s.message_glow)
-        self._glow_line.setHidden_(not s.message_glow)
-        for key, swatches in self._swatches.items():
-            cocoa_ui.select_swatch(swatches, getattr(s, key))
-        for pill, _mode in self._pills:
-            pill.restyle()
 
     # --- actions -------------------------------------------------------------
 

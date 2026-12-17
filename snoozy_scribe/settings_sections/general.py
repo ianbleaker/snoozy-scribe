@@ -1,5 +1,5 @@
-"""Settings › General: launch at login, theme and toast position, loading
-notices, where models live, the settings folder, updates and repair, then
+"""Settings › General: launch at login, where models live, the settings
+folder, updates and repair, then
 Permissions (settings_sections/permissions.py) as the last group.
 
 The downloaded-models list covers the whole shared Hugging Face cache, with
@@ -20,17 +20,13 @@ import AppKit
 import Foundation
 from PyObjCTools.AppHelper import callAfter
 
-from snoozy_scribe import cocoa_ui, feather, paths, settings_store
+from snoozy_scribe import cocoa_ui, paths, settings_store
 from snoozy_scribe import models as local_models
-from snoozy_scribe.config import setting
-from snoozy_scribe.dictation.appearance import THEMES, TOAST_POSITIONS, AppearanceSettings
 from snoozy_scribe.dictation.permissions import running_as_bundle
-from snoozy_scribe.feather_mark import MarkView
 from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
 from snoozy_scribe.login_item import login_item_enabled, set_login_item
 from snoozy_scribe.server import models
 from snoozy_scribe.server.controller import ServerController
-from snoozy_scribe.settings_sections.controls import set_on, switch
 from snoozy_scribe.settings_sections.permissions import PermissionsSection
 from snoozy_scribe.sysutil import folder_bytes
 from snoozy_scribe.settings_sections.model_picker import (
@@ -44,21 +40,6 @@ from snoozy_scribe.settings_sections.model_picker import (
 
 log = logging.getLogger(__name__)
 
-THEME_LABELS = {"system": "System", "light": "Light", "dark": "Dark"}
-TOAST_POSITION_LABELS = {
-    "top_right": "Top right",
-    "top_left": "Top left",
-    "bottom_right": "Bottom right",
-    "bottom_left": "Bottom left",
-}
-# Loading-notice switches: notifications.loading_<kind> in config.yaml.
-NOTICE_LABELS = {
-    "chat": "Chat",
-    "stt": "Speech to text",
-    "tts": "Text to speech",
-    "dictation": "Dictation",
-    "preload": "Dictation preload on wake or unlock",
-}
 ROLE_LABELS = {"chat": "Server chat", "stt": "Server speech to text", "tts": "Server text to speech"}
 
 
@@ -102,28 +83,12 @@ def model_users() -> dict[str, list[str]]:
     return users
 
 
-def _paint_colourway(colourway: str, oval) -> None:
-    """A swatch: the colourway's gradient, top-left to bottom-right; Native
-    in labelColor, as macOS tints it."""
-    _name, start, end = feather.COLOURWAYS[colourway]
-    if colourway == "native":
-        AppKit.NSColor.labelColor().setFill()
-        oval.fill()
-        return
-    colours = [
-        AppKit.NSColor.colorWithSRGBRed_green_blue_alpha_(*(int(h[i : i + 2], 16) / 255 for i in (1, 3, 5)), 1)
-        for h in (start, end)
-    ]
-    AppKit.NSGradient.alloc().initWithStartingColor_endingColor_(*colours).drawInBezierPath_angle_(oval, -45)
-
-
 class GeneralSection:
     title = "General"
     symbol = "gearshape"
 
     def __init__(
         self,
-        appearance: AppearanceSettings,
         server: ServerController,
         status: ModelStatus,
         *,
@@ -131,7 +96,6 @@ class GeneralSection:
         on_repair: Callable[[], None] | None = None,
         permissions: PermissionsSection | None = None,
     ) -> None:
-        self._appearance = appearance
         self._permissions = permissions
         self._permissions_view = None
         self._server = server
@@ -156,53 +120,6 @@ class GeneralSection:
         self._login_warning, self._login_warning_text = warning_line()
         startup = cocoa_ui.group(
             [cocoa_ui.row("Launch at login", self._login), self._login_warning], heading="Startup"
-        )
-
-        self._theme = AppKit.NSSegmentedControl.segmentedControlWithLabels_trackingMode_target_action_(
-            [THEME_LABELS[th] for th in THEMES], AppKit.NSSegmentSwitchTrackingSelectOne, None, None
-        )
-        theme_target = cocoa_ui.ActionTarget(
-            lambda _s: self._appearance.set(theme=THEMES[self._theme.selectedSegment()])
-        )
-        t.append(theme_target)
-        self._theme.setTarget_(theme_target)
-        self._theme.setAction_("perform:")
-        self._toast_position = cocoa_ui.popup(
-            [(TOAST_POSITION_LABELS[p], p) for p in TOAST_POSITIONS],
-            lambda _s: self._appearance.set(toast_position=TOAST_POSITIONS[self._toast_position.indexOfSelectedItem()]),
-            t,
-            160,
-        )
-        self._icon_swatches = {}
-        icon_rows = []
-        for key, title in (("icon_light", "Icon in Light mode"), ("icon_dark", "Icon in Dark mode")):
-            row, self._icon_swatches[key] = cocoa_ui.swatches(
-                [(c, feather.COLOURWAYS[c][0]) for c in feather.COLOURWAY_IDS],
-                _paint_colourway,
-                lambda c, k=key: self._appearance.set(**{k: c}),
-            )
-            icon_rows.append(cocoa_ui.row(title, row))
-        look = cocoa_ui.group(
-            [
-                cocoa_ui.row("Theme", self._theme),
-                cocoa_ui.row("Toast position", self._toast_position),
-                *icon_rows,
-                self._icon_preview(),
-            ],
-            heading="Appearance",
-            help="Glass follows your Mac's own settings (System Settings › Appearance and Accessibility). "
-            "The menu bar picks the icon by its own appearance, which follows your wallpaper; Native "
-            "matches the system's menu-bar icons.",
-        )
-
-        self._notices = {
-            kind: switch(lambda on, k=kind: settings_store.set_override(f"loading_{k}", on, "notifications"), t)
-            for kind in NOTICE_LABELS
-        }
-        notices = cocoa_ui.group(
-            [cocoa_ui.row(NOTICE_LABELS[kind], control) for kind, control in self._notices.items()],
-            heading="Loading notices",
-            help="Shown while a model loads after being unloaded.",
         )
 
         self._folder = cocoa_ui.label("", secondary=True)
@@ -231,7 +148,7 @@ class GeneralSection:
             help="config.yaml, vocabularies and prompt overrides.",
         )
 
-        groups = [startup, look, notices, folder_group]
+        groups = [startup, folder_group]
         self._cache_group = self._cache_view()
         groups.append(self._cache_group)
         self._legacy_group = self._legacy_view()
@@ -258,28 +175,6 @@ class GeneralSection:
         self._column = cocoa_ui.stack(groups, spacing=20, fill=True)
         self._refresh()
         return self._column
-
-    def _icon_preview(self):
-        """A light and a dark menu-bar strip, each with the idle feather and
-        the quill writing (still)."""
-        chips = []
-        for name, white in ((AppKit.NSAppearanceNameAqua, 0.95), (AppKit.NSAppearanceNameDarkAqua, 0.17)):
-            marks = [
-                MarkView.alloc().initWithAppearance_size_imageFor_(self._appearance, size, image_for)
-                for size, image_for in (
-                    (feather.GLYPH_PT, feather.glyph),
-                    (feather.WRITING_PT, lambda c: feather.frame(feather.STILL_FRAME, c)),
-                )
-            ]
-            chip = cocoa_ui.stack(marks, vertical=False, spacing=10)
-            chip.setEdgeInsets_(AppKit.NSEdgeInsets(3, 10, 3, 10))
-            chip.setAppearance_(AppKit.NSAppearance.appearanceNamed_(name))
-            chip.setWantsLayer_(True)
-            chip.layer().setCornerRadius_(6)
-            chip.layer().setBackgroundColor_(AppKit.NSColor.colorWithWhite_alpha_(white, 1).CGColor())
-            chips.append(chip)
-        title = cocoa_ui.label("Preview", secondary=True)
-        return cocoa_ui.row(title, cocoa_ui.stack(chips, vertical=False, spacing=8))
 
     def _cache_view(self):
         """The "Downloaded models" group from the last scan."""
@@ -349,7 +244,6 @@ class GeneralSection:
 
     def did_show(self) -> None:
         self._status.add_listener(self._status_changed)
-        self._appearance.add_listener(self._refresh_icons)
         self._refresh()
         self._status.rescan()
         self._measure_legacy()
@@ -358,7 +252,6 @@ class GeneralSection:
 
     def did_hide(self) -> None:
         self._status.remove_listener(self._status_changed)
-        self._appearance.remove_listener(self._refresh_icons)
         if self._permissions is not None:
             self._permissions.did_hide()
 
@@ -403,17 +296,7 @@ class GeneralSection:
     def _refresh(self) -> None:
         on = login_item_enabled()
         self._login.setState_(AppKit.NSControlStateValueOn if on else AppKit.NSControlStateValueOff)
-        self._theme.setSelectedSegment_(THEMES.index(self._appearance.theme))
-        self._toast_position.selectItemAtIndex_(TOAST_POSITIONS.index(self._appearance.toast_position))
-        self._refresh_icons()
-        config = settings_store.effective_config_or_empty()
-        for kind, control in self._notices.items():
-            set_on(control, bool(setting(config, f"loading_{kind}", "notifications")))
         self._refresh_folder()
-
-    def _refresh_icons(self) -> None:
-        for key, views in self._icon_swatches.items():
-            cocoa_ui.select_swatch(views, getattr(self._appearance, key))
 
     def _refresh_folder(self) -> None:
         directory, source = local_models.cache_dir()
