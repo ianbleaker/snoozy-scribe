@@ -1056,6 +1056,7 @@ def run_once(wav_path: str) -> None:
     from snoozy_scribe.dictation import pipeline
 
     paths.ensure_user_dirs()
+    migrations.run()
     try:
         config = effective_config()
     except ConfigError as e:
