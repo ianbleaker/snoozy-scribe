@@ -28,7 +28,7 @@ import numpy as np
 import tqdm
 from mlx_audio.stt.models.whisper.tokenizer import LANGUAGES
 
-from snoozy_scribe import identity, paths
+from snoozy_scribe import identity, paths, sysutil
 from snoozy_scribe.audio_decode import (
     SAMPLE_RATE,
     av_decode_mono16k,
@@ -1140,6 +1140,7 @@ def main() -> None:
         shared = transcription_settings(config)
     except ConfigError as e:
         sys.exit(f"error: {e}")
+    keep_awake = bool(setting(config, "keep_awake"))
 
     model_repo = args.model or transcription_model(config)
     language = args.language or shared.language
@@ -1319,6 +1320,9 @@ def main() -> None:
         contextlib.ExitStack() as exit_stack,
         _CancelWatcher() as cancel_watcher,
     ):
+        if keep_awake:
+            # Held off idle sleep until exit, cancel included; the display may sleep.
+            exit_stack.enter_context(sysutil.prevent_idle_sleep("transcribing audio"))
         if cancel_watcher.enabled:
             print("(press Escape, then y, to cancel — progress on completed tracks is saved)")
             print()
