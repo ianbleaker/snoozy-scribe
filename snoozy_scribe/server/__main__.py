@@ -13,9 +13,11 @@ import logging
 import signal
 import threading
 
-from snoozy_scribe import migrations, paths
+from snoozy_scribe import activity, keep_awake, migrations, paths
+from snoozy_scribe.config import setting
 from snoozy_scribe.server.gateway import DISCOVERY_PATH, Gateway
 from snoozy_scribe.server.pool import Pool
+from snoozy_scribe.settings_store import effective_config_or_empty
 
 
 def main() -> None:
@@ -40,6 +42,13 @@ def main() -> None:
     # Explicitly, since a process started in the background inherits SIGINT
     # as ignored and Python then never raises KeyboardInterrupt.
     signal.signal(signal.SIGINT, lambda *_: done.set())
+    # Read once: a change to keep_awake applies at the next start.
+    keeper = keep_awake.KeepAwake(
+        [activity.MODELS, keep_awake.AWAKE],
+        "serving models",
+        enabled=bool(setting(effective_config_or_empty(), "keep_awake")),
+    )
+    keeper.attach()
     url = gateway.start()
     print(f"model server at {url} (discovery file {DISCOVERY_PATH}); Ctrl-C to stop", flush=True)
     if gateway.lan_urls:
@@ -50,6 +59,7 @@ def main() -> None:
     finally:
         gateway.stop()
         pool.shutdown()
+        keeper.detach()
 
 
 if __name__ == "__main__":
