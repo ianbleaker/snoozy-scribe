@@ -16,7 +16,10 @@ refused with a reason.
 
 from __future__ import annotations
 
+import logging
 from typing import NamedTuple
+
+log = logging.getLogger(__name__)
 
 SPEECH = "speech"
 TEXT = "text"
@@ -225,3 +228,97 @@ def migrate() -> None:
     if "server" in state:
         changes["server"] = server
     update_state(**changes)
+
+
+# --- adding a model -------------------------------------------------------------
+
+KIND_LABELS = {SPEECH: "Speech", TEXT: "Text", VOICE: "Voice"}
+NOT_MLX = "Not an MLX conversion; it may not load."
+NEEDS_WHISPER = "Transcription needs a Whisper model."
+NETWORK = "Couldn't reach Hugging Face; check the connection."
+
+
+class CheckError(Exception):
+    """A repo couldn't be checked; the message is shown to the user."""
+
+
+def _download_json(repo: str, filename: str, cache: str):
+    import json
+
+    from huggingface_hub import hf_hub_download
+
+    path = hf_hub_download(repo, filename, cache_dir=cache)
+    with open(path) as f:
+        return json.load(f)
+
+
+def inspect_remote(repo: str) -> tuple[Kind, int | None, bool]:
+    """A Hub repo's kind, total size and whether it has the `mlx` tag, from
+    its file list and small JSON files, before any download. The JSON goes
+    to a scratch cache, never the real one: a refused repo must not show up
+    in the library as a cached "Other" entry. Asks the network: never call
+    it on the main thread. Raises CheckError."""
+    import tempfile
+
+    from huggingface_hub import HfApi
+    from huggingface_hub.errors import GatedRepoError, HFValidationError, RepositoryNotFoundError
+
+    try:
+        info = HfApi().model_info(repo, files_metadata=True)
+        siblings = info.siblings or []
+        files = {s.rfilename for s in siblings}
+        sizes = [s.size for s in siblings if s.size is not None]
+        size = sum(sizes) if sizes else None
+        mlx = "mlx" in (info.tags or []) or getattr(info, "library_name", None) == "mlx"
+        config = index = None
+        with tempfile.TemporaryDirectory(prefix="snoozy-scribe-add-") as cache:
+            if "config.json" in files:
+                config = _download_json(repo, "config.json", cache)
+            if isinstance(config, dict) and "vision_config" in config and WEIGHT_INDEX in files:
+                index = _download_json(repo, WEIGHT_INDEX, cache)
+    except GatedRepoError:
+        raise CheckError(f"{repo} is gated; accept its terms on huggingface.co and log in with hf auth login.")
+    except RepositoryNotFoundError:
+        raise CheckError(f"Not found: {repo}")
+    except HFValidationError:
+        raise CheckError(f"Not a Hugging Face repo id: {repo}")
+    except ValueError:
+        # Unreadable JSON: a repo problem, not the network's.
+        return Kind(None, refused=UNKNOWN), None, False
+    except Exception as e:
+        log.info("models: couldn't check %s: %s", repo, e)
+        raise CheckError(NETWORK)
+    return classify(config, files, _weight_keys(index)), size, mlx
+
+
+def mismatch(found: Kind, want_kind: str | None, whisper: bool = False) -> str | None:
+    """Why a picker that needs `want_kind` (Whisper with `whisper`) can't use
+    a model of kind `found`, or None when it can."""
+    if found.refused is not None:
+        return found.refused
+    if want_kind is not None and found.kind != want_kind:
+        return f"This is a {KIND_LABELS[found.kind]} model; this picker needs a {KIND_LABELS[want_kind]} model."
+    if whisper and not found.whisper:
+        return NEEDS_WHISPER
+    return None
+
+
+def add(repo: str, want_kind: str | None = None, whisper: bool = False) -> tuple[Entry | None, str | None]:
+    """Check `repo` on the Hub and add it to the library. Returns the entry
+    (None when refused) and a message for the warning line: why it was
+    refused, or that it may not load. Asks the network."""
+    repo = repo.strip()
+    try:
+        found, size, mlx = inspect_remote(repo)
+    except CheckError as e:
+        return None, str(e)
+    problem = mismatch(found, want_kind, whisper)
+    if problem is not None:
+        return None, problem
+    if size is not None:
+        from snoozy_scribe.server import models
+
+        models._remote_sizes[repo] = size
+    remember(repo, found.kind, found.whisper, found.vision, mlx)
+    entry = Entry(repo, found.kind, found.whisper, found.vision, mlx)
+    return entry, None if mlx else NOT_MLX

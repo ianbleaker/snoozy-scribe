@@ -191,3 +191,107 @@ def test_migration_with_no_state(monkeypatch, state):
     _fake_kinds(monkeypatch, {})
     model_library.migrate()
     assert load_state() == {"library": [], "library_migrated": True}
+
+
+# --- add check ------------------------------------------------------------------
+
+from types import SimpleNamespace  # noqa: E402
+
+import huggingface_hub  # noqa: E402
+from huggingface_hub.errors import GatedRepoError, RepositoryNotFoundError  # noqa: E402
+
+from snoozy_scribe.model_library import NEEDS_WHISPER, NETWORK, NOT_MLX  # noqa: E402
+
+
+def _fake_hub(monkeypatch, repos: dict, downloads: list | None = None):
+    """repos: {repo: ({filename: json-able}, tags) or an exception}."""
+
+    class Api:
+        def model_info(self, repo, files_metadata=False):
+            found = repos[repo]
+            if isinstance(found, Exception):
+                raise found
+            files, tags = found
+            siblings = [SimpleNamespace(rfilename=name, size=1000) for name in files]
+            return SimpleNamespace(siblings=siblings, tags=tags, library_name=None)
+
+    def download(repo, filename, cache_dir=None):
+        if downloads is not None:
+            downloads.append((repo, filename, cache_dir))
+        path = paths.DATA_DIR / f"hub-{repo.replace('/', '-')}-{filename}"
+        path.write_text(json.dumps(repos[repo][0][filename]))
+        return str(path)
+
+    monkeypatch.setattr(huggingface_hub, "HfApi", Api)
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", download)
+
+
+WHISPER = ({"config.json": {"model_type": "whisper"}, "preprocessor_config.json": {}, "w.safetensors": 0}, ["mlx"])
+PARAKEET = ({"config.json": {"model_type": "parakeet_tdt"}}, ["mlx"])
+CHAT = ({"config.json": {"model_type": "qwen3"}}, ["mlx"])
+
+
+def test_inspect_remote_uses_a_scratch_cache(monkeypatch, state):
+    downloads = []
+    vlm = {"model_type": "x", "vision_config": {}}
+    _fake_hub(
+        monkeypatch,
+        {"org/vlm": ({"config.json": vlm, "model.safetensors.index.json": {"weight_map": {"model.a": "f"}}}, [])},
+        downloads,
+    )
+    kind, size, mlx = model_library.inspect_remote("org/vlm")
+    assert kind.refused == MLX_LM_LAYOUT and size == 2000 and mlx is False
+    from snoozy_scribe import models as local_models
+
+    real = str(local_models.cache_dir()[0])
+    assert [f for _r, f, _c in downloads] == ["config.json", "model.safetensors.index.json"]
+    assert all(cache and cache != real for _r, _f, cache in downloads)
+
+
+def test_add_remembers_the_kind(monkeypatch, state):
+    _fake_hub(monkeypatch, {"org/whisper": WHISPER})
+    entry, message = model_library.add("org/whisper", "speech", whisper=True)
+    assert message is None
+    assert entry == model_library.Entry("org/whisper", "speech", whisper=True)
+    assert load_state()["library"] == [
+        {"repo": "org/whisper", "kind": "speech", "whisper": True, "vision": False, "mlx": True}
+    ]
+
+
+def test_add_refuses_the_wrong_kind(monkeypatch, state):
+    _fake_hub(monkeypatch, {"org/chat": CHAT, "org/parakeet": PARAKEET})
+    assert model_library.add("org/chat", "speech") == (
+        None, "This is a Text model; this picker needs a Speech model.",
+    )
+    assert model_library.add("org/parakeet", "speech", whisper=True) == (None, NEEDS_WHISPER)
+    assert "library" not in load_state() or load_state()["library"] == []
+
+
+def test_add_refuses_what_the_engine_cant_load(monkeypatch, state):
+    _fake_hub(
+        monkeypatch,
+        {"org/old": ({"config.json": {"model_type": "whisper"}}, ["mlx"]), "org/none": ({"README.md": 0}, ["mlx"])},
+    )
+    assert model_library.add("org/old") == (None, OLD_WHISPER)
+    assert model_library.add("org/none") == (None, UNKNOWN)
+
+
+def test_add_warns_on_non_mlx(monkeypatch, state):
+    _fake_hub(monkeypatch, {"org/hf": ({"config.json": {"model_type": "qwen3"}}, ["transformers"])})
+    entry, message = model_library.add("org/hf", "text")
+    assert entry.mlx is False and message == NOT_MLX
+    assert model_library.entries([])[0].mlx is False
+
+
+@pytest.mark.parametrize(
+    "error, message",
+    [
+        (GatedRepoError.__new__(GatedRepoError), "org/x is gated"),
+        (RepositoryNotFoundError.__new__(RepositoryNotFoundError), "Not found: org/x"),
+        (ConnectionError("offline"), NETWORK),
+    ],
+)
+def test_add_errors(monkeypatch, state, error, message):
+    _fake_hub(monkeypatch, {"org/x": error})
+    entry, text = model_library.add("org/x")
+    assert entry is None and text.startswith(message)
