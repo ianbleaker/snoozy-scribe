@@ -78,17 +78,19 @@ def load_settings(config: dict) -> PipelineSettings:
 
 @functools.cache
 def whisper_languages() -> frozenset[str]:
-    """Whisper's language codes: mlx_whisper's `tokenizer.LANGUAGES` keys,
-    read from its source so the app never imports mlx_whisper (and with it
-    MLX) now that Whisper runs on the engine (#204)."""
-    spec = importlib.util.find_spec("mlx_whisper")
+    """Whisper's language codes: the `LANGUAGES` keys of mlx-audio's Whisper
+    tokenizer (`mlx_audio/stt/models/whisper/tokenizer.py`), read from its
+    source so the app never imports mlx_audio (and with it MLX) now that
+    Whisper runs on the engine (#204)."""
+    spec = importlib.util.find_spec("mlx_audio")
     if spec is None or not spec.submodule_search_locations:
-        raise RuntimeError("mlx_whisper isn't installed")
-    source = Path(next(iter(spec.submodule_search_locations)), "tokenizer.py").read_text()
+        raise RuntimeError("mlx_audio isn't installed")
+    root = Path(next(iter(spec.submodule_search_locations)))
+    source = (root / "stt" / "models" / "whisper" / "tokenizer.py").read_text()
     for node in ast.parse(source).body:
         if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "LANGUAGES" for t in node.targets):
             return frozenset(ast.literal_eval(node.value))
-    raise RuntimeError("mlx_whisper's tokenizer has no LANGUAGES")
+    raise RuntimeError("mlx_audio's Whisper tokenizer has no LANGUAGES")
 
 
 def with_language(settings: PipelineSettings, language: str) -> PipelineSettings:

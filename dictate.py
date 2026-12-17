@@ -1141,7 +1141,7 @@ def main() -> None:
         run_once(args.once)
         return
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
-    # tqdm bars (model downloads; mlx_whisper's, when dictation ran it
+    # tqdm bars (model downloads; Whisper's, when dictation ran it
     # in-process before #204) use tqdm's default lock, which includes a
     # multiprocessing RLock. The app quits through AppKit, which skips Python
     # finalization, so that semaphore is never unlinked and resource_tracker
