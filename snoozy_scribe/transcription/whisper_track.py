@@ -18,7 +18,11 @@ from mlx_audio.stt.models.whisper.audio import HOP_LENGTH
 from snoozy_scribe.audio_decode import SAMPLE_RATE, decode_mono16k
 from snoozy_scribe.transcription.common import Segment, TranscriptionCancelled, TranscriptionError
 from snoozy_scribe.transcription.partials import TrackPartial
-from snoozy_scribe.transcription.repetition import collapse_duplicate_segments
+from snoozy_scribe.transcription.repetition import (
+    collapse_duplicate_segments,
+    collapse_retry_exhausted,
+    is_retry_exhausted,
+)
 from snoozy_scribe.transcription.settings import DecodeParams
 
 
@@ -78,6 +82,12 @@ def _redirect_whisper_progress(master: tqdm.tqdm):
 # with the earlier MLX Whisper package, and agreed with both on clean speech
 # to within ~1.5% of words, at about the earlier package's speed.
 # _load_model casts; decoding passes fp16=False.
+
+# Whisper's temperature ladder, capped at 0.8 instead of its default 1.0 (#218).
+# On Chapter 3 every t=1.0 segment still failed the thresholds, while t=0.8
+# rescued a real sentence; each t=1.0 attempt costs a full decode of a window
+# that ends up flagged anyway. Not 0.6, which would lose that sentence.
+TEMPERATURES = (0.0, 0.2, 0.4, 0.6, 0.8)
 
 # The loaded model, keyed by its folder: one load per run, shared by its tracks.
 _MODEL: tuple[Path, Any] | None = None
@@ -189,6 +199,16 @@ def transcribe_track(
     with repeated words inside it — the latter is what `collapse_repetition()`
     (used downstream in `merge_tracks()`) catches; this catches the former.
 
+    The temperature ladder stops at 0.8 (`TEMPERATURES`), not Whisper's 1.0.
+    A segment still failing a threshold at that last temperature is
+    retry-exhausted: Whisper gave up and kept its last sample, which with
+    mlx-audio is varied low-confidence text over the whole decode window.
+    `collapse_retry_exhausted()` turns each run of them into one segment, so
+    `merge_tracks()` flags one line per failed window instead of one per
+    segment, and their text stays out of the rolling prompt: the next region
+    is conditioned on the region's other segments only, or on the initial
+    prompt alone when every segment failed (#218).
+
     `resume`, a track's saved progress from `load_track_partial()`, skips the
     regions it already covers, carrying over its segments, detected language
     and rolling prompt; the caller advances `progress` past those regions.
@@ -232,12 +252,17 @@ def transcribe_track(
                 language=language,
                 compression_ratio_threshold=decode.compression_ratio_threshold,
                 logprob_threshold=decode.logprob_threshold,
+                temperature=TEMPERATURES,
                 **options,
             )
             if language is None:
                 language = result.language
             region_segments = collapse_duplicate_segments(result.segments)
-            region_text = "".join(segment["text"] for segment in region_segments)
+            thresholds = (TEMPERATURES[-1], decode.compression_ratio_threshold, decode.logprob_threshold)
+            region_text = "".join(
+                segment["text"] for segment in region_segments if not is_retry_exhausted(segment, *thresholds)
+            )
+            region_segments = collapse_retry_exhausted(region_segments, *thresholds)
             prompt = ((initial_prompt or "") + " " + _tail_words(region_text)).strip()
             segments.extend(
                 (
