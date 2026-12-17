@@ -343,3 +343,39 @@ def accept(
     remember(repo, found.kind, found.whisper, found.vision, mlx)
     entry = Entry(repo, found.kind, found.whisper, found.vision, mlx)
     return entry, None if mlx else NOT_MLX
+
+
+# --- uses -------------------------------------------------------------------------
+
+
+def used_by(repo: str) -> list[str]:
+    """What uses `repo`, as labels: Dictation (its speech or cleanup model),
+    Transcription, Transcript cleanup, Chat (the Chat window's default) and
+    Sharing (an enabled server role assigned to it). From the effective
+    config and the saved choices."""
+    from snoozy_scribe import models as local_models
+    from snoozy_scribe import settings_store
+    from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
+    from snoozy_scribe.server import models
+
+    config = settings_store.effective_config_or_empty()
+    cleanup = config.get("transcript_cleanup") if isinstance(config.get("transcript_cleanup"), dict) else {}
+    labels = []
+    if repo in local_models.dictation_models(config):
+        labels.append("Dictation")
+    if local_models.transcription_model(config) == repo:
+        labels.append("Transcription")
+    if (cleanup.get("model") or DEFAULT_CLEANUP_MODEL) == repo:
+        labels.append("Transcript cleanup")
+    if chat_default() == repo:
+        labels.append("Chat")
+    if any(models.assigned(role) == repo and models.endpoint_enabled(role) for role in models.ROLES):
+        labels.append("Sharing")
+    return labels
+
+
+def chat_default() -> str | None:
+    """The Chat window's default model."""
+    from snoozy_scribe.server import models
+
+    return models.assigned("chat")

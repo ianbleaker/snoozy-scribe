@@ -295,3 +295,23 @@ def test_add_errors(monkeypatch, state, error, message):
     _fake_hub(monkeypatch, {"org/x": error})
     entry, text = model_library.add("org/x")
     assert entry is None and text.startswith(message)
+
+
+# --- used_by --------------------------------------------------------------------
+
+
+def test_used_by(monkeypatch, server):
+    from snoozy_scribe import settings_store
+
+    monkeypatch.setattr(model_library, "inspect_cached", lambda repo: Kind(None, refused=UNKNOWN))
+    config = {
+        "dictation": {"whisper_model": "org/whisper", "cleanup_model": "org/llm"},
+        "whisper_model": "org/whisper",
+        "transcript_cleanup": {"model": "org/llm"},
+    }
+    monkeypatch.setattr(settings_store, "effective_config_or_empty", lambda: config)
+    server(state={"models": {"chat": "org/llm", "stt": "org/whisper", "tts": None}, "endpoints": {"stt": False}})
+    assert model_library.used_by("org/whisper") == ["Dictation", "Transcription"]
+    # The chat role is enabled; until #219's Chat default lands, the window uses it too.
+    assert model_library.used_by("org/llm") == ["Dictation", "Transcript cleanup", "Chat", "Sharing"]
+    assert model_library.used_by("org/other") == []
