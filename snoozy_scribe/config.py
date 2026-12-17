@@ -56,10 +56,6 @@ DEFAULTS = {
     "show_bleed_markers": False,
     "save_gui_log": True,
     "dictation": {
-        # Whisper's and the cleanup engine's idle unload (#196): positive
-        # minutes or "never".
-        "idle_minutes": 15,
-        "cleanup_idle_minutes": 15,
         "history_size": 20,
         "cleanup": True,
         "app_context": True,

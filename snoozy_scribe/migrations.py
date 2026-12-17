@@ -12,9 +12,15 @@ log = logging.getLogger(__name__)
 
 def run() -> None:
     from snoozy_scribe import model_library
+    from snoozy_scribe.server import models
 
-    for name, migrate in (("model library", model_library.migrate),):
+    steps = (
+        ("model library", model_library.migrate),
+        ("unload settings", models.migrate_model_idle),
+    )
+    for name, migrate in steps:
         try:
             migrate()
         except Exception:
             log.exception("couldn't migrate the saved %s", name)
+    models.warn_ignored_idle_keys()

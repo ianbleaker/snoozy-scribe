@@ -713,33 +713,40 @@ class Gateway:
         return self.url
 
     def pin_roles(self) -> None:
-        """Pin each pinned role's downloaded model (#165), and stop keeping
-        loaded any pinned model no role pins any more (Scribe's own pin is
-        never touched). Blocks (warm-ups); failures are logged and kept in
-        `pin_errors`, and the gateway still serves."""
+        """Pin each downloaded model set to Keep loaded that an enabled role
+        uses (#165, #219), stop keeping loaded any model no role pins any
+        more (Scribe's own pins are the pool's, never touched here), then
+        sync Scribe's own pins. Blocks (warm-ups); failures are logged and
+        kept in `pin_errors` by model, and the gateway still serves."""
         wanted: dict[str, str] = {}
         for role in models.ROLES:
             repo = models.assigned(role)
-            if models.role_pinned(role) and repo and models.is_downloaded(repo):
+            if (
+                repo
+                and models.endpoint_enabled(role)
+                and models.model_idle(repo) == models.PINNED
+                and models.is_downloaded(repo)
+            ):
                 wanted.setdefault(repo, role)
         for repo in set(self.pool.pinned()) - set(wanted):
             if set(self.pool.owners(repo)) - set(SCRIBE_OWNERS):
                 self.pool.unpin(repo)
-        for role in models.ROLES:
-            if not models.role_pinned(role):
-                self.pin_errors.pop(role, None)
+        for repo in list(self.pin_errors):
+            if repo not in wanted:
+                self.pin_errors.pop(repo, None)
         running = {row["model"] for row in self.pool.snapshot()}
         for repo, role in wanted.items():
             if role in self.pool.owners(repo) and repo in running:
                 continue
             try:
                 self.pool.pin(repo, role)
-                self.pin_errors.pop(role, None)
+                self.pin_errors.pop(repo, None)
             except (PoolError, EngineStartError) as e:
                 log.warning("model server: couldn't keep %s loaded for %s: %s", repo, role, e.message)
-                self.pin_errors[role] = e.message
+                self.pin_errors[repo] = e.message
             if self.on_change is not None:
                 self.on_change(self.pool.state)
+        self.pool.refresh_scribe_pins()
 
     @staticmethod
     def _serve(servers: list[uvicorn.Server], socks: list[socket.socket]) -> None:

@@ -222,7 +222,6 @@ class DictateApp(rumps.App):
         self._load_error: str | None = None
         # time.monotonic() of the last "cleanup is unavailable" notice.
         self._cleanup_notice_at: float | None = None
-        self._idle_seconds = whisper_idle_seconds(config)
         self._app_context = bool(setting(config, "app_context", "dictation"))
         self._context: dict | None = None
         # Newest first: dicts with raw, clean, used_fallback. Memory only.
@@ -286,9 +285,9 @@ class DictateApp(rumps.App):
         self._clips: queue.Queue = queue.Queue()
         threading.Thread(target=self._control_loop, name="dictate-control", daemon=True).start()
         threading.Thread(target=self._worker_loop, name="dictate-worker", daemon=True).start()
-        if self._idle_seconds is None:
-            # Speech on "Never": its engine is pinned; build the clients now
-            # so the menu-bar glyph says ready from launch.
+        if speech_kept_loaded(config):
+            # Speech set to Keep loaded: its engine is pinned; build the
+            # clients now so the menu-bar glyph says ready from launch.
             self._clips.put(("load", "preload", None))
         self._tap = HotkeyTap(
             config_hotkeys(config)["hotkey"],
@@ -678,43 +677,43 @@ class DictateApp(rumps.App):
         self._server.shutdown()
 
     @staticmethod
-    def _cleanup_choice(config: dict) -> tuple:
-        """What decides Scribe's cleanup engine: (model or None, idle seconds or None)."""
+    def _cleanup_choice(config: dict) -> str | None:
+        """What decides Scribe's cleanup engine: its model, or None (off)."""
         from snoozy_scribe.models import dictation_models
 
-        return dictation_models(config)[1], cleanup_idle_seconds(config)
+        return dictation_models(config)[1]
 
     def _apply_cleanup_engine(self) -> None:
-        """Tell the pool which model cleanup runs on and how long it stays
-        loaded, on a thread (pinning on "Never" downloads and warms it)."""
-        model, idle = self._cleanup_choice(self._config)
+        """Tell the pool which model cleanup runs on, on a thread (a model
+        set to Keep loaded is downloaded and warmed now; Settings › Models
+        sets how long each model stays loaded)."""
+        model = self._cleanup_choice(self._config)
         pool = self._server.pool
 
         def work() -> None:
             try:
-                if model is not None and idle is None:
+                if model is not None and kept_loaded(model):
                     from snoozy_scribe.models import resolve_model_path
 
                     resolve_model_path(model)
-                pool.keep_for_scribe(SCRIBE_CLEANUP, model, idle, warm_messages=warm_up_messages)
+                pool.keep_for_scribe(SCRIBE_CLEANUP, model, warm_messages=warm_up_messages)
             except Exception:
                 log.exception("couldn't set up the cleanup engine")
 
         threading.Thread(target=work, name="cleanup-engine", daemon=True).start()
 
     @staticmethod
-    def _speech_choice(config: dict) -> tuple:
-        """What decides Scribe's speech engine: (model, idle seconds or None)."""
+    def _speech_choice(config: dict) -> str:
+        """What decides Scribe's speech engine: its model."""
         from snoozy_scribe.models import dictation_models
 
-        return dictation_models(config)[0], whisper_idle_seconds(config)
+        return dictation_models(config)[0]
 
     def _apply_speech_engine(self) -> None:
-        """Tell the pool which model dictation's speech runs on and how long
-        it stays loaded, on a thread (pinning on "Never" downloads and warms
-        it). A chosen model that can't be used gives the default
-        (dictation_models)."""
-        model, idle = self._speech_choice(self._config)
+        """Tell the pool which model dictation's speech runs on, on a thread
+        (a model set to Keep loaded is downloaded and warmed now). A chosen
+        model that can't be used gives the default (dictation_models)."""
+        model = self._speech_choice(self._config)
         pool = self._server.pool
 
         def work() -> None:
@@ -722,9 +721,9 @@ class DictateApp(rumps.App):
             from snoozy_scribe.server.pool import SCRIBE_STT
 
             try:
-                if idle is None:
+                if kept_loaded(model):
                     resolve_model_path(model)
-                pool.keep_for_scribe(SCRIBE_STT, model, idle)
+                pool.keep_for_scribe(SCRIBE_STT, model)
             except Exception:
                 log.exception("couldn't set up the speech engine")
 
@@ -783,14 +782,14 @@ class DictateApp(rumps.App):
     # --- worker thread: the dictation pipeline -----------------------------
 
     def _worker_loop(self) -> None:
-        # Models load on the first item that needs them and unload after
-        # idle_minutes with no items (never on "never": no timeout); each
-        # item restarts that wait. Unloading only drops the clients and marks
+        # Models load on the first item that needs them and unload after the
+        # speech model's idle time with no items (none on Never or Keep
+        # loaded, Settings › Models); each item restarts that wait. Unloading only drops the clients and marks
         # them unloaded, so wake/unlock preloads again: the speech and
         # cleanup engines' lifetimes are the pool's (#196, #204).
         while True:
             try:
-                kind, payload, context = self._clips.get(timeout=self._idle_seconds)
+                kind, payload, context = self._clips.get(timeout=speech_idle_seconds(self._config))
             except queue.Empty:
                 # A long toggle recording keeps them: its clip is next.
                 if self._models == "ready" and not self._recorder.recording:
@@ -842,7 +841,6 @@ class DictateApp(rumps.App):
         old_cleanup = self._cleanup_choice(self._config)
         old_speech = self._speech_choice(self._config)
         self._config = config
-        self._idle_seconds = whisper_idle_seconds(config)
         self._app_context = bool(setting(config, "app_context", "dictation"))
         size = int(setting(config, "history_size", "dictation"))
         if size != self._history.maxlen:
@@ -854,7 +852,7 @@ class DictateApp(rumps.App):
             self._apply_cleanup_engine()
         if self._speech_choice(config) != old_speech:
             self._apply_speech_engine()
-            if self._idle_seconds is None:
+            if speech_kept_loaded(config):
                 # After any unload queued above; a no-op when ready.
                 self._clips.put(("load", "preload", None))
 
@@ -890,8 +888,8 @@ class DictateApp(rumps.App):
             resolve_model_path(self._settings.speech_model)
             pipeline.warm_up(self._settings)
             self._speech = SpeechClient(self._server.pool, self._settings.speech_model)
-            if self._idle_seconds is not None:
-                # A "Never" pin is warm already; otherwise load it now.
+            if not speech_kept_loaded(self._config):
+                # A Keep loaded pin is warm already; otherwise load it now.
                 silence = np.zeros(SAMPLE_RATE, dtype=np.float32)
                 self._speech.transcribe(silence, None, self._settings.language)
             self._cleaner = load_cleaner(self._config, self._server.pool)
@@ -1092,18 +1090,26 @@ def run_once(wav_path: str) -> None:
         print(f"CLEAN: {clean}" + ("  (fallback used)" if used_fallback else ""))
 
 
-def whisper_idle_seconds(config: dict) -> float | None:
-    """`dictation.idle_minutes` in seconds; None for "never"."""
-    from snoozy_scribe.models import dictation_idle_seconds
+def kept_loaded(model: str) -> bool:
+    """Whether `model` is set to Keep loaded in Settings › Models (#219)."""
+    from snoozy_scribe.server import models
 
-    return dictation_idle_seconds(setting(config, "idle_minutes", "dictation"))
+    return models.model_idle(model) == models.PINNED
 
 
-def cleanup_idle_seconds(config: dict) -> float | None:
-    """`dictation.cleanup_idle_minutes` in seconds; None for "never"."""
-    from snoozy_scribe.models import dictation_idle_seconds
+def speech_kept_loaded(config: dict) -> bool:
+    from snoozy_scribe.models import dictation_models
 
-    return dictation_idle_seconds(setting(config, "cleanup_idle_minutes", "dictation"))
+    return kept_loaded(dictation_models(config)[0])
+
+
+def speech_idle_seconds(config: dict) -> float | None:
+    """How long dictation keeps its clients after the last item: the speech
+    model's own unload time; None for Never or Keep loaded."""
+    from snoozy_scribe.models import dictation_models
+    from snoozy_scribe.server import models
+
+    return models.model_idle_timeout(dictation_models(config)[0])
 
 
 def load_cleaner(config: dict, pool):

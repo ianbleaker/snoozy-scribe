@@ -1,7 +1,8 @@
 """server/models.server_choice and update_server_state: state > config > default,
 with the stricter config checks for security switches kept."""
 
-from snoozy_scribe import paths
+import pytest
+
 from snoozy_scribe.server import models
 
 
@@ -122,54 +123,6 @@ def test_parse_sampling():
         raise AssertionError(f"{field}={text!r} should be rejected")
 
 
-def test_role_idle_timeout_defaults_to_idle_minutes(server):
-    server(state={"idle_minutes": 3})
-    assert models.role_idle_timeout("chat") == 180
-
-
-def test_role_idle_timeout_from_config(server):
-    server(config={"role_idle_minutes": {"stt": 60}})
-    assert models.role_idle_timeout("stt") == 3600
-    assert models.role_idle_timeout("chat") == models.DEFAULT_IDLE_MINUTES * 60
-
-
-def test_role_idle_state_overrides_config(server):
-    server(state={"role_idle_minutes": {"chat": 5}}, config={"role_idle_minutes": {"chat": "never"}})
-    assert models.role_idle_timeout("chat") == 300
-
-
-def test_role_idle_never_is_none(server):
-    server(config={"role_idle_minutes": {"chat": "never"}})
-    assert models.role_idle_timeout("chat") is None
-
-
-def test_role_idle_bad_values_fall_back(server):
-    for bad in (-5, 0, "soon", True, None, [1]):
-        server(state={"idle_minutes": 7, "role_idle_minutes": {"chat": bad}})
-        assert models.role_idle_timeout("chat") == 420, bad
-
-
-def test_env_idle_changes_only_the_default(server, monkeypatch):
-    server(state={"role_idle_minutes": {"chat": 30}})
-    monkeypatch.setenv("SNOOZY_SERVER_IDLE_MINUTES", "1")
-    assert models.role_idle_timeout("chat") == 1800
-    assert models.role_idle_timeout("stt") == 60
-
-
-def test_set_role_idle_minutes(server):
-    server(state={"enabled": True})
-    models.set_role_idle_minutes("chat", "never")
-    models.set_role_idle_minutes("stt", 60)
-    assert models.server_state()["role_idle_minutes"] == {"chat": "never", "stt": 60}
-    models.set_role_idle_minutes("chat", None)
-    models.set_role_idle_minutes("stt", None)
-    assert "role_idle_minutes" not in models.server_state()
-    import pytest
-
-    with pytest.raises(ValueError):
-        models.set_role_idle_minutes("chat", -1)
-
-
 # --- server.json (#165) -------------------------------------------------------
 
 import json  # noqa: E402
@@ -206,3 +159,82 @@ def test_clear_stale_kills_every_engine_pid(monkeypatch):
 def test_clear_stale_falls_back_to_engine_pid(monkeypatch):
     assert _stale(monkeypatch, {"engine_pid": 11}) == [11]
     assert _stale(monkeypatch, {"engine_pid": None}) == []
+
+
+# --- per-model unload migration (#219) ----------------------------------------
+
+
+@pytest.fixture
+def dictation_config(monkeypatch):
+    """The effective config the migration reads, and no cached kinds."""
+    from snoozy_scribe import model_library, settings_store
+    from snoozy_scribe.model_library import UNKNOWN, Kind
+
+    monkeypatch.setattr(model_library, "inspect_cached", lambda repo: Kind(None, refused=UNKNOWN))
+    config = {}
+    monkeypatch.setattr(settings_store, "effective_config_or_empty", lambda: config)
+    return config
+
+
+def test_migration_keeps_the_strongest_value(server, dictation_config):
+    from snoozy_scribe.dictation.state import load_state
+    from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
+
+    server(
+        state={
+            "models": {"chat": "org/llm", "stt": "org/whisper", "tts": "org/voice"},
+            "role_idle_minutes": {"chat": 60, "stt": 5},
+        },
+        config={"role_idle_minutes": {"tts": "never", "chat": "pinned"}},
+    )
+    dictation_config["dictation"] = {"whisper_model": "org/whisper", "cleanup_model": "org/llm", "idle_minutes": 30,
+                                     "cleanup_idle_minutes": "never"}
+    models.migrate_model_idle()
+    saved = models.server_state()
+    # chat 60 (state wins over config's pinned) vs cleanup "never" (a pin) -> pinned
+    assert saved["model_idle"] == {"org/llm": "pinned", "org/whisper": 30, "org/voice": "never"}
+    assert "role_idle_minutes" not in saved
+    assert load_state()["model_idle_migrated"] is True
+    assert DEFAULT_CLEANUP_MODEL not in saved["model_idle"]
+
+
+def test_migration_counts_the_old_dictation_default(server, dictation_config):
+    from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
+
+    server(state={"models": {"stt": "org/whisper"}})
+    dictation_config["dictation"] = {"whisper_model": "org/whisper"}
+    models.migrate_model_idle()
+    assert models.server_state()["model_idle"] == {"org/whisper": 15, DEFAULT_CLEANUP_MODEL: 15}
+
+
+def test_migration_removes_the_settings_overrides_and_runs_once(server, dictation_config):
+    from snoozy_scribe import settings_store
+    from snoozy_scribe.dictation.state import STATE_PATH
+
+    server(state={})
+    removed = []
+    real = settings_store.set_override
+
+    def record(key, value, section=None):
+        removed.append((section, key, value))
+        real(key, value, section)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(settings_store, "set_override", record)
+        models.migrate_model_idle()
+        assert ("dictation", "idle_minutes", None) in removed
+        assert ("dictation", "cleanup_idle_minutes", None) in removed
+        first = STATE_PATH.read_text()
+        models.update_server_state(lambda saved: saved.__setitem__("role_idle_minutes", {"chat": 5}))
+        after = STATE_PATH.read_text()
+        models.migrate_model_idle()
+        assert STATE_PATH.read_text() == after != first
+
+
+def test_old_keys_in_config_are_reported(server, caplog, monkeypatch):
+    from snoozy_scribe import settings_store
+
+    monkeypatch.setattr(settings_store, "base_config", lambda: {"dictation": {"idle_minutes": 15}, "server": {}})
+    models.warn_ignored_idle_keys()
+    assert "config.yaml dictation.idle_minutes is ignored" in caplog.text
+    assert "role_idle_minutes" not in caplog.text

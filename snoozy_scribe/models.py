@@ -94,20 +94,6 @@ def dictation_speech_notice(config: dict) -> str | None:
     return f"Speech model {model} isn't available, so dictation uses the default; pick one in Settings › Dictation."
 
 
-def dictation_idle_seconds(value, default_minutes: float = 15) -> float | None:
-    """A dictation idle setting (`idle_minutes`, `cleanup_idle_minutes`) in
-    seconds: positive minutes, or None for "never". Anything else is
-    `default_minutes`, with a warning."""
-    from snoozy_scribe.server.models import NEVER
-
-    if value == NEVER:
-        return None
-    if not isinstance(value, bool) and isinstance(value, (int, float)) and 0 < value < float("inf"):
-        return 60 * float(value)
-    log.warning("dictation idle setting %r isn't minutes or %r; using %g minutes", value, NEVER, default_minutes)
-    return 60 * float(default_minutes)
-
-
 def cache_dir() -> tuple[Path, str]:
     """The hub cache models are downloaded into, and where that choice came from."""
     config = effective_config_or_empty()

@@ -183,66 +183,152 @@ NEVER = "never"
 PINNED = "pinned"
 
 
-def _role_minutes(value, role: str, source: str) -> float | str | None:
-    """A role_idle_minutes value: positive minutes, NEVER or PINNED; None
-    (with a warning) for anything else."""
+IDLE_KEY = "model_idle"
+IDLE_MIGRATED_KEY = "model_idle_migrated"
+
+
+def idle_value(value) -> float | str | None:
+    """A per-model unload setting: positive minutes, NEVER or PINNED; None
+    for anything else."""
     if value in (NEVER, PINNED):
         return value
     if not isinstance(value, bool) and isinstance(value, (int, float)) and 0 < value < float("inf"):
-        return float(value)
-    log.warning("model server: ignoring role_idle_minutes.%s %r in %s", role, value, source)
+        return value
     return None
 
 
-def role_idle_minutes(role: str) -> float | str | None:
-    """`role`'s own idle setting (#164): minutes, NEVER, PINNED, or None when it has
-    none (it uses idle_minutes()). Settings state > config.yaml."""
-    return server_choice(
-        ("role_idle_minutes", role),
-        lambda value: _role_minutes(value, role, "Settings"),
-        None,
-        config_coerce=lambda value: _role_minutes(value, role, "config.yaml"),
-    )
+def model_idle(repo: str) -> float | str | None:
+    """`repo`'s own unload setting (#219): minutes, NEVER (not unloaded when
+    idle, not started early), PINNED (started at once and kept loaded while
+    something uses it), or None for the default (idle_minutes())."""
+    saved = server_state().get(IDLE_KEY)
+    return idle_value(saved.get(repo)) if isinstance(saved, dict) else None
 
 
-def role_idle_timeout(role: str) -> float | None:
-    """Seconds `role`'s model may sit idle before it unloads; None = never.
-    A role without a valid value of its own uses idle_minutes()."""
-    value = role_idle_minutes(role)
+def set_model_idle(repo: str, value: float | str | None) -> None:
+    """Save `repo`'s unload setting; None removes it (use the default)."""
+    if value is not None and idle_value(value) is None:
+        raise ValueError(f"invalid unload setting for {repo}: {value!r}")
+
+    def change(saved: dict) -> None:
+        settings = saved.get(IDLE_KEY)
+        settings = settings if isinstance(settings, dict) else {}
+        if value is None:
+            settings.pop(repo, None)
+        else:
+            settings[repo] = value
+        if settings:
+            saved[IDLE_KEY] = settings
+        else:
+            saved.pop(IDLE_KEY, None)
+
+    update_server_state(change)
+
+
+def model_idle_timeout(repo: str) -> float | None:
+    """Seconds `repo` may sit idle before it unloads; None = never."""
+    value = model_idle(repo)
     if value in (NEVER, PINNED):
         return None
     if value is None:
         return idle_minutes() * 60
-    return value * 60
+    return float(value) * 60
 
 
-def role_pinned(role: str) -> bool:
-    """Whether `role`'s model is kept loaded (#165): its idle setting is
-    PINNED and its endpoint is on."""
-    return role_idle_minutes(role) == PINNED and endpoint_enabled(role)
+def roles_using(repo: str) -> list[str]:
+    """The enabled server roles assigned `repo`."""
+    return [role for role in ROLES if endpoint_enabled(role) and assigned(role) == repo]
 
 
-def set_role_idle_minutes(role: str, value: float | str | None) -> None:
-    """Save `role`'s idle setting: minutes, NEVER or PINNED; None removes it
-    (use the default)."""
-    if role not in ROLES:
-        raise ValueError(f"unknown role {role!r}")
-    if value is not None and _role_minutes(value, role, "Settings") is None:
-        raise ValueError(f"invalid idle minutes for {role}: {value!r}")
+def _stronger(a: float | str | None, b: float | str | None) -> float | str | None:
+    """The stronger of two unload settings: PINNED > NEVER > more minutes."""
+    rank = {PINNED: 2, NEVER: 1}
+    if a is None or b is None:
+        return b if a is None else a
+    if rank.get(a, 0) != rank.get(b, 0):
+        return a if rank.get(a, 0) > rank.get(b, 0) else b
+    return a if a in rank else max(a, b)
+
+
+# Old per-use unload settings, gone since #219 (read only by the migration).
+OLD_DICTATION_IDLE = 15  # config.py's old default for both dictation keys
+OLD_IDLE_KEYS = (("server", "role_idle_minutes"), ("dictation", "idle_minutes"), ("dictation", "cleanup_idle_minutes"))
+
+
+def _old_dictation_idle(value) -> float | str:
+    """An old dictation idle value as a per-model one: a Scribe "never" was a
+    pin (#196), so it's PINNED; junk was the old default."""
+    if value == NEVER:
+        return PINNED
+    return idle_value(value) if idle_value(value) not in (None, PINNED) else OLD_DICTATION_IDLE
+
+
+def migrate_model_idle() -> None:
+    """Once: turn the per-use unload settings into per-model ones (#219). For
+    each model, every value that applied to it keeps the strongest: a role's
+    role_idle_minutes (Settings, then config.yaml; a role with none adds
+    nothing), dictation.idle_minutes for dictation's speech model and
+    dictation.cleanup_idle_minutes for its cleanup model (Settings, then
+    config.yaml, then the old default of 15). Then the old Settings values
+    are removed."""
+    from snoozy_scribe import settings_store
+    from snoozy_scribe.dictation.state import load_state
+    from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
+    from snoozy_scribe.models import dictation_models
+
+    if load_state().get(IDLE_MIGRATED_KEY) is True:
+        return
+    found: dict[str, float | str] = {}
+
+    def offer(repo, value) -> None:
+        if repo and value is not None:
+            found[repo] = _stronger(found.get(repo), value)
+
+    state_roles = server_state().get("role_idle_minutes")
+    config_roles = server_config().get("role_idle_minutes")
+    for role in ROLES:
+        value = None
+        for source in (state_roles, config_roles):
+            if isinstance(source, dict) and role in source:
+                value = idle_value(source[role])
+                break
+        offer(assigned(role), value)
+
+    config = settings_store.effective_config_or_empty()
+    dictation = config.get("dictation") if isinstance(config.get("dictation"), dict) else {}
+    with_cleanup = {**config, "dictation": {**dictation, "cleanup": True}}
+    speech, cleanup = dictation_models(with_cleanup)
+    offer(speech, _old_dictation_idle(dictation.get("idle_minutes", OLD_DICTATION_IDLE)))
+    offer(cleanup or DEFAULT_CLEANUP_MODEL, _old_dictation_idle(dictation.get("cleanup_idle_minutes", OLD_DICTATION_IDLE)))
 
     def change(saved: dict) -> None:
-        roles = saved.get("role_idle_minutes")
-        roles = roles if isinstance(roles, dict) else {}
-        if value is None:
-            roles.pop(role, None)
-        else:
-            roles[role] = value
-        if roles:
-            saved["role_idle_minutes"] = roles
-        else:
-            saved.pop("role_idle_minutes", None)
+        settings = saved.get(IDLE_KEY) if isinstance(saved.get(IDLE_KEY), dict) else {}
+        for repo, value in found.items():
+            settings[repo] = _stronger(idle_value(settings.get(repo)), value)
+        if settings:
+            saved[IDLE_KEY] = settings
+        saved.pop("role_idle_minutes", None)
 
     update_server_state(change)
+    settings_store.set_override("idle_minutes", None, "dictation")
+    settings_store.set_override("cleanup_idle_minutes", None, "dictation")
+    from snoozy_scribe.dictation.state import update_state
+
+    update_state(**{IDLE_MIGRATED_KEY: True})
+    log.info("model server: per-model unload settings migrated: %s", found)
+
+
+def warn_ignored_idle_keys() -> None:
+    """One log warning per old unload key still in config.yaml (#219)."""
+    from snoozy_scribe import settings_store
+
+    base = settings_store.base_config()
+    for section, key in OLD_IDLE_KEYS:
+        values = base.get(section)
+        if isinstance(values, dict) and key in values:
+            log.warning(
+                "config.yaml %s.%s is ignored: models unload per model now, set in Settings › Models", section, key
+            )
 
 
 def allow_over_memory() -> bool:

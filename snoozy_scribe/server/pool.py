@@ -418,7 +418,7 @@ class Pool:
         # model is pinned while it has any.
         self._pinned: dict[str, list[str]] = {}
         # Scribe owner -> its model and idle timeout (None: never).
-        self._scribe: dict[str, tuple[str, float | None]] = {}
+        self._scribe: dict[str, str] = {}
         # Scribe owner -> the chat messages its pin warms with (its prompt
         # prefix); absent: the owner's plain warm-up.
         self._scribe_warm: dict[str, Callable[[], list[dict]]] = {}
@@ -683,19 +683,19 @@ class Pool:
     def scribe_models(self) -> dict[str, str]:
         """Scribe owner -> the model it runs on (owners with none left out)."""
         with self._lock:
-            return {owner: model for owner, (model, _idle) in self._scribe.items()}
+            return dict(self._scribe)
 
     def keep_for_scribe(
         self,
         owner: str,
         model: str | None,
-        idle_seconds: float | None,
         warm_messages: Callable[[], list[dict]] | None = None,
     ) -> None:
-        """Record Scribe owner `owner`'s model and its idle timeout. None idle
-        ("Never") pins it under `owner`, starting it now; otherwise it's an
-        ordinary engine, started on first use. `model=None` forgets it. A
-        model no Scribe owner uses any more is stopped unless a pin holds it.
+        """Record Scribe owner `owner`'s model. A model set to Keep loaded
+        (models.model_idle PINNED, #219) is pinned under `owner`, starting it
+        now; otherwise it's an ordinary engine, started on first use, under
+        its own idle timeout. `model=None` forgets it. A model no Scribe
+        owner uses any more is stopped unless a pin holds it.
         `warm_messages` returns what the pin and a crash restart warm with
         (called each time, so a prompt edit applies), so the engine caches
         cleanup's prompt prefix (#201). Blocks (a pin warms the model); a pin
@@ -705,20 +705,39 @@ class Pool:
                 self._scribe_warm.pop(owner, None)
             else:
                 self._scribe_warm[owner] = warm_messages
-            old = self._scribe[owner][0] if owner in self._scribe else None
+            old = self._scribe.get(owner)
             if model:
-                self._scribe[owner] = (model, idle_seconds)
+                self._scribe[owner] = model
             else:
                 self._scribe.pop(owner, None)
-            if old is not None and (old != model or idle_seconds is not None):
+            if old is not None and old != model:
                 self._drop_owner(old, owner)
-            still_used = old in {m for m, _idle in self._scribe.values()}
+            still_used = old in self._scribe.values()
             stop_old = old is not None and old != model and old not in self._pinned and not still_used
         if stop_old:
             self._stop_if_unpinned(old)
-        elif old is not None:
+        elif old is not None and old != model:
             self.unpin(old, owner)
-        if model is not None and idle_seconds is None:
+        if model is not None:
+            self._sync_scribe_pin(owner, model)
+
+    def refresh_scribe_pins(self) -> None:
+        """Pin or unpin each Scribe owner's model per its unload setting (a
+        Keep loaded model that isn't downloaded yet waits for its next use).
+        Blocks (pins warm their model)."""
+        with self._lock:
+            owners = dict(self._scribe)
+        for owner, model in owners.items():
+            self._sync_scribe_pin(owner, model, downloaded_only=True)
+
+    def _sync_scribe_pin(self, owner: str, model: str, downloaded_only: bool = False) -> None:
+        keep = models.model_idle(model) == models.PINNED
+        held = owner in self.owners(model)
+        if not keep and held:
+            self.unpin(model, owner)
+        elif keep and not held:
+            if downloaded_only and not models.is_downloaded(model):
+                return
             try:
                 self.pin(model, owner)
             except (PoolError, EngineStartError) as e:
@@ -826,17 +845,9 @@ class Pool:
     # -- idle unload -----------------------------------------------------
 
     def idle_timeout(self, model: str) -> float | None:
-        """Decision 8: the timeouts of the role `model` is assigned to and of
-        each Scribe owner's use of it (#196, #204), the longest if several
-        (None if any is None), else the default idle time."""
-        timeouts = [models.role_idle_timeout(role) for role in models.ROLES if models.assigned(role) == model]
-        with self._lock:
-            timeouts += [idle for used, idle in self._scribe.values() if used == model]
-        if not timeouts:
-            return models.idle_minutes() * 60
-        if None in timeouts:
-            return None
-        return max(timeouts)
+        """`model`'s own unload setting (#219) in seconds, else the default
+        idle time; None when it's Never or Keep loaded."""
+        return models.model_idle_timeout(model)
 
     def _start_idle_watcher(self) -> None:
         with self._lock:

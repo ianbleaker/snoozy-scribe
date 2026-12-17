@@ -204,59 +204,35 @@ def test_use_model_defaults_hides_config_overrides(server):
     assert server_models.sampling_overrides("org/m") == {}
 
 
-def test_pinned_round_trips(server):
-    server(config={"role_idle_minutes": {"chat": "pinned"}})
-    assert server_models.role_idle_minutes("chat") == server_models.PINNED
-    assert server_models.role_idle_timeout("chat") is None
-    assert server_models.role_pinned("chat")
-    assert not server_models.role_pinned("stt")
+def test_model_idle_round_trips(server):
     server(state={"enabled": True})
-    server_models.set_role_idle_minutes("stt", server_models.PINNED)
-    assert server_models.server_state()["role_idle_minutes"] == {"stt": "pinned"}
-    assert server_models.role_idle_minutes("stt") == server_models.PINNED
-    assert server_models.role_idle_timeout("stt") is None
-
-
-def test_pinned_needs_the_endpoint_on(server):
-    server(state={"role_idle_minutes": {"chat": "pinned"}, "endpoints": {"chat": False}})
-    assert not server_models.role_pinned("chat")
-    assert server_models.role_idle_timeout("chat") is None
-
-
-def test_other_strings_still_rejected(server, caplog):
-    server(state={"idle_minutes": 7, "role_idle_minutes": {"chat": "pin"}})
-    assert server_models.role_idle_timeout("chat") == 420
-    assert not server_models.role_pinned("chat")
-    assert "ignoring role_idle_minutes.chat 'pin'" in caplog.text
+    assert server_models.model_idle("org/a") is None
+    server_models.set_model_idle("org/a", server_models.PINNED)
+    server_models.set_model_idle("org/b", 30)
+    assert server_models.server_state()["model_idle"] == {"org/a": "pinned", "org/b": 30}
+    assert server_models.model_idle("org/a") == server_models.PINNED
+    server_models.set_model_idle("org/a", None)
+    server_models.set_model_idle("org/b", None)
+    assert "model_idle" not in server_models.server_state()
     with pytest.raises(ValueError):
-        server_models.set_role_idle_minutes("chat", "Pinned")
+        server_models.set_model_idle("org/a", "Pinned")
+    with pytest.raises(ValueError):
+        server_models.set_model_idle("org/a", -1)
 
 
-# -- dictation idle settings (#196) ---------------------------------------
+def test_model_idle_timeout(server, monkeypatch):
+    server(state={"idle_minutes": 7, "model_idle": {"org/n": "never", "org/p": "pinned", "org/m": 30, "org/bad": "pin"}})
+    assert server_models.model_idle_timeout("org/n") is None
+    assert server_models.model_idle_timeout("org/p") is None
+    assert server_models.model_idle_timeout("org/m") == 1800
+    assert server_models.model_idle_timeout("org/bad") == 420
+    assert server_models.model_idle_timeout("org/unset") == 420
+    monkeypatch.setenv("SNOOZY_SERVER_IDLE_MINUTES", "1")
+    assert server_models.model_idle_timeout("org/m") == 1800
+    assert server_models.model_idle_timeout("org/unset") == 60
+
 
 import pytest  # noqa: E402
-
-from snoozy_scribe.config import DEFAULTS  # noqa: E402
-from snoozy_scribe.models import dictation_idle_seconds  # noqa: E402
-
-
-def test_idle_minutes_become_seconds():
-    assert dictation_idle_seconds(15) == 900.0
-    assert dictation_idle_seconds(1.5) == 90.0
-
-
-def test_idle_never_is_none():
-    assert dictation_idle_seconds("never") is None
-
-
-@pytest.mark.parametrize("value", [0, -5, "15", "forever", None, True, float("inf")])
-def test_idle_junk_is_the_default(value, caplog):
-    assert dictation_idle_seconds(value, default_minutes=30) == 1800.0
-    assert "isn't minutes" in caplog.text
-
-
-def test_cleanup_idle_defaults_to_15_minutes():
-    assert DEFAULTS["dictation"]["cleanup_idle_minutes"] == 15
 
 
 def test_speech_notice_names_an_unusable_choice(monkeypatch):

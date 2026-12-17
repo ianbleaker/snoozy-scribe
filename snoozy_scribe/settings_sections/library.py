@@ -56,9 +56,8 @@ def status_line(downloaded: bool, size: int | None, uses: list[str]) -> str:
     "Not downloaded · 1.6 GB · Not used"."""
     state = f"✓ {size_text(size)}" if downloaded else f"Not downloaded · {size_text(size)}"
     return f"{state} · " + (f"Used by {', '.join(uses)}" if uses else "Not used")
-IDLE_ROLE_LABELS = {"chat": "Chat model", "stt": "Speech-to-text model", "tts": "Text-to-speech model"}
-# Per-role idle choices (#164): minutes with their titles; "default",
-# models.NEVER and models.PINNED (#165) are the other items.
+# Per-model unload choices (#219): minutes with their titles; "default",
+# models.NEVER and models.PINNED are the other items.
 IDLE_CHOICES = [
     (5, "After 5 minutes"),
     (15, "After 15 minutes"),
@@ -77,13 +76,38 @@ FOLDER_HELP = (
 )
 
 
+def idle_items(value) -> tuple[list[tuple[str, str]], str]:
+    """An Unload popup's (title, key) items and the selected key for a
+    stored value: Default (N min), the minutes, any other stored minutes,
+    Never, Keep loaded."""
+    items = [
+        (f"Default ({idle_minutes_title(models.idle_minutes())})", IDLE_DEFAULT),
+        *((title, f"{m:g}") for m, title in IDLE_CHOICES),
+    ]
+    key = idle_item_key(value)
+    if key not in {k for _t, k in items} and key not in (models.NEVER, models.PINNED):
+        items.append((f"After {key} minutes", key))
+    items += [("Never", models.NEVER), ("Keep loaded", models.PINNED)]
+    return items, key
+
+
+def idle_from_key(key: str) -> float | str | None:
+    """The stored value for an Unload popup item's key."""
+    if key == IDLE_DEFAULT:
+        return None
+    if key in (models.NEVER, models.PINNED):
+        return key
+    value = float(key)
+    return int(value) if value == int(value) else value
+
+
 def idle_minutes_title(minutes: float) -> str:
     """"5 min", "1.5 min": the default's minutes in the Default item."""
     return f"{minutes:g} min"
 
 
 def idle_item_key(value) -> str:
-    """A per-role idle popup item's key for a stored value (None: default)."""
+    """An Unload popup item's key for a stored value (None: default)."""
     if value is None:
         return IDLE_DEFAULT
     if value in (models.NEVER, models.PINNED):
@@ -187,29 +211,16 @@ class ModelsSection:
         self._memory.setFont_(AppKit.NSFont.monospacedDigitSystemFontOfSize_weight_(13, AppKit.NSFontWeightRegular))
         self._allow = cocoa_ui.checkbox("Allow loading anyway", lambda _s: self._allow_changed(), t)
         self._idle = NumberField(self._default_idle_changed, t, minimum=1, maximum=1440)
-        self._role_idle = {
-            role: cocoa_ui.popup([], lambda s, r=role: self._role_idle_picked(r, s), t, 200) for role in models.ROLES
-        }
-        # Why a pinned role's model couldn't be kept loaded (#165).
-        self._pin_warnings = {role: warning_line() for role in models.ROLES}
-        role_idle_rows = []
-        for role, popup in self._role_idle.items():
-            top = cocoa_ui.row(IDLE_ROLE_LABELS[role], popup)
-            cell = cocoa_ui.stack([top, self._pin_warnings[role][0]], spacing=6)
-            fill(top, cell)
-            role_idle_rows.append(cell)
         return cocoa_ui.group(
             [
                 cocoa_ui.row("Default: unload after", self._idle.field, cocoa_ui.label("minutes idle", secondary=True)),
-                *role_idle_rows,
                 cocoa_ui.row(self._memory),
                 cocoa_ui.row(self._allow),
             ],
             heading="Memory",
             help=f"Over {models.MEMORY_LIMIT:.0%} of RAM, models can't all stay loaded at once, so they unload each "
-            "other or are refused, unless allowed. A role set to Never keeps its model in memory until you unload it "
-            "or turn the server off. A pinned model loads when the server starts and is never unloaded for memory "
-            "or idleness.",
+            "other or are refused, unless allowed. Each model's Unload sets its own time: Never keeps it in memory "
+            "until you unload it, and Keep loaded starts it at once and never unloads it, while something uses it.",
         )
 
     def _library_view(self):
@@ -262,6 +273,10 @@ class ModelsSection:
         cancel = cocoa_ui.button("Cancel", lambda _s: self._downloader.cancel(), t)
         cancel.setHidden_(repo != active)
         controls += [cancel, download]
+        unload = cocoa_ui.popup([], lambda sender, r=repo: self._idle_picked(r, sender), t, 150)
+        unload.setToolTip_("When it unloads")
+        self._fill_idle(unload, repo)
+        controls.append(unload)
         trash = AppKit.NSButton.buttonWithImage_target_action_(cocoa_ui.symbol("trash", 14, f"Delete {repo}"), None, None)
         target = cocoa_ui.ActionTarget(lambda _s, r=repo: self._delete(r))
         t.append(target)
@@ -272,7 +287,7 @@ class ModelsSection:
         trash.setToolTip_("Delete…")
         trash.setEnabled_(repo != active)
         controls.append(trash)
-        self._library_rows[repo] = {"detail": detail, "entry": entry}
+        self._library_rows[repo] = {"detail": detail, "entry": entry, "unload": unload}
         self._refresh_library_row(repo)
         return cocoa_ui.row(cocoa_ui.stack([top, detail], spacing=2), *controls)
 
@@ -292,7 +307,14 @@ class ModelsSection:
                 text += f" · {row['entry'].refused}"
             elif not row["entry"].mlx:
                 text += " · not an MLX conversion"
+        error = self._server.pin_error(repo) if models.model_idle(repo) == models.PINNED else None
+        if error:
+            text += f" · Couldn't keep it loaded: {error}"
         row["detail"].setStringValue_(text)
+        row["detail"].setToolTip_(error)
+        row["detail"].setTextColor_(
+            AppKit.NSColor.systemOrangeColor() if error else AppKit.NSColor.secondaryLabelColor()
+        )
 
     def _legacy_view(self):
         """The old data/models folder: size, Show in Finder and (default path only) Delete."""
@@ -373,7 +395,7 @@ class ModelsSection:
 
     def _refresh_server(self) -> None:
         self._idle.set_value(models.idle_minutes())
-        self._refresh_role_idle()
+        self._refresh_idle()
         self._refresh_memory()
         self._status_label.setStringValue_(self._server.status_label())
         self._refresh_engines()
@@ -418,25 +440,20 @@ class ModelsSection:
         self._unload.setHidden_(not any(not row["pinned"] for row in rows))
         self._status_label.setStringValue_(self._server.status_label())
 
-    def _refresh_role_idle(self) -> None:
-        default = idle_minutes_title(models.idle_minutes())
-        for role, popup in self._role_idle.items():
-            value = models.role_idle_minutes(role)
-            items = [(f"Default ({default})", IDLE_DEFAULT), *((title, str(m)) for m, title in IDLE_CHOICES)]
-            key = idle_item_key(value)
-            if key not in {k for _t, k in items} and key not in (models.NEVER, models.PINNED):
-                items.append((f"After {key} minutes", key))
-            items.append(("Never", models.NEVER))
-            items.append(("Keep loaded (pinned)", models.PINNED))
-            popup.removeAllItems()
-            for title, item_key in items:
-                popup.addItemWithTitle_(title)
-                popup.lastItem().setRepresentedObject_(item_key)
-            popup.selectItemAtIndex_(popup.indexOfItemWithRepresentedObject_(key))
-            error = self._server.pin_error(role) if key == models.PINNED else None
-            line, text = self._pin_warnings[role]
-            set_warning(line, text, f"Couldn't keep it loaded: {error}" if error else None)
-            text.setToolTip_(error)
+    @staticmethod
+    def _fill_idle(popup, repo: str) -> None:
+        items, key = idle_items(models.model_idle(repo))
+        popup.removeAllItems()
+        for title, item_key in items:
+            popup.addItemWithTitle_(title)
+            popup.lastItem().setRepresentedObject_(item_key)
+        popup.selectItemAtIndex_(popup.indexOfItemWithRepresentedObject_(key))
+
+    def _refresh_idle(self) -> None:
+        """The Unload popups (their Default item names the default minutes)."""
+        for repo, row in self._library_rows.items():
+            self._fill_idle(row["unload"], repo)
+            self._refresh_library_row(repo)
 
     def _refresh_memory(self) -> None:
         status = self._status
@@ -486,21 +503,14 @@ class ModelsSection:
 
     def _default_idle_changed(self, minutes) -> None:
         models.update_server_state(lambda saved: saved.__setitem__("idle_minutes", minutes))
-        self._refresh_role_idle()
+        self._refresh_idle()
 
-    def _role_idle_picked(self, role: str, popup) -> None:
-        key = popup.selectedItem().representedObject()
-        if key == IDLE_DEFAULT:
-            value = None
-        elif key in (models.NEVER, models.PINNED):
-            value = key
-        else:
-            value = float(key)
-            value = int(value) if value == int(value) else value
-        if value != models.role_idle_minutes(role):
-            models.set_role_idle_minutes(role, value)
+    def _idle_picked(self, repo: str, popup) -> None:
+        value = idle_from_key(popup.selectedItem().representedObject())
+        if value != models.model_idle(repo):
+            models.set_model_idle(repo, value)
             self._server.refresh_pins()
-        self._refresh_role_idle()
+        self._refresh_library_row(repo)
 
     def _allow_changed(self) -> None:
         allowed = self._allow.state() == AppKit.NSControlStateValueOn
