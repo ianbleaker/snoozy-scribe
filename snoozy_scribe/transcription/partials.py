@@ -22,7 +22,8 @@ if TYPE_CHECKING:
 # (e.g. #20: per-region transcription calls instead of one batched call per
 # track) so stale partials from before the change are discarded rather than
 # resumed as-is.
-PARTIAL_SCHEMA_VERSION = 3
+# v4 (#218): a retry-exhausted decode window is saved as one collapsed segment.
+PARTIAL_SCHEMA_VERSION = 4
 
 
 def safe_track_filename(username: str) -> str:

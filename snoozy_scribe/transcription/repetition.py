@@ -145,3 +145,64 @@ def collapse_repetition(
     normalized = [normalize(word) for word in words]
     collapsed_words = _collapse_runs(words, normalized, min_repeats, max_phrase_words)
     return " ".join(collapse_char_repetition(word) for word in collapsed_words)
+
+
+def is_retry_exhausted(
+    segment: dict,
+    final_temperature: float,
+    compression_ratio_threshold: float,
+    logprob_threshold: float,
+) -> bool:
+    """True when Whisper gave up on `segment`: it was decoded at the ladder's
+    last temperature and still fails a threshold, so Whisper kept that last
+    sample for lack of a better one. A segment failing at a lower temperature
+    isn't one: Whisper accepted it there for another reason."""
+    return segment["temperature"] == final_temperature and (
+        segment["compression_ratio"] > compression_ratio_threshold
+        or segment["avg_logprob"] < logprob_threshold
+    )
+
+
+def collapse_retry_exhausted(
+    segments: list[dict],
+    final_temperature: float,
+    compression_ratio_threshold: float,
+    logprob_threshold: float,
+) -> list[dict]:
+    """Collapse each run of consecutive retry-exhausted segments into one (#218).
+
+    Whisper scores a decode window, not a segment, so a run of failed segments
+    is one window's last-resort sample: with mlx-audio, varied low-confidence
+    text (often in another script) that `merge_tracks()` would otherwise flag
+    line by line. The collapsed segment spans the run (first `start`, last
+    `end`), joins its texts with single spaces, keeps the worst scores (max
+    `compression_ratio`, min `avg_logprob`) so it still fails, and the first
+    segment's `temperature`. Other segments, and a lone retry-exhausted one,
+    pass through unchanged and in order.
+    """
+    def exhausted(segment: dict) -> bool:
+        return is_retry_exhausted(segment, final_temperature, compression_ratio_threshold, logprob_threshold)
+
+    collapsed: list[dict] = []
+    i = 0
+    n = len(segments)
+    while i < n:
+        if not exhausted(segments[i]):
+            collapsed.append(segments[i])
+            i += 1
+            continue
+        j = i + 1
+        while j < n and exhausted(segments[j]):
+            j += 1
+        run = segments[i:j]
+        if len(run) == 1:
+            collapsed.append(run[0])
+        else:
+            kept = dict(run[0])
+            kept["end"] = run[-1]["end"]
+            kept["text"] = " ".join(segment["text"].strip() for segment in run)
+            kept["compression_ratio"] = max(segment["compression_ratio"] for segment in run)
+            kept["avg_logprob"] = min(segment["avg_logprob"] for segment in run)
+            collapsed.append(kept)
+        i = j
+    return collapsed

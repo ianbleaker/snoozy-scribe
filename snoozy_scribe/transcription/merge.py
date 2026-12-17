@@ -158,7 +158,9 @@ def merge_tracks(
     character, a mix of unrelated non-Latin scripts, or a word mixing Latin
     with a non-Latin script — all catch
     wrong-language decodes that stay short/varied enough to read as
-    high-confidence to Whisper itself.
+    high-confidence to Whisper itself. A decode window Whisper gave up on
+    (retries exhausted) arrives as one segment, so it is flagged once (see
+    `transcribe_track()`).
 
     Before anything else, every `hallucination_patterns` match (Whisper's
     stock silence phrases, e.g. "Thanks for watching!") is removed from the
