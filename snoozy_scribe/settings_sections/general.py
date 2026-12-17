@@ -14,7 +14,7 @@ from PyObjCTools.AppHelper import callAfter
 
 from snoozy_scribe import cocoa_ui, paths
 from snoozy_scribe.login_item import login_item_enabled, set_login_item
-from snoozy_scribe.settings_sections.model_picker import set_warning, warning_line
+from snoozy_scribe.settings_sections.model_picker import fill, set_warning, warning_line
 from snoozy_scribe.settings_sections.permissions import PermissionsSection
 
 log = logging.getLogger(__name__)
@@ -61,9 +61,12 @@ class GeneralSection:
         self._login.setTarget_(login_target)
         self._login.setAction_("perform:")
         self._login_warning, self._login_warning_text = warning_line()
-        startup = cocoa_ui.group(
-            [cocoa_ui.row("Launch at login", self._login), self._login_warning], heading="Startup"
-        )
+        # The warning sits under the switch in the same group row, so a hidden
+        # warning leaves no empty row behind.
+        login_row = cocoa_ui.row("Launch at login", self._login)
+        login_cell = cocoa_ui.stack([login_row, self._login_warning], spacing=6)
+        fill(login_row, login_cell)
+        startup = cocoa_ui.group([login_cell], heading="Startup")
 
         settings_label = cocoa_ui.label(tilde(paths.SETTINGS_DIR), secondary=True)
         settings_label.setLineBreakMode_(AppKit.NSLineBreakByTruncatingMiddle)
