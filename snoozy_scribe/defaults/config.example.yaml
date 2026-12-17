@@ -126,6 +126,12 @@ show_bleed_markers: false
 # the transcript"). The CLI ignores it.
 save_gui_log: true
 
+# Keep the Mac from idle-sleeping while work runs: audio-file transcriptions
+# (the CLI and the Transcribe audio window), model-server requests and
+# /scribe/v1 jobs. The display may still sleep, and closing the lid or choosing
+# Sleep still sleeps the Mac. Settings > General > "Keep Mac awake while working".
+keep_awake: true
+
 # Directory the transcript Markdown files are written to. Defaults to
 # ~/Documents/snoozy-scribe/transcripts if omitted. `--output-dir` sends one
 # run's transcripts elsewhere.

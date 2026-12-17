@@ -55,6 +55,7 @@ DEFAULTS = {
     "show_inaudible_placeholders": False,
     "show_bleed_markers": False,
     "save_gui_log": True,
+    "keep_awake": True,
     "dictation": {
         "history_size": 20,
         "cleanup": True,
