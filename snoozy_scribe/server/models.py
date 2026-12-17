@@ -389,7 +389,7 @@ def is_whisper(repo: str) -> bool:
 
 def engine_cant_load(repo: str) -> bool:
     """Whether a cached checkpoint is one the engine refuses: a Whisper repo
-    in mlx-whisper's layout (no `preprocessor_config.json`, so mlx-audio
+    in the older MLX Whisper layout (no `preprocessor_config.json`, so mlx-audio
     answers "Processor not found"), or a vision-language model whose weights
     are in mlx-lm's text-only layout (every key under `model.` or
     `lm_head`). mlx_vlm rejects all of the latter's tensors, as with
@@ -424,8 +424,8 @@ def default_model(role: str) -> str:
             return "mlx-community/gemma-4-26b-a4b-it-4bit"
         return "mlx-community/gemma-4-12B-it-4bit"
     if role == "stt":
-        # Not the mlx-whisper layout `whisper-large-v3-turbo` that dictation
-        # uses: mlx_vlm.server can't load that one.
+        # The HF-layout twin of `whisper-large-v3-turbo`, whose older MLX
+        # Whisper layout mlx-audio (and so mlx_vlm.server) can't load.
         return "mlx-community/whisper-large-v3-turbo-asr-fp16"
     if role == "tts":
         return "mlx-community/Voxtral-4B-TTS-2603-mlx-4bit"

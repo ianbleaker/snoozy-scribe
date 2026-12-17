@@ -76,7 +76,7 @@ class TranscriptionAdvanced:
                 cocoa_ui.row("Decodes per retry", self._best_of.field),
             ],
             heading="Decoding",
-            help="A segment past either threshold after mlx-whisper's retries is flagged for review. "
+            help="A segment past either threshold after Whisper's retries is flagged for review. "
             "Decodes per retry: 1 = a single resample; more ranks several, slower and not recommended.",
         )
         speech = cocoa_ui.group(

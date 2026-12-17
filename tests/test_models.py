@@ -11,7 +11,7 @@ def test_section_override_wins():
 
 
 def test_top_level_whisper_model_is_ignored():
-    """Transcription's mlx-whisper repo isn't one the engine can load (#204)."""
+    """Transcription's own whisper_model isn't inherited by dictation (#204)."""
     assert dictation_models({"whisper_model": "top/model", "dictation": {}})[0] == default_model("stt")
 
 
@@ -60,7 +60,7 @@ def test_transcription_model_hf_layout_is_kept(monkeypatch):
 
 
 def test_transcription_model_mlx_layout_falls_back(monkeypatch, caplog):
-    """A stale mlx-whisper-layout value gives the default, never a mapped twin (#217)."""
+    """A stale value in the older MLX Whisper layout gives the default, never a mapped twin (#217)."""
     from snoozy_scribe.models import transcription_model
     from snoozy_scribe.server import models as server_models
 
@@ -71,7 +71,7 @@ def test_transcription_model_mlx_layout_falls_back(monkeypatch, caplog):
     monkeypatch.setattr(server_models, "_is_cached", lambda repo, filename: False)
     config = {"whisper_model": "mlx-community/whisper-large-v3-turbo"}
     assert transcription_model(config) == default_model("stt")
-    assert "mlx-whisper's layout" in caplog.text
+    assert "older MLX Whisper layout" in caplog.text
     assert config == {"whisper_model": "mlx-community/whisper-large-v3-turbo"}
 
 

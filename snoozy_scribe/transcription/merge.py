@@ -17,7 +17,7 @@ from snoozy_scribe.transcription.common import (
 from snoozy_scribe.transcription.repetition import collapse_repetition
 
 
-# A Unicode replacement character means mlx_whisper's decode produced a byte
+# A Unicode replacement character means Whisper's decode produced a byte
 # sequence that isn't even valid text in the language it guessed — never a
 # legitimate transcription.
 _REPLACEMENT_CHAR = "�"
@@ -146,9 +146,9 @@ def merge_tracks(
 
     Segments whose compression ratio is still above
     `compression_ratio_threshold`, or whose average log-probability is still
-    below `logprob_threshold`, after mlx_whisper's own temperature fallback
+    below `logprob_threshold`, after Whisper's own temperature fallback
     are flagged with a "!! " prefix rather than silently emitted — either
-    means mlx_whisper itself treated the decode as a failure (repetition or
+    means Whisper itself treated the decode as a failure (repetition or
     low-confidence, respectively) and had nothing better to fall back to.
     These must be the same thresholds passed to `transcribe_track`'s
     `compression_ratio_threshold`/`logprob_threshold`, since a segment's
@@ -158,7 +158,7 @@ def merge_tracks(
     character, a mix of unrelated non-Latin scripts, or a word mixing Latin
     with a non-Latin script — all catch
     wrong-language decodes that stay short/varied enough to read as
-    high-confidence to mlx_whisper itself.
+    high-confidence to Whisper itself.
 
     Before anything else, every `hallucination_patterns` match (Whisper's
     stock silence phrases, e.g. "Thanks for watching!") is removed from the

@@ -41,8 +41,8 @@ def transcription_choices() -> list[str]:
 
 def transcription_model(config: dict) -> str:
     """Audio file transcription's Whisper repo: `whisper_model`, else the
-    model server's stt default. A cached repo in mlx-whisper's layout (no
-    longer supported) also gives the default, with a warning; config isn't
+    model server's stt default. A cached repo in the older MLX Whisper layout
+    (no preprocessor_config.json; no longer supported) also gives the default, with a warning; config isn't
     rewritten."""
     from snoozy_scribe.server import models as server_models
 
@@ -51,7 +51,7 @@ def transcription_model(config: dict) -> str:
     if not model:
         return default
     if server_models.engine_cant_load(model):
-        log.warning("whisper_model %s is in mlx-whisper's layout, which isn't supported; using %s", model, default)
+        log.warning("whisper_model %s is in the older MLX Whisper layout, which isn't supported; using %s", model, default)
         return default
     return model
 
@@ -82,8 +82,8 @@ def dictation_speech_choices() -> list[str]:
 
 
 def dictation_speech_unavailable(model: str) -> str | None:
-    """The notice when `model` isn't one of dictation_speech_choices() (an
-    mlx-whisper repo, say: it's rejected, never mapped, #204), else None."""
+    """The notice when `model` isn't one of dictation_speech_choices() (a repo
+    in the older MLX Whisper layout, say: it's rejected, never mapped, #204), else None."""
     if model in dictation_speech_choices():
         return None
     return f"Speech model {model} isn't available; pick one in Settings › Dictation."

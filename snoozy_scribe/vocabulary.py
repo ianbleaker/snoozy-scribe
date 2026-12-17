@@ -162,7 +162,7 @@ def merge_vocabularies(vocabs: list[dict]) -> dict:
 def build_combined_prompt(vocabs: list[dict], enrich_fields: set[str] | None) -> str:
     """Join each vocabulary's `build_initial_prompt` in list order.
 
-    mlx-whisper keeps only the *last* ~224 tokens of a long prompt, so the
+    Whisper keeps only the *last* ~224 tokens of a long prompt, so the
     vocabularies last in the list survive truncation.
     """
     parts = (build_initial_prompt(v, enrich_fields) for v in vocabs)

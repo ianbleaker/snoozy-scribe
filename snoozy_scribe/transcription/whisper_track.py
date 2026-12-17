@@ -72,11 +72,12 @@ def _redirect_whisper_progress(master: tqdm.tqdm):
         transcribe_module.tqdm = original_tqdm
 
 
-# Decode in float32, not mlx-audio's float16 default (#217): in float16 its
-# kernels round differently from mlx-whisper's, which sent twice as many hard
-# regions into high-temperature retries and flagged 64 lines where mlx-whisper
-# flagged 38 (analysis/mlx-audio-file-stt.md). In float32 it flagged 26, at
-# 0.90x mlx-whisper's wall time. _load_model casts; decoding passes fp16=False.
+# Decode in float32, not mlx-audio's float16 default (#217). On Chapter 3's
+# raw output, float32 left Whisper failing (retries exhausted, loops or
+# other-script text) in 26 of 417 VAD regions, against 30 in float16 and 39
+# with the earlier MLX Whisper package, and agreed with both on clean speech
+# to within ~1.5% of words, at about the earlier package's speed.
+# _load_model casts; decoding passes fp16=False.
 
 # The loaded model, keyed by its folder: one load per run, shared by its tracks.
 _MODEL: tuple[Path, Any] | None = None
@@ -84,7 +85,7 @@ _MODEL: tuple[Path, Any] | None = None
 
 def check_model_layout(model_repo: str, model_path: Path) -> None:
     """Raise TranscriptionError when `model_path` holds a Whisper checkpoint in
-    mlx-whisper's layout (no preprocessor_config.json), which mlx-audio can't
+    the older MLX Whisper layout (no preprocessor_config.json), which mlx-audio can't
     load; its own error ("Processor not found") isn't actionable."""
     try:
         config = json.loads((model_path / "config.json").read_text())
@@ -94,7 +95,7 @@ def check_model_layout(model_repo: str, model_path: Path) -> None:
         model_path / "preprocessor_config.json"
     ).exists():
         raise TranscriptionError(
-            f"{model_repo} is in mlx-whisper's layout, which isn't supported; pick a model in "
+            f"{model_repo} is in the older MLX Whisper layout, which isn't supported; pick a model in "
             "Settings › Transcription (e.g. mlx-community/whisper-large-v3-turbo-asr-fp16)."
         )
 
@@ -140,7 +141,7 @@ def transcribe_track(
 
     Issues one Whisper `generate()` call per VAD speech region (not one
     batched call for the whole track): Whisper's own `clip_timestamps`
-    handling (mlx-audio's port of mlx-whisper's `transcribe`) never resets
+    handling (mlx-audio's port of the original Whisper `transcribe`) never resets
     its internal `seek` pointer between clips, so a single batched call
     decodes straight through the silence between regions. A
     single-clip-per-call shape sidesteps that entirely.

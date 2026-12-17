@@ -18,12 +18,12 @@ REPETITION_MAX_PHRASE_WORDS = 6
 REPETITION_MIN_WORD_LENGTH_FOR_CHAR_COLLAPSE = 20
 REPETITION_MAX_CHAR_PERIOD = 4
 
-# A hallucination loop can also come out as several whole mlx_whisper
+# A hallucination loop can also come out as several whole Whisper
 # segments in a row with identical text, from one region's decode call
 # (e.g. eight separate "! I have." segments) — collapse_repetition() can't
 # see this since it only looks within one segment's own text. Unlike
 # REPETITION_MIN_REPEATS (6, tuned above normal speech's within-segment
-# repeat count), there's no legitimate reason for mlx_whisper to emit two
+# repeat count), there's no legitimate reason for Whisper to emit two
 # whole segments with verbatim-identical text back to back in one call, so
 # this threshold is much lower.
 SEGMENT_REPETITION_MIN_REPEATS = 2
@@ -88,7 +88,7 @@ def collapse_char_repetition(
 def collapse_duplicate_segments(
     segments: list[dict], min_repeats: int = SEGMENT_REPETITION_MIN_REPEATS
 ) -> list[dict]:
-    """Collapse immediately-adjacent mlx_whisper segments with identical text.
+    """Collapse immediately-adjacent Whisper segments with identical text.
 
     Unlike `_collapse_runs()` (used elsewhere for words/chars), this keeps
     the *run's* end time, not just its first segment's — `merge_tracks()`
@@ -96,7 +96,7 @@ def collapse_duplicate_segments(
     its first duplicate's (earlier, shorter) end would understate the run's
     true duration and could wrongly suppress a legitimate merge with
     whatever comes after. Comparison key is `normalize()`d text. Called
-    once per VAD region's `mlx_whisper.transcribe()` result, before that
+    once per VAD region's Whisper `generate()` result, before that
     result's segments are used for anything else (the rolling
     `initial_prompt` or the caller's segment list) — see `transcribe_track()`.
     """
