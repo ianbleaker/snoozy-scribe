@@ -312,6 +312,15 @@ def add(repo: str, want_kind: str | None = None, whisper: bool = False) -> tuple
         found, size, mlx = inspect_remote(repo)
     except CheckError as e:
         return None, str(e)
+    return accept(repo, found, size, mlx, want_kind, whisper)
+
+
+def accept(
+    repo: str, found: Kind, size: int | None, mlx: bool, want_kind: str | None = None, whisper: bool = False
+) -> tuple[Entry | None, str | None]:
+    """`add`'s second half, on `inspect_remote`'s result: refuse, or
+    remember the repo. Writes the state file: Settings calls it on the main
+    thread."""
     problem = mismatch(found, want_kind, whisper)
     if problem is not None:
         return None, problem

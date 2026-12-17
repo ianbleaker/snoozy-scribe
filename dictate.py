@@ -641,11 +641,15 @@ class DictateApp(rumps.App):
                     DictationSection(
                         self._bindings, status, show_section=lambda name: self._settings_window.show(name)
                     ),
-                    TranscriptionSection(status, open_transcribe=self._open_transcribe_window),
+                    TranscriptionSection(
+                        status,
+                        open_transcribe=self._open_transcribe_window,
+                        show_section=lambda name: self._settings_window.show(name),
+                    ),
                     VocabularySection(),
                     ChatSection(self._server, status, show_section=lambda name: self._settings_window.show(name)),
                     ModelsSection(self._server, status),
-                    SharingSection(self._server, status),
+                    SharingSection(self._server, status, show_section=lambda name: self._settings_window.show(name)),
                 ],
                 appearance=self._appearance,
             )

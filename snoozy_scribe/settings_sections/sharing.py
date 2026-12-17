@@ -18,12 +18,13 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Callable
 from urllib.parse import urlsplit
 
 import AppKit
 from PyObjCTools.AppHelper import callAfter
 
-from snoozy_scribe import cocoa_ui
+from snoozy_scribe import cocoa_ui, model_library
 from snoozy_scribe.server import models, stats
 from snoozy_scribe.server.controller import ServerController
 from snoozy_scribe.settings_sections.controls import ListField, NumberField, advanced_area
@@ -35,6 +36,7 @@ from snoozy_scribe.settings_sections.model_picker import (
 log = logging.getLogger(__name__)
 
 ROLE_LABELS = {"chat": "Chat", "stt": "Speech to text", "tts": "Text to speech"}
+ROLE_KINDS = {"chat": model_library.TEXT, "stt": model_library.SPEECH, "tts": model_library.VOICE}
 
 
 ACCESS_OFF = "off"
@@ -71,8 +73,11 @@ class SharingSection:
     title = "Sharing"
     symbol = "antenna.radiowaves.left.and.right"
 
-    def __init__(self, server: ServerController, status: ModelStatus) -> None:
+    def __init__(
+        self, server: ServerController, status: ModelStatus, show_section: Callable[[str], None] | None = None
+    ) -> None:
         self._server = server
+        self._show_section = show_section
         self._status = status
         self._downloader = status.downloader
         self._targets: list = []
@@ -89,18 +94,6 @@ class SharingSection:
         def pick(repo):
             self._assign(role, repo)
 
-        def other(repo):
-            old = models.assigned(role)
-
-            def change(saved):
-                models.add_to_choices(saved, role, repo)
-                assigned = saved.get("models") if isinstance(saved.get("models"), dict) else {}
-                assigned[role] = repo
-                saved["models"] = assigned
-
-            models.update_server_state(change)
-            self._reassigned(role, old)
-
         return ModelPickerRow(
             ROLE_LABELS[role],
             self._status,
@@ -111,7 +104,8 @@ class SharingSection:
             has_override=lambda: self._has_override(role),
             on_pick=pick,
             on_reset=lambda: self._reset(role),
-            on_other=other,
+            kind=ROLE_KINDS[role],
+            reveal_models=lambda: self._show_section and self._show_section("Models"),
             allow_none=True,
             switch=(lambda: models.endpoint_enabled(role), lambda on: self._endpoint_changed(role, on)),
         )

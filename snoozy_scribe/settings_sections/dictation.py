@@ -14,7 +14,7 @@ from collections.abc import Callable
 
 import AppKit
 
-from snoozy_scribe import cocoa_ui, settings_store
+from snoozy_scribe import cocoa_ui, model_library, settings_store
 from snoozy_scribe import models as local_models
 from snoozy_scribe.config import per_language, setting
 from snoozy_scribe.dictation.cleanup import open_prompt_override
@@ -26,7 +26,6 @@ from snoozy_scribe.dictation.hotkey_bindings import (
 from snoozy_scribe.dictation.hotkeys import display_binding
 from snoozy_scribe.dictation.vocab_state import get_selected_vocabularies, set_vocabulary_selected
 from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
-from snoozy_scribe.server import models as server_models
 from snoozy_scribe.server.models import NEVER
 from snoozy_scribe.settings_sections.library import IDLE_CHOICES
 from snoozy_scribe.settings_sections.controls import (
@@ -153,7 +152,7 @@ class DictationSection:
             help="Terms from the ticked vocabularies correct what Whisper hears. Edit them in Vocabulary.",
         )
 
-    def _model_row(self, label: str, key: str, choices, default, on_other=None) -> ModelPickerRow:
+    def _model_row(self, label: str, key: str, choices, default, kind: str) -> ModelPickerRow:
         row = ModelPickerRow(
             label,
             self._status,
@@ -164,19 +163,15 @@ class DictationSection:
             has_override=lambda: _has_override(key),
             on_pick=lambda repo: settings_store.set_override(key, repo, SECTION),
             on_reset=lambda: settings_store.set_override(key, None, SECTION),
-            on_other=on_other,
+            kind=kind,
+            reveal_models=lambda: self._show_section and self._show_section("Models"),
         )
         self._pickers.append(row)
         return row
 
     def _models_group(self):
-        def other(repo):
-            # One list with Sharing's speech-to-text, so dictation can use it.
-            server_models.add_choice("stt", repo)
-            settings_store.set_override("whisper_model", repo, SECTION)
-
         row = self._model_row(
-            "Model", "whisper_model", local_models.dictation_speech_choices, _whisper_default, on_other=other
+            "Model", "whisper_model", local_models.dictation_speech_choices, _whisper_default, model_library.SPEECH
         )
         return cocoa_ui.group(
             [row.view],
@@ -193,7 +188,9 @@ class DictationSection:
             t,
         )
         edit = cocoa_ui.button("Edit Prompt…", lambda _s: open_prompt_override("dictation-cleanup.md"), t)
-        row = self._model_row("Cleanup model", "cleanup_model", lambda: [DEFAULT_CLEANUP_MODEL], _cleanup_default)
+        row = self._model_row(
+            "Cleanup model", "cleanup_model", lambda: [DEFAULT_CLEANUP_MODEL], _cleanup_default, model_library.TEXT
+        )
         return cocoa_ui.group(
             [cocoa_ui.row("Clean up punctuation and self-corrections", self._cleanup), row.view,
              cocoa_ui.row(self._context, edit)],

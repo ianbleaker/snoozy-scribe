@@ -8,9 +8,11 @@ callAfter, then every listener refreshes.
 
 `ModelPickerRow` is one model choice: a popup of repos, the download state,
 Download/Cancel and "Reset to default". Each picker is parameterised by
-callbacks, so the server roles, the dictation and transcription Whisper
-models and both cleanup models share one implementation. Main thread only,
-except where noted.
+callbacks and the kind of model it needs, so the server roles, the
+dictation and transcription Whisper models and both cleanup models share
+one implementation. Its menu ends with "Add <kind> model…", which checks a
+repo on the Hub (model_library) and refuses one of the wrong kind, and
+"Manage in Models…". Main thread only, except where noted.
 """
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ from collections.abc import Callable
 import AppKit
 from PyObjCTools.AppHelper import callAfter
 
-from snoozy_scribe import cocoa_ui
+from snoozy_scribe import cocoa_ui, model_library
 from snoozy_scribe import models as local_models
 from snoozy_scribe.listeners import Listeners
 from snoozy_scribe.server import models
@@ -32,7 +34,8 @@ from snoozy_scribe.sysutil import format_gb
 log = logging.getLogger(__name__)
 
 NONE_ITEM = "__none__"
-OTHER_ITEM = "__other__"
+ADD_ITEM = "__add__"
+MANAGE_ITEM = "__manage__"
 POPUP_WIDTH = 280
 
 
@@ -184,8 +187,9 @@ class ModelPickerRow:
     when `allow_none` and the user chose None), `default()` the repo Reset
     returns to, `has_override()` whether Reset has anything to undo,
     `on_pick(repo | None)` saves a choice and `on_reset()` clears it.
-    `on_other(repo)` saves a checked "Other repo id…" entry; it defaults to
-    `on_pick`.
+    `kind` is the model_library kind the picker needs (Whisper only with
+    `whisper`): "Add <kind> model…" adds a repo of that kind to the library
+    and picks it. `reveal_models()` shows Settings › Models.
     """
 
     def __init__(
@@ -200,7 +204,9 @@ class ModelPickerRow:
         has_override: Callable[[], bool],
         on_pick: Callable[[str | None], None],
         on_reset: Callable[[], None],
-        on_other: Callable[[str], None] | None = None,
+        kind: str,
+        whisper: bool = False,
+        reveal_models: Callable[[], None] | None = None,
         allow_none: bool = False,
         none_text: str = "No model: requests for this role are refused.",
         switch: tuple[Callable[[], bool], Callable[[bool], None]] | None = None,
@@ -213,7 +219,9 @@ class ModelPickerRow:
         self._has_override = has_override
         self._on_pick = on_pick
         self._on_reset = on_reset
-        self._on_other = on_other or on_pick
+        self._kind = kind
+        self._whisper = whisper
+        self._reveal_models = reveal_models
         self._allow_none = allow_none
         self._none_text = none_text
         self._error_repo: str | None = None
@@ -292,8 +300,11 @@ class ModelPickerRow:
         if self._allow_none:
             none_item = menu.addItemWithTitle_action_keyEquivalent_("None", None, "")
             none_item.setRepresentedObject_(NONE_ITEM)
-        other = menu.addItemWithTitle_action_keyEquivalent_("Other repo id…", None, "")
-        other.setRepresentedObject_(OTHER_ITEM)
+        add = menu.addItemWithTitle_action_keyEquivalent_(f"Add {self._kind_label()} model…", None, "")
+        add.setRepresentedObject_(ADD_ITEM)
+        if self._reveal_models is not None:
+            manage = menu.addItemWithTitle_action_keyEquivalent_("Manage in Models…", None, "")
+            manage.setRepresentedObject_(MANAGE_ITEM)
         if current:
             popup.selectItemAtIndex_(choices.index(current))
         elif self._allow_none:
@@ -340,9 +351,12 @@ class ModelPickerRow:
     def _picked(self) -> None:
         set_warning(self.warning, self.warning_text, None)
         choice = self.popup.selectedItem().representedObject()
-        if choice == OTHER_ITEM:
+        if choice == ADD_ITEM:
             self.refresh()  # put the selection back until the id checks out
             self._ask_repo()
+        elif choice == MANAGE_ITEM:
+            self.refresh()
+            self._reveal_models()
         elif choice == NONE_ITEM:
             if self._current() is not None:
                 self._on_pick(None)
@@ -350,43 +364,46 @@ class ModelPickerRow:
             self._on_pick(choice)
         self.refresh()
 
+    def _kind_label(self) -> str:
+        return "Whisper" if self._whisper else model_library.KIND_LABELS[self._kind]
+
     def _ask_repo(self) -> None:
+        role = {model_library.SPEECH: "stt", model_library.TEXT: "chat", model_library.VOICE: "tts"}[self._kind]
+        example = models.default_model(role)
         repo = cocoa_ui.text_entry_alert(
-            f"Other model for {self.label}",
-            "A Hugging Face repo id, such as mlx-community/whisper-large-v3-turbo.",
+            f"Add {self._kind_label()} model",
+            f"A Hugging Face repo id, such as {example}.",
             placeholder="owner/name",
             ok_title="Add",
             width=320,
         )
-        if repo is None:
+        if not repo or not repo.strip():
             return
+        repo = repo.strip()
         self.state.setStringValue_(f"Checking {repo}…")
         threading.Thread(target=self._check_repo, args=(repo,), name="models-check", daemon=True).start()
 
     def _check_repo(self, repo: str) -> None:
-        from huggingface_hub import HfApi
-        from huggingface_hub.errors import GatedRepoError, RepositoryNotFoundError
-
-        error = None
+        """Worker: the Hub lookup only; the state is written on the main thread."""
         try:
-            HfApi().model_info(repo)
-        except GatedRepoError:
-            error = f"{repo} is gated; accept its terms on huggingface.co and log in with hf auth login."
-        except RepositoryNotFoundError:
-            error = f"Not found: {repo}"
-        except Exception as e:
-            log.info("models: couldn't check %s: %s", repo, e)
-            error = "Couldn't reach Hugging Face; check the connection."
-        callAfter(self._repo_checked, repo, error)
+            found, error = model_library.inspect_remote(repo), None
+        except model_library.CheckError as e:
+            found, error = None, str(e)
+        callAfter(self._repo_checked, repo, found, error)
 
-    def _repo_checked(self, repo: str, error: str | None) -> None:
-        if error:
+    def _repo_checked(self, repo: str, found, error: str | None) -> None:
+        entry = None
+        if error is None:
+            entry, error = model_library.accept(repo, *found, want_kind=self._kind, whisper=self._whisper)
+        if entry is None:
             set_warning(self.warning, self.warning_text, error)
             self.refresh()
             return
-        self._on_other(repo)
+        self._on_pick(repo)
         self.status.rescan()
         self.refresh()
+        # The "not an MLX conversion" warning stays until the next change.
+        set_warning(self.warning, self.warning_text, error)
 
     def _download(self) -> None:
         repo = self._current()

@@ -18,11 +18,10 @@ import AppKit
 import Foundation
 import objc
 
-from snoozy_scribe import cocoa_ui, paths, settings_store
+from snoozy_scribe import cocoa_ui, model_library, paths, settings_store
 from snoozy_scribe import models as local_models
 from snoozy_scribe.config import ConfigError, setting, transcription_settings
 from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
-from snoozy_scribe.server import models as server_models
 from snoozy_scribe.settings_sections.controls import ON, VocabularyChecklist, set_on
 from snoozy_scribe.settings_sections.model_picker import ModelPickerRow, ModelStatus, set_warning, warning_line
 from snoozy_scribe.settings_sections.transcription_advanced import TranscriptionAdvanced
@@ -81,8 +80,14 @@ class TranscriptionSection:
     title = "Transcription"
     symbol = "waveform"
 
-    def __init__(self, status: ModelStatus, open_transcribe: Callable[[], None]) -> None:
+    def __init__(
+        self,
+        status: ModelStatus,
+        open_transcribe: Callable[[], None],
+        show_section: Callable[[str], None] | None = None,
+    ) -> None:
         self._status = status
+        self._show_section = show_section
         # Shown by the Settings window as a floating glass button over the section.
         self.floating_action = ("Transcribe audio…", open_transcribe)
         self._targets: list = []
@@ -105,11 +110,6 @@ class TranscriptionSection:
     def _speech_group(self):
         t = self._targets
 
-        def other(repo):
-            # One list with Sharing's speech-to-text (and Dictation's).
-            server_models.add_choice("stt", repo)
-            settings_store.set_override("whisper_model", repo)
-
         whisper = ModelPickerRow(
             "Whisper model",
             self._status,
@@ -120,7 +120,9 @@ class TranscriptionSection:
             has_override=lambda: _has_override("whisper_model"),
             on_pick=lambda repo: settings_store.set_override("whisper_model", repo),
             on_reset=lambda: settings_store.set_override("whisper_model", None),
-            on_other=other,
+            kind=model_library.SPEECH,
+            whisper=True,
+            reveal_models=self._reveal_models,
         )
         self._pickers.append(whisper)
         self._language = cocoa_ui.popup([], lambda _s: self._language_picked(), t, 200)
@@ -131,6 +133,10 @@ class TranscriptionSection:
             "Same list as Sharing's speech-to-text models (Whisper only). "
             "Detecting the language per track can guess wrong on a short first phrase.",
         )
+
+    def _reveal_models(self) -> None:
+        if self._show_section is not None:
+            self._show_section("Models")
 
     @staticmethod
     def _whisper_default() -> str:
@@ -243,6 +249,8 @@ class TranscriptionSection:
             has_override=lambda: _has_override("model", CLEANUP),
             on_pick=lambda repo: settings_store.set_override("model", repo, CLEANUP),
             on_reset=lambda: settings_store.set_override("model", None, CLEANUP),
+            kind=model_library.TEXT,
+            reveal_models=self._reveal_models,
         )
         self._pickers.append(model)
         return cocoa_ui.group(
