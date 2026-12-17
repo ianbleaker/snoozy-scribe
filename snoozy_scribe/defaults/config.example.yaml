@@ -331,8 +331,8 @@ notifications:
 
 # Model server: a local OpenAI-compatible API other apps on this Mac call for
 # chat, speech-to-text and text-to-speech (see docs/model-server.md). Off until
-# you turn it on with Access in Settings › Model Server. Every key below is set
-# in Settings › Model Server (port, LAN port and allowed origins under
+# you turn it on with Access in Settings › Sharing. Every key below is set
+# in Settings › Sharing (port, LAN port and allowed origins under
 # Advanced); those choices are saved in data/dictation-state.json and override
 # these. Listens on this Mac only unless lan_access is on. Dictation and audio
 # file transcription don't use it.
@@ -341,7 +341,7 @@ server:
   # Let other devices on the network reach the server, over HTTPS on
   # lan_port with a self-signed certificate, advertised over Bonjour as
   # _snoozy-scribe._tcp. Every request then needs the API key shown in
-  # Settings › Model Server (also api_key in server.json), this Mac's own
+  # Settings › Sharing (also api_key in server.json), this Mac's own
   # apps included. Access in Settings overrides this.
   lan_access: false
   # The HTTPS port other devices use (default: port + 1). This Mac's apps
@@ -355,7 +355,7 @@ server:
   # allowed_origins:
   #   - http://localhost:3000
   # Turn individual endpoints off; they answer 403 and their models never
-  # load. All on by default. Settings › Model Server overrides these.
+  # load. All on by default. Settings › Sharing overrides these.
   # endpoints:
   #   chat: true
   #   stt: true
@@ -371,19 +371,19 @@ server:
   # Per-role idle time, overriding idle_minutes for that role's model:
   # minutes, or never to keep it loaded until you unload it or turn the
   # server off. When some roles time out and others don't, the server
-  # restarts and briefly reloads the ones that stay. Settings › Model Server
+  # restarts and briefly reloads the ones that stay. Settings › Models
   # › Memory overrides these.
   # role_idle_minutes: {chat: never, stt: 60}
   # The server's models live in the top-level model_cache_dir, like every
   # other model. server.model_cache_dir is still read when that is unset.
-  # Download models in Settings… › Model Server; the server never downloads one
+  # Download models in Settings… › Models; the server never downloads one
   # by itself.
   # The server refuses to load models adding up to more than 75% of this
   # Mac's memory. true loads them anyway. "Allow loading anyway" in
-  # Settings › Model Server overrides this.
+  # Settings › Models overrides this.
   allow_over_memory: false
   # Which model serves each role clients ask for. Unset uses the default
-  # shown. Choices in Settings › Model Server override these.
+  # shown. Choices in Settings › Sharing override these.
   # models:
   #   # mlx-community/gemma-4-12B-it-4bit on Macs with less than 32 GB.
   #   chat: mlx-community/gemma-4-26b-a4b-it-4bit
@@ -395,7 +395,7 @@ server:
   # top_k: each model's own generation_config.json values, with these
   # per-model overrides on top (field by field). A client that sends any of
   # the three keeps exactly what it sent. Keyed by repo id or local path.
-  # Settings › Model Server › Sampling overrides these, per model.
+  # Settings › Chat › Sampling overrides these, per model.
   # sampling_overrides:
   #   org/some-chat-model:
   #     temperature: 0.7   # 0 to 2

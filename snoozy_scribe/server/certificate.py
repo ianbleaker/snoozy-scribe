@@ -2,7 +2,7 @@
 
 Other devices trust the leaf by pinning its public key (`pin()`, in curl's
 `sha256//<base64>` form) or by installing the CA (`ca_pem()`, Settings ›
-Model Server › Export Certificate…). Both keys are created once and kept, so
+Sharing › Export Certificate…). Both keys are created once and kept, so
 the pin and an installed CA survive the leaf being reissued when this Mac's
 names or address change or it nears expiry.
 

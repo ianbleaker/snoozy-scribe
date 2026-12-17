@@ -1,4 +1,4 @@
-"""The model server's lifecycle, driven by Settings › Model Server.
+"""The model server's lifecycle, driven by Settings › Sharing.
 
 Owns the engine pool from app launch to quit (#196: Scribe's own cleanup
 engine runs in it whatever the Access setting) and the Gateway, which serves

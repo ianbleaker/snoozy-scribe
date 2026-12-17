@@ -424,7 +424,7 @@ def report(records: list[dict], period: str = "session", client=None, role=None,
     }
 
 
-# --- Settings › Model Server › Status ------------------------------------------
+# --- Settings › Sharing › Status -----------------------------------------------
 
 DASH = "—"
 

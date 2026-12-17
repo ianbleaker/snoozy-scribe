@@ -27,7 +27,7 @@ DISK_MARGIN = 1.10
 
 
 def transcription_choices() -> list[str]:
-    """The Whisper models audio file transcription can use: Model Server's
+    """The Whisper models audio file transcription can use: Sharing's
     speech-to-text list (its default, cached engine-loadable repos, the
     user's added ids) minus non-Whisper repos, whose output lacks the
     avg_logprob/compression_ratio the file pipeline filters on. The default
@@ -74,7 +74,7 @@ def dictation_models(config: dict) -> tuple[str, str | None]:
 
 
 def dictation_speech_choices() -> list[str]:
-    """The speech models dictation can use: Model Server's speech-to-text
+    """The speech models dictation can use: Sharing's speech-to-text
     list (its default, cached engine-loadable repos, the user's added ids)."""
     from snoozy_scribe.server import models as server_models
 

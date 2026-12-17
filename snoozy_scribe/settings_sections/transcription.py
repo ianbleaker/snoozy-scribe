@@ -106,7 +106,7 @@ class TranscriptionSection:
         t = self._targets
 
         def other(repo):
-            # One list with Model Server's speech-to-text (and Dictation's).
+            # One list with Sharing's speech-to-text (and Dictation's).
             server_models.add_choice("stt", repo)
             settings_store.set_override("whisper_model", repo)
 
@@ -128,7 +128,7 @@ class TranscriptionSection:
             [whisper.view, cocoa_ui.row("Language", self._language)],
             heading="Speech",
             help="Used by Transcribe Audio… and transcribe.py; Dictation picks its own model. "
-            "Same list as Model Server's speech-to-text models (Whisper only). "
+            "Same list as Sharing's speech-to-text models (Whisper only). "
             "Detecting the language per track can guess wrong on a short first phrase.",
         )
 

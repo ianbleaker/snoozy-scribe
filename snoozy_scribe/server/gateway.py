@@ -80,7 +80,7 @@ DROP_REQUEST_HEADERS = {
 }  # fmt: skip
 KEY_MESSAGE = (
     "This server needs an API key: send `Authorization: Bearer <key>`. The key is in "
-    "Settings › Model Server, or `api_key` in server.json on the Mac running Scribe."
+    "Settings › Sharing, or `api_key` in server.json on the Mac running Scribe."
 )
 # Hostnames the plain-HTTP loopback listener answers to; any other Host is a
 # DNS-rebinding page (an attacker's name resolving to 127.0.0.1).

@@ -250,7 +250,7 @@ def allow_over_memory() -> bool:
     return server_choice("allow_over_memory", bool, False, config_coerce=_is_true)
 
 
-# Endpoints Settings › Model Server can turn off, with their labels.
+# Endpoints Settings › Sharing can turn off, with their labels.
 ENDPOINTS = {
     "chat": "Chat",
     "stt": "Speech to text",
@@ -275,7 +275,7 @@ def set_endpoint_enabled(name: str, on: bool) -> None:
 
 
 def endpoint_disabled_message(name: str) -> str:
-    return f"The {ENDPOINTS[name]} endpoint is turned off in Settings › Model Server."
+    return f"The {ENDPOINTS[name]} endpoint is turned off in Settings › Sharing."
 
 
 def lan_access() -> bool:
@@ -319,7 +319,7 @@ def add_to_choices(saved: dict, role: str, repo: str) -> None:
 
 
 def add_choice(role: str, repo: str) -> None:
-    """Add `repo` to `role`'s choices, as Model Server's "Other repo id…" does."""
+    """Add `repo` to `role`'s choices, as Sharing's "Other repo id…" does."""
     update_server_state(lambda saved: add_to_choices(saved, role, repo))
 
 

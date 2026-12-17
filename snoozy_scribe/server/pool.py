@@ -245,7 +245,7 @@ class MemoryNever(PoolError):
         else:
             text = f"{model} needs {format_gb(need)}, more than {share}."
         super().__init__(
-            f"{text} Use a smaller model, stop keeping a model loaded in Settings › Model Server, "
+            f"{text} Use a smaller model, stop keeping a model loaded in Settings › Models, "
             "or set server.allow_over_memory: true in config.yaml."
         )
         self.holders = holders

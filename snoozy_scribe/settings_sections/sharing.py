@@ -1,4 +1,4 @@
-"""Settings › Model Server: who can reach the server and which model
+"""Settings › Sharing: who can reach the server and which model
 serves each role. Running engines and memory are in Models.
 
 Access is one choice of three (Closed to other apps / This Mac only / This
@@ -67,9 +67,9 @@ def validate_origins(values: list[str]) -> str | None:
     return None
 
 
-class ModelServerSection:
-    title = "Model Server"
-    symbol = "server.rack"
+class SharingSection:
+    title = "Sharing"
+    symbol = "antenna.radiowaves.left.and.right"
 
     def __init__(self, server: ServerController, status: ModelStatus) -> None:
         self._server = server

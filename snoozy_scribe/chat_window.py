@@ -32,7 +32,7 @@ TURN_SPACING = 16
 BUBBLE_PADDING = 12
 BUBBLE_RADIUS = 12
 SYSTEM_PROMPT_HEIGHT = 64
-SERVER_OFF = "The model server is off. Turn it on in Settings › Model Server."
+SERVER_OFF = "The model server is off. Turn it on in Settings › Sharing."
 UNREACHABLE = "Couldn't reach the model server."
 MODEL_TOOLTIP = "Another model loads beside the chat role's, if memory allows."
 # Within this many points of the bottom counts as "following" the reply.
@@ -128,7 +128,7 @@ class _AssistantTurn:
 
 
 class ChatWindow:
-    """The Chat window. `on_open_settings()` opens Settings › Model Server."""
+    """The Chat window. `on_open_settings()` opens Settings › Sharing."""
 
     def __init__(self, on_open_settings: Callable[[], None]) -> None:
         self._on_open_settings = on_open_settings

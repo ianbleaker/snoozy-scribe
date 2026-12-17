@@ -609,7 +609,7 @@ class DictateApp(rumps.App):
         if self._chat_window is None:
             from snoozy_scribe.chat_window import ChatWindow
 
-            self._chat_window = ChatWindow(on_open_settings=lambda: self._open_settings_window("Model Server"))
+            self._chat_window = ChatWindow(on_open_settings=lambda: self._open_settings_window("Sharing"))
         self._chat_window.show()
 
     def _open_settings_window(self, section: str | None = None, anchor: str | None = None) -> None:
@@ -621,7 +621,7 @@ class DictateApp(rumps.App):
             from snoozy_scribe.settings_sections.general import GeneralSection
             from snoozy_scribe.settings_sections.library import ModelsSection
             from snoozy_scribe.settings_sections.model_picker import ModelStatus
-            from snoozy_scribe.settings_sections.model_server import ModelServerSection
+            from snoozy_scribe.settings_sections.sharing import SharingSection
             from snoozy_scribe.settings_sections.permissions import PermissionsSection
             from snoozy_scribe.settings_sections.transcription import TranscriptionSection
             from snoozy_scribe.settings_sections.vocabulary import VocabularySection
@@ -644,8 +644,8 @@ class DictateApp(rumps.App):
                     TranscriptionSection(status, open_transcribe=self._open_transcribe_window),
                     VocabularySection(),
                     ChatSection(self._server, status, show_section=lambda name: self._settings_window.show(name)),
-                    ModelServerSection(self._server, status),
                     ModelsSection(self._server, status),
+                    SharingSection(self._server, status),
                 ],
                 appearance=self._appearance,
             )

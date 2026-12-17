@@ -76,7 +76,7 @@ def _base_dictation() -> dict:
 
 def _whisper_default() -> str:
     """Dictation's speech model with no override: config.yaml's
-    dictation.whisper_model, else Model Server's speech-to-text default."""
+    dictation.whisper_model, else Sharing's speech-to-text default."""
     return local_models.dictation_models(settings_store.base_config())[0]
 
 
@@ -171,7 +171,7 @@ class DictationSection:
 
     def _models_group(self):
         def other(repo):
-            # One list with Model Server's speech-to-text, so dictation can use it.
+            # One list with Sharing's speech-to-text, so dictation can use it.
             server_models.add_choice("stt", repo)
             settings_store.set_override("whisper_model", repo, SECTION)
 
@@ -181,7 +181,7 @@ class DictationSection:
         return cocoa_ui.group(
             [row.view],
             heading="Speech model",
-            help="Separate from Transcription's model. Same list as Model Server's speech-to-text models.",
+            help="Separate from Transcription's model. Same list as Sharing's speech-to-text models.",
         )
 
     def _cleanup_group(self):
