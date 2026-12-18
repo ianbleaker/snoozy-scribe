@@ -134,9 +134,11 @@ def _write(items: list[dict]) -> None:
 
 def entries(cached: Iterable[str] | Mapping[str, Kind] | None = None) -> list[Entry]:
     """Every cached repo with its kind, then the added repos that aren't
-    cached. `cached` is the cached repo ids when the caller has them, or a
-    Settings scan's {repo: kind} (classified on its worker, so a refresh
-    reads no files); None scans the cache."""
+    cached, then the repos a feature uses that are neither (wanted_models,
+    #199), so a used model is listed even before it is downloaded or after
+    it is deleted. `cached` is the cached repo ids when the caller has them,
+    or a Settings scan's {repo: kind} (classified on its worker, so a
+    refresh reads no files); None scans the cache."""
     if cached is None:
         from snoozy_scribe.server.models import cached_repos
 
@@ -156,7 +158,41 @@ def entries(cached: Iterable[str] | Mapping[str, Kind] | None = None) -> list[En
             result.append(Entry(repo, kind.kind, kind.whisper, kind.vision, mlx, kind.refused, True))
     listed = set(cached)
     result += [_from_item(item) for repo, item in stored.items() if repo not in listed]
+    listed |= set(stored)
+    result += [Entry(repo, kind, whisper) for repo, kind, whisper in wanted_models() if repo not in listed]
     return result
+
+
+def wanted_models() -> list[tuple[str, str, bool]]:
+    """(repo, kind, whisper) for each feature's effective model, whether its
+    default or the user's pick: dictation's speech and cleanup (when on)
+    models, transcription's Whisper, transcript cleanup's, the Chat window's
+    default and each enabled Sharing role's. One per repo, in that order; a
+    repo wanted both as a Whisper and as any speech model counts as Whisper."""
+    from snoozy_scribe import models as local_models
+    from snoozy_scribe import settings_store
+    from snoozy_scribe.server import models
+
+    config = settings_store.effective_config_or_empty()
+    speech, cleanup = local_models.dictation_models(config)
+    wanted = [
+        (speech, SPEECH, False),
+        (cleanup, TEXT, False),
+        (local_models.transcription_model(config), SPEECH, True),
+        (local_models.transcript_cleanup_model(config), TEXT, False),
+        (chat_default(), TEXT, False),
+    ]
+    wanted += [(models.assigned(role), ROLE_KINDS[role], False) for role in models.ROLES if models.endpoint_enabled(role)]
+    found: dict[str, tuple[str, str, bool]] = {}
+    for repo, kind, whisper in wanted:
+        if not repo:
+            continue
+        if repo in found:
+            first = found[repo]
+            found[repo] = (repo, first[1], first[2] or (whisper and first[1] == kind))
+        else:
+            found[repo] = (repo, kind, whisper)
+    return list(found.values())
 
 
 def _from_item(item: dict, cached: bool = False) -> Entry:

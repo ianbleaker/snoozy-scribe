@@ -116,7 +116,13 @@ def _fake_kinds(monkeypatch, kinds: dict):
     monkeypatch.setattr(model_library, "inspect_cached", lambda repo: kinds.get(repo, Kind(None, refused=UNKNOWN)))
 
 
-def test_choices_filter_by_kind(monkeypatch, state):
+@pytest.fixture
+def no_wanted(monkeypatch):
+    """No feature wants a model, so entries() lists only the cache and the added repos."""
+    monkeypatch.setattr(model_library, "wanted_models", lambda: [])
+
+
+def test_choices_filter_by_kind(monkeypatch, state, no_wanted):
     _fake_kinds(
         monkeypatch,
         {
@@ -142,7 +148,7 @@ def test_choices_filter_by_kind(monkeypatch, state):
     assert other[0].kind is None and other[0].cached
 
 
-def test_remember_and_forget(monkeypatch, state):
+def test_remember_and_forget(monkeypatch, state, no_wanted):
     _fake_kinds(monkeypatch, {})
     model_library.remember("org/a", "text", vision=True, mlx=False)
     model_library.remember("org/a", "text", vision=True, mlx=False)
@@ -320,7 +326,7 @@ def test_used_by(monkeypatch, server):
     assert model_library.used_by("org/other") == []
 
 
-def test_entries_use_a_scans_kinds_without_reading_files(monkeypatch, state):
+def test_entries_use_a_scans_kinds_without_reading_files(monkeypatch, state, no_wanted):
     def boom(repo):
         raise AssertionError("read the cache")
 
@@ -338,3 +344,57 @@ def test_models_in_use(monkeypatch, server):
     server(state={"models": {"chat": "org/llm", "stt": "org/server-stt", "tts": None}, "endpoints": {"stt": False}})
     chat_client.set_default_model("org/chat-window")
     assert model_library.models_in_use() == ["org/llm", "org/whisper", "org/chat-window"]
+
+
+# --- wanted_models (#199) -------------------------------------------------------
+
+
+def _no_sharing(monkeypatch):
+    from snoozy_scribe.server import models
+
+    monkeypatch.setattr(models, "endpoint_enabled", lambda role: False)
+
+
+def test_entries_list_every_features_default_uncached(monkeypatch, state):
+    from snoozy_scribe import settings_store
+    from snoozy_scribe.local_llm import DEFAULT_DICTATION_CLEANUP_MODEL, DEFAULT_TRANSCRIPT_CLEANUP_MODEL
+    from snoozy_scribe.server.models import default_model
+
+    _fake_kinds(monkeypatch, {})
+    _no_sharing(monkeypatch)
+    monkeypatch.setattr(settings_store, "effective_config_or_empty", lambda: {})
+    listed = model_library.entries([])
+    assert {e.repo for e in listed} == {
+        default_model("stt"),
+        DEFAULT_DICTATION_CLEANUP_MODEL,
+        DEFAULT_TRANSCRIPT_CLEANUP_MODEL,
+        model_library.chat_default(),
+    }
+    assert not any(e.cached for e in listed)
+    assert len(listed) == len({e.repo for e in listed})
+    stt = next(e for e in listed if e.repo == default_model("stt"))
+    assert stt.kind == "speech" and stt.whisper
+
+
+def test_wanted_repo_that_is_stored_is_listed_once(monkeypatch, state):
+    from snoozy_scribe import settings_store
+
+    _fake_kinds(monkeypatch, {})
+    _no_sharing(monkeypatch)
+    config = {"transcript_cleanup": {"model": "org/llm"}}
+    monkeypatch.setattr(settings_store, "effective_config_or_empty", lambda: config)
+    model_library.remember("org/llm", "text", vision=True)
+    entries = [e for e in model_library.entries([]) if e.repo == "org/llm"]
+    assert entries == [model_library.Entry("org/llm", "text", vision=True)]
+
+
+def test_wanted_models_include_enabled_sharing_roles(monkeypatch, state):
+    from snoozy_scribe import settings_store
+    from snoozy_scribe.server import models
+
+    _fake_kinds(monkeypatch, {})
+    monkeypatch.setattr(settings_store, "effective_config_or_empty", lambda: {})
+    monkeypatch.setattr(models, "endpoint_enabled", lambda role: role == "tts")
+    monkeypatch.setattr(models, "assigned", lambda role: f"org/{role}")
+    assert ("org/tts", "voice", False) in model_library.wanted_models()
+    assert not any(repo in ("org/chat", "org/stt") for repo, _, _ in model_library.wanted_models())
