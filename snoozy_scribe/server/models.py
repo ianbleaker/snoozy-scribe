@@ -273,7 +273,7 @@ def migrate_model_idle() -> None:
     are removed."""
     from snoozy_scribe import settings_store
     from snoozy_scribe.dictation.state import load_state
-    from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
+    from snoozy_scribe.local_llm import DEFAULT_DICTATION_CLEANUP_MODEL
     from snoozy_scribe.models import dictation_models
 
     if load_state().get(IDLE_MIGRATED_KEY) is True:
@@ -299,7 +299,7 @@ def migrate_model_idle() -> None:
     with_cleanup = {**config, "dictation": {**dictation, "cleanup": True}}
     speech, cleanup = dictation_models(with_cleanup)
     offer(speech, _old_dictation_idle(dictation.get("idle_minutes", OLD_DICTATION_IDLE)))
-    offer(cleanup or DEFAULT_CLEANUP_MODEL, _old_dictation_idle(dictation.get("cleanup_idle_minutes", OLD_DICTATION_IDLE)))
+    offer(cleanup or DEFAULT_DICTATION_CLEANUP_MODEL, _old_dictation_idle(dictation.get("cleanup_idle_minutes", OLD_DICTATION_IDLE)))
 
     def change(saved: dict) -> None:
         settings = saved.get(IDLE_KEY) if isinstance(saved.get(IDLE_KEY), dict) else {}

@@ -1,6 +1,6 @@
 """models.dictation_models: which speech and cleanup repos dictation loads."""
 
-from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
+from snoozy_scribe.local_llm import DEFAULT_DICTATION_CLEANUP_MODEL
 from snoozy_scribe.models import dictation_models, dictation_speech_notice
 from snoozy_scribe.server.models import default_model
 
@@ -16,7 +16,7 @@ def test_top_level_whisper_model_is_ignored():
 
 
 def test_defaults_when_unset():
-    assert dictation_models({}) == (default_model("stt"), DEFAULT_CLEANUP_MODEL)
+    assert dictation_models({}) == (default_model("stt"), DEFAULT_DICTATION_CLEANUP_MODEL)
 
 
 def test_cleanup_off_gives_none():
@@ -80,7 +80,7 @@ def test_dictation_models_fall_back_on_the_wrong_kind(monkeypatch, caplog):
         {"org/chat": {"model_type": "qwen3"}, "org/parakeet": {"model_type": "parakeet_tdt"}},
     )
     config = {"dictation": {"whisper_model": "org/chat", "cleanup_model": "org/parakeet"}}
-    assert dictation_models(config) == (default_model("stt"), DEFAULT_CLEANUP_MODEL)
+    assert dictation_models(config) == (default_model("stt"), DEFAULT_DICTATION_CLEANUP_MODEL)
     assert "dictation.whisper_model org/chat can't be used" in caplog.text
     # Any speech model is fine for dictation, Whisper or not.
     assert dictation_models({"dictation": {"whisper_model": "org/parakeet"}})[0] == "org/parakeet"

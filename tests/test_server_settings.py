@@ -178,7 +178,7 @@ def dictation_config(monkeypatch):
 
 def test_migration_keeps_the_strongest_value(server, dictation_config):
     from snoozy_scribe.dictation.state import load_state
-    from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
+    from snoozy_scribe.local_llm import DEFAULT_DICTATION_CLEANUP_MODEL
 
     server(
         state={
@@ -195,16 +195,16 @@ def test_migration_keeps_the_strongest_value(server, dictation_config):
     assert saved["model_idle"] == {"org/llm": "pinned", "org/whisper": 30, "org/voice": "never"}
     assert "role_idle_minutes" not in saved
     assert load_state()["model_idle_migrated"] is True
-    assert DEFAULT_CLEANUP_MODEL not in saved["model_idle"]
+    assert DEFAULT_DICTATION_CLEANUP_MODEL not in saved["model_idle"]
 
 
 def test_migration_counts_the_old_dictation_default(server, dictation_config):
-    from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
+    from snoozy_scribe.local_llm import DEFAULT_DICTATION_CLEANUP_MODEL
 
     server(state={"models": {"stt": "org/whisper"}})
     dictation_config["dictation"] = {"whisper_model": "org/whisper"}
     models.migrate_model_idle()
-    assert models.server_state()["model_idle"] == {"org/whisper": 15, DEFAULT_CLEANUP_MODEL: 15}
+    assert models.server_state()["model_idle"] == {"org/whisper": 15, DEFAULT_DICTATION_CLEANUP_MODEL: 15}
 
 
 def test_migration_removes_the_settings_overrides_and_runs_once(server, dictation_config):

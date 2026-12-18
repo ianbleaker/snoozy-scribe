@@ -361,7 +361,7 @@ def used_by(repo: str) -> list[str]:
     config and the saved choices."""
     from snoozy_scribe import models as local_models
     from snoozy_scribe import settings_store
-    from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
+    from snoozy_scribe.local_llm import DEFAULT_TRANSCRIPT_CLEANUP_MODEL
     from snoozy_scribe.server import models
 
     config = settings_store.effective_config_or_empty()
@@ -371,7 +371,7 @@ def used_by(repo: str) -> list[str]:
         labels.append("Dictation")
     if local_models.transcription_model(config) == repo:
         labels.append("Transcription")
-    if (cleanup.get("model") or DEFAULT_CLEANUP_MODEL) == repo:
+    if (cleanup.get("model") or DEFAULT_TRANSCRIPT_CLEANUP_MODEL) == repo:
         labels.append("Transcript cleanup")
     if chat_default() == repo:
         labels.append("Chat")

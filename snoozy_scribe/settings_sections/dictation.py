@@ -25,7 +25,7 @@ from snoozy_scribe.dictation.hotkey_bindings import (
 )
 from snoozy_scribe.dictation.hotkeys import display_binding
 from snoozy_scribe.dictation.vocab_state import get_selected_vocabularies, set_vocabulary_selected
-from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
+from snoozy_scribe.local_llm import DEFAULT_DICTATION_CLEANUP_MODEL
 from snoozy_scribe.server import models as server_models
 from snoozy_scribe.settings_sections.controls import (
     ListField,
@@ -186,7 +186,7 @@ class DictationSection:
         row = self._model_row(
             "Cleanup model",
             "cleanup_model",
-            lambda: model_library.choices(model_library.TEXT, DEFAULT_CLEANUP_MODEL, cached=self._status.cached_kinds()),
+            lambda: model_library.choices(model_library.TEXT, DEFAULT_DICTATION_CLEANUP_MODEL, cached=self._status.cached_kinds()),
             _cleanup_default,
             model_library.TEXT,
         )
