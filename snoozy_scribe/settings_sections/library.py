@@ -177,8 +177,7 @@ class ModelsSection:
         )
         for slot in self._engine_slots:
             cocoa_ui.set_row_hidden(slot["row"], True)
-        self._refresh_folder()
-        self._refresh_server()
+        # did_show(), which always follows build(), fills the folder and server state.
         return self._column
 
     def _loaded_group(self):
