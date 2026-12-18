@@ -32,6 +32,56 @@ def test_defaults_match_example(path, value):
         assert node[path[-1]] == value
 
 
+# Uncommented example values whose defaults live in code outside DEFAULTS.
+def _code_defaults():
+    from snoozy_scribe import paths
+    from snoozy_scribe.dictation.hotkey_bindings import HOTKEY_ROLES
+    from snoozy_scribe.server import models
+
+    return {
+        ("output_dir",): paths.DEFAULT_OUTPUT_DIR,
+        ("input_dir",): paths.DEFAULT_INPUT_DIR,
+        ("dictation", "hotkey"): HOTKEY_ROLES["hotkey"][2],
+        ("dictation", "toggle_hotkey"): HOTKEY_ROLES["toggle_hotkey"][2],
+        # hotkey_bindings.hotkey_dictation_enabled() and dictate.py's overlay read.
+        ("dictation", "hotkey_dictation"): True,
+        ("dictation", "overlay"): True,
+        # server.models.enabled(), lan_access(), allow_over_memory().
+        ("server", "enabled"): False,
+        ("server", "lan_access"): False,
+        ("server", "port"): models.DEFAULT_PORT,
+        ("server", "idle_minutes"): models.DEFAULT_IDLE_MINUTES,
+        ("server", "allow_over_memory"): False,
+    }
+
+
+# Sections whose keys are separate settings; any other value is one setting.
+_SECTIONS = ("dictation", "transcript_cleanup", "notifications", "server")
+
+
+def _example_leaves():
+    for key, value in yaml.safe_load(EXAMPLE.read_text()).items():
+        if key in _SECTIONS:
+            for inner, inner_value in value.items():
+                yield (key, inner), inner_value
+        else:
+            yield (key,), value
+
+
+@pytest.mark.parametrize("path,value", list(_example_leaves()), ids=lambda p: ".".join(p) if isinstance(p, tuple) else None)
+def test_example_matches_defaults(path, value):
+    """config.example.yaml is a reference: each uncommented value is its default."""
+    code = _code_defaults()
+    if path in code:
+        assert value == code[path]
+        return
+    node = DEFAULTS
+    for key in path:
+        assert isinstance(node, dict) and key in node, f"{'.'.join(path)} has no package default"
+        node = node[key]
+    assert value == node
+
+
 def test_setting_present_value_wins():
     assert setting({"timestamp_mode": "clock"}, "timestamp_mode") == "clock"
     assert setting({"dictation": {"history_size": 5}}, "history_size", "dictation") == 5

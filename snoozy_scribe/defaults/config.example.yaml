@@ -1,11 +1,14 @@
-# snoozy-scribe's optional defaults. Every option here is set in the app's
-# Settings window (rarely used ones under Advanced), and a choice made there
-# overrides this file, so there's no need to edit it. This file lives at
-# ~/Library/Application Support/snoozy-scribe/settings/config.yaml, was
-# created there on first run, and is never written by the app.
+# Reference for snoozy-scribe's config keys, with their defaults. This file
+# is not copied anywhere: set keys in the app's Settings window (rarely used
+# ones under Advanced), or add just the keys you want to change to
+# ~/Library/Application Support/snoozy-scribe/settings/config.yaml. That
+# file holds only what you've set; anything absent uses the default shown
+# here. Settings writes the same file, so a choice made there and a hand
+# edit are one and the same, and "Reset to default" removes the key. The
+# app rewrites the file without its comments.
 #
-# Relative paths in this file resolve against
-# ~/Library/Application Support/snoozy-scribe/, not the current directory.
+# Relative paths resolve against ~/Library/Application Support/snoozy-scribe/,
+# not the current directory.
 
 # Audio file transcription's Whisper model repo (Hugging Face; dictation
 # picks its own in Settings › Dictation). Unset, it's the model server's
@@ -29,9 +32,9 @@
 # becomes "alice42") to the name that should appear in the transcript.
 # Defaults to an empty map if omitted. Unmapped users appear under their raw
 # Discord name, with a warning at startup.
-speaker_map:
-  alice42: Alice
-  someplayer: Some Player
+# speaker_map:
+#   alice42: Alice
+#   someplayer: Some Player
 
 # Vocabularies transcribe.py applies: names are file stems in
 # ~/Library/Application Support/snoozy-scribe/settings/vocabulary/ (any *.md
@@ -54,7 +57,7 @@ speaker_map:
 # hallucinated non-English text throughout. Forcing a known language skips
 # that guess entirely. Optional — omit to auto-detect (Whisper's
 # default). Overridable per-run with `transcribe.py --language <code>`.
-language: en
+# language: en
 
 # Gzip compression ratio above which Whisper retries a region's decode
 # at a higher temperature, treating it as a repetition failure. A segment
