@@ -60,11 +60,13 @@ SCRIBE = 0
 CLIENT = 1
 
 # The pin owners (and load-notice roles) of Scribe's own models: dictation
-# cleanup (#196) and dictation speech-to-text (#204). Not client-facing
-# roles: never in models.ROLES.
+# cleanup (#196), dictation speech-to-text (#204) and the Chat window
+# (#235). Not client-facing roles: never in models.ROLES. Cleanup comes
+# first, so a respawn of a model it shares warms with its prompt prefix.
 SCRIBE_CLEANUP = "cleanup"
 SCRIBE_STT = "dictation-stt"
-SCRIBE_OWNERS = (SCRIBE_CLEANUP, SCRIBE_STT)
+SCRIBE_CHAT = "chat-window"
+SCRIBE_OWNERS = (SCRIBE_CLEANUP, SCRIBE_STT, SCRIBE_CHAT)
 
 
 class EngineView(NamedTuple):

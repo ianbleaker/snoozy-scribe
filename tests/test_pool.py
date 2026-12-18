@@ -8,7 +8,7 @@ import pytest
 from snoozy_scribe.server import models, pool as pool_module
 from snoozy_scribe.server.engine import Engine, EngineStartError
 from snoozy_scribe.server.pool import CLIENT, SCRIBE, MemoryBusy, MemoryNever, Pool, QueueFull
-from snoozy_scribe.server.pool import SCRIBE_CLEANUP as CLEANUP, SCRIBE_STT as STT
+from snoozy_scribe.server.pool import SCRIBE_CHAT as CHAT, SCRIBE_CLEANUP as CLEANUP, SCRIBE_STT as STT
 
 GB = 1024**3
 
@@ -283,6 +283,15 @@ def test_stop_all_but_scribe_leaves_only_scribe(pool):
     pool.stop_all_but_scribe()
     assert list(pool._engines) == ["a"]
     assert pool.pinned() == {}
+
+
+def test_stop_all_but_scribe_keeps_the_chat_window_model(pool):
+    keep(pool, CHAT, "a", 300.0)
+    pool.acquire("a", CHAT, SCRIBE).release()
+    pool.acquire("t", None, CLIENT).release()
+    pool.stop_all_but_scribe()
+    assert list(pool._engines) == ["a"]
+    assert pool.scribe_models() == {CHAT: "a"}
 
 
 def test_stop_all_but_scribe_drops_a_shared_role_pin(pool):
