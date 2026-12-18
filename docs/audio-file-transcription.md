@@ -88,7 +88,7 @@ Config keys:
 .venv/bin/python clean_transcript.py ~/Documents/snoozy-scribe/transcripts/<title>.md
 ```
 
-An optional second pass over a finished transcript, using the same local model as dictation cleanup (no network calls once it's downloaded). It runs the model in its own engine process, whether or not the app is running, and stops it when it finishes; with the app running, the model is loaded a second time while it works. For each line the model either drops it (content-free lines and false starts the speaker restarts) or lightly edits it: punctuation, capitalization, um/uh, stutters. It never rephrases. Per-line guards keep the original whenever a rewrite drifts or a long line would be dropped.
+An optional second pass over a finished transcript, using a local model (no network calls once it's downloaded). The default is `mlx-community/gemma-4-e4b-it-4bit`, the same model as dictation cleanup, so only one download is needed. It takes about a minute per 100 lines on an M1 Max. Smaller models such as Qwen3-4B are a little faster but left almost every filler in. Any text model can be picked in Settings › Transcription (Transcript cleanup). It runs the model in its own engine process, whether or not the app is running, and stops it when it finishes; with the app running, the model is loaded a second time while it works. For each line the model either drops it (content-free lines and false starts the speaker restarts) or lightly edits it: punctuation, capitalization, um/uh, stutters. It never rephrases. Per-line guards keep the original whenever a rewrite drifts or a long line would be dropped. A rewrite that only deletes fillers (um, uh, er, hmm, mm, ah) or a repeated word or short phrase ("let me let me") is always kept, so short lines like "Uh, yeah." become "Yeah.". Larger models sometimes shift their reply by a line, answering line N with line N+1's text; a reply that fails its own line but passes exactly one unmatched line within two of it is moved there. The summary line counts these as `realigned`.
 
 It writes two files next to the input, overwriting any from an earlier run:
 
@@ -99,7 +99,7 @@ A long transcript (about 2,000 lines) takes several minutes. `--config <path>` u
 
 Config keys, all optional, under `transcript_cleanup:` (all set in Settings › Transcription: `model` in Transcript cleanup, the rest under Advanced):
 
-- `model` — the instruct model (a Hugging Face repo id or a local folder). Defaults to dictation's default cleanup model.
+- `model` — the instruct model (a Hugging Face repo id or a local folder). Defaults to `mlx-community/gemma-4-e4b-it-4bit`. Older setups had `mlx-community/Qwen3-4B-Instruct-2507-4bit` written into `config.yaml`; that exact value there is read as unset, so they get the new default. Picking Qwen3-4B in Settings is still honoured, as is any value in a file passed with `--config`.
 - `chunk_lines` — lines per model call. Defaults to `30`.
 - `min_similarity` — a rewrite less similar than this to the original is discarded. Defaults to `0.8`.
 - `max_drop_words` — a line with more words than this is never dropped. Defaults to `6`. A line ending in `?` is never dropped either.
