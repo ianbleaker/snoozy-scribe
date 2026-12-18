@@ -241,8 +241,9 @@ class ChatStream:
         status = None
         outcome = None
         try:
+            url = f"{lease.base_url}/v1/chat/completions"
             with httpx.Client(transport=self._transport, timeout=httpx.Timeout(None, connect=10.0)) as client:
-                with client.stream("POST", f"{lease.base_url}/v1/chat/completions", json=engine_body(self._body)) as response:
+                with client.stream("POST", url, json=engine_body(self._body)) as response:
                     status = response.status_code
                     lease.load_done(status < 400)
                     with self._lock:
