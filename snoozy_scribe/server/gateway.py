@@ -162,23 +162,10 @@ def resolve_model(value: object, remote: bool) -> tuple[object, JSONResponse | N
     return repo, None
 
 
-# Paths whose requests get the model's sampling defaults (#172).
-SAMPLING_PATHS = {"chat/completions", "completions"}
 # Paths whose requests are recorded in the serving stats (#168).
 STATS_PATHS = {
     "chat/completions", "completions", "responses", "audio/transcriptions", "audio/translations", "audio/speech",
 }  # fmt: skip
-
-
-def apply_seed(path: str, payload: dict) -> bool:
-    """Give a chat request without a `seed` a random one. mlx_vlm samples with
-    a fixed seed 0 otherwise, so identical requests repeat word for word at
-    any temperature. A client that sends a seed keeps it. Returns whether
-    `payload` changed."""
-    if path.strip("/") not in SAMPLING_PATHS or "seed" in payload:
-        return False
-    payload["seed"] = secrets.randbelow(2**31)
-    return True
 
 
 class DurationTap:
@@ -211,21 +198,6 @@ def stats_model(requested: object) -> str | None:
     """A stats record's `model` when nothing was resolved: the requested
     value as a string, or None."""
     return None if requested is None else str(requested)
-
-
-def apply_sampling_defaults(path: str, payload: dict, defaults: dict) -> bool:
-    """Fill `defaults` into a chat request that sends no sampling of its own.
-
-    Only on SAMPLING_PATHS, and only when the body has none of
-    models.SAMPLING_FIELDS: a client that sets any of them chose its
-    sampling. Returns whether `payload` changed.
-    """
-    if path.strip("/") not in SAMPLING_PATHS or not defaults:
-        return False
-    if any(field in payload for field in models.SAMPLING_FIELDS):
-        return False
-    payload.update(defaults)
-    return True
 
 
 def load_role(endpoint: str | None, requested: object, resolved: object) -> str | None:
@@ -435,11 +407,11 @@ def create_app(
                     resolved = model
                     changed = model != payload.get("model")
                     payload["model"] = model
-                    if isinstance(model, str) and stats_path in SAMPLING_PATHS:
+                    if isinstance(model, str) and stats_path in models.SAMPLING_PATHS:
                         defaults = await asyncio.to_thread(models.effective_sampling, model)
-                        changed = apply_sampling_defaults(path, payload, defaults) or changed
-                    changed = apply_seed(path, payload) or changed
-                if isinstance(payload, dict) and stats_path in SAMPLING_PATHS and payload.get("stream") is True:
+                        changed = models.apply_sampling_defaults(path, payload, defaults) or changed
+                    changed = models.apply_seed(path, payload) or changed
+                if isinstance(payload, dict) and stats_path in models.SAMPLING_PATHS and payload.get("stream") is True:
                     # mlx_vlm sends usage on a stream only when asked; the
                     # gateway asks and hides the event from a client that didn't.
                     options = payload.get("stream_options")

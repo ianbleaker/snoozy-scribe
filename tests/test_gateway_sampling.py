@@ -8,7 +8,8 @@ from fastapi.testclient import TestClient
 
 from snoozy_scribe.server import gateway, models
 from conftest import FakePool
-from snoozy_scribe.server.gateway import apply_sampling_defaults, apply_seed, create_app
+from snoozy_scribe.server.gateway import create_app
+from snoozy_scribe.server.models import apply_sampling_defaults, apply_seed
 
 DEFAULTS = {"temperature": 0.7, "top_p": 0.95, "top_k": 20}
 

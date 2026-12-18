@@ -572,6 +572,36 @@ def effective_sampling(repo: str) -> dict:
     return {**checkpoint_sampling(repo), **sampling_overrides(repo)}
 
 
+# Paths whose requests get the model's sampling defaults (#172).
+SAMPLING_PATHS = {"chat/completions", "completions"}
+
+
+def apply_seed(path: str, payload: dict) -> bool:
+    """Give a chat request without a `seed` a random one. mlx_vlm samples with
+    a fixed seed 0 otherwise, so identical requests repeat word for word at
+    any temperature. A client that sends a seed keeps it. Returns whether
+    `payload` changed."""
+    if path.strip("/") not in SAMPLING_PATHS or "seed" in payload:
+        return False
+    payload["seed"] = secrets.randbelow(2**31)
+    return True
+
+
+def apply_sampling_defaults(path: str, payload: dict, defaults: dict) -> bool:
+    """Fill `defaults` into a chat request that sends no sampling of its own.
+
+    Only on SAMPLING_PATHS, and only when the body has none of
+    SAMPLING_FIELDS: a client that sets any of them chose its
+    sampling. Returns whether `payload` changed.
+    """
+    if path.strip("/") not in SAMPLING_PATHS or not defaults:
+        return False
+    if any(field in payload for field in SAMPLING_FIELDS):
+        return False
+    payload.update(defaults)
+    return True
+
+
 # Repos the app is downloading right now (from Settings).
 _downloading: set[str] = set()
 _downloading_lock = threading.Lock()
