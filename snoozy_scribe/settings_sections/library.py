@@ -575,8 +575,6 @@ class ModelsSection:
             f"Delete {short(repo)}?", message, yes_title="Delete", no_title="Cancel", destructive=True
         ):
             return
-        entry = self._library_rows.get(repo, {}).get("entry")
-
         def work() -> None:
             # Its engine, if one runs, whether or not a role uses it (#165).
             self._server.stop_model(repo)
@@ -586,20 +584,18 @@ class ModelsSection:
             except Exception as e:
                 log.exception("settings: couldn't delete %s", repo)
                 error = str(e)
-            callAfter(self._deleted, repo, entry, error)
+            callAfter(self._deleted, repo, error)
 
         threading.Thread(target=work, name="models-delete", daemon=True).start()
 
-    def _deleted(self, repo: str, entry: model_library.Entry | None, error: str | None) -> None:
+    def _deleted(self, repo: str, error: str | None) -> None:
         if error:
             AppKit.NSApp.activateIgnoringOtherApps_(True)
             cocoa_ui.alert(f"Couldn't delete {short(repo)}", error)
-        # Uses keep their setting (nothing is reassigned); a used model stays
-        # listed, as not downloaded, with the kind it had.
-        if model_library.used_by(repo) and entry is not None and entry.kind is not None:
-            model_library.remember(repo, entry.kind, entry.whisper, entry.vision, entry.mlx)
-        else:
-            model_library.forget(repo)
+        # Uses keep their setting (nothing is reassigned). A model a feature
+        # still uses is listed again, as not downloaded, by
+        # model_library.wanted_models (#199); one no feature uses disappears.
+        model_library.forget(repo)
         self._status.forget(repo)
         self._status.rescan()
 
