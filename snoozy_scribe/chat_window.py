@@ -15,6 +15,7 @@ reply that's streaming.
 
 from __future__ import annotations
 
+import logging
 import threading
 
 import AppKit
@@ -34,6 +35,8 @@ SYSTEM_PROMPT_HEIGHT = 64
 MODEL_TOOLTIP = "Another model loads beside the others, if memory allows."
 # Within this many points of the bottom counts as "following" the reply.
 FOLLOW_SLACK = 40
+
+log = logging.getLogger(__name__)
 
 
 def _wrapping_label(text: str, size: float = 13, secondary: bool = False):
@@ -380,7 +383,11 @@ class ChatWindow:
 
     def _run(self, serial: int, stream: chat_client.ChatStream) -> None:
         """Worker thread: stream the reply and hand each event to the main thread."""
-        outcome = stream.run(lambda event, ttft: callAfter(self._event, serial, event, ttft))
+        try:
+            outcome = stream.run(lambda event, ttft: callAfter(self._event, serial, event, ttft))
+        except Exception:
+            log.exception("chat: the reply failed")
+            outcome = chat_client.Outcome("error", chat_client.UNREACHABLE)
         if outcome.status == "error":
             callAfter(self._failed, serial, outcome.message)
         else:

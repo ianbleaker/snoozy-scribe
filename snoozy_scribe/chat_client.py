@@ -209,6 +209,8 @@ class ChatStream:
         event. Returns how it ended; never raises for a model or engine
         failure."""
         model = self._body["model"]
+        # From Send, as before: a Keep loaded pin's warm-up counts.
+        started = time.monotonic()
         if not models.is_downloaded(model):
             return Outcome("error", f"{model} isn't downloaded. Download it in Settings › Models.")
         # Keep loaded pins it now (blocking while it warms); the popup's
@@ -216,7 +218,6 @@ class ChatStream:
         self._pool.keep_for_scribe(SCRIBE_CHAT, model, stop_old=False)
         if self._stopped:
             return Outcome("stopped")
-        started = time.monotonic()
         try:
             pending = self._pool.route(model, SCRIBE_CHAT, SCRIBE)
         except PoolError as e:
