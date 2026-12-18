@@ -250,11 +250,16 @@ def required_models() -> list[str]:
     Audio file transcription models still download on first use. Needs the
     runtime on sys.path (yaml).
     """
+    from snoozy_scribe import config_migration
     from snoozy_scribe.config import ConfigError
     from snoozy_scribe.models import dictation_models
     from snoozy_scribe.settings_store import effective_config
 
     paths.ensure_user_dirs()
+    try:
+        config_migration.migrate_to_sparse()
+    except Exception as e:  # the app's migrations.run() retries and logs it
+        log(f"config.yaml migration failed: {exception_text(e)}")
     try:
         config = effective_config()
     except ConfigError:

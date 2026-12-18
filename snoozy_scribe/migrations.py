@@ -11,10 +11,11 @@ log = logging.getLogger(__name__)
 
 
 def run() -> None:
-    from snoozy_scribe import chat_client, model_library
+    from snoozy_scribe import chat_client, config_migration, model_library
     from snoozy_scribe.server import models
 
     steps = (
+        ("config.yaml", config_migration.migrate_to_sparse),
         ("model library", model_library.migrate),
         ("legacy Whisper model", model_library.migrate_legacy_whisper),
         ("unload settings", models.migrate_model_idle),

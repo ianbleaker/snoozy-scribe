@@ -28,7 +28,7 @@ import numpy as np
 import tqdm
 from mlx_audio.stt.models.whisper.tokenizer import LANGUAGES
 
-from snoozy_scribe import identity, paths, sysutil
+from snoozy_scribe import config_migration, identity, paths, sysutil
 from snoozy_scribe.audio_decode import (
     SAMPLE_RATE,
     av_decode_mono16k,
@@ -1127,6 +1127,7 @@ def main() -> None:
     _saves_partials = not windowed
 
     paths.ensure_user_dirs()
+    config_migration.migrate_to_sparse()
     config = effective_config(args.config)
     if config.get("speaker_map") is not None and not isinstance(config["speaker_map"], dict):
         sys.exit(f"error: speaker_map in {args.config} must be a mapping of Discord name to speaker name")
