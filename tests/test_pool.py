@@ -266,7 +266,7 @@ def test_scribe_minutes_idles_out(real_idle):
     eng = engine(pool, "a")
     assert pool.idle_timeout("a") == 300.0
     assert pool.idle_tick(now=eng.last_used + 299) == []
-    assert pool.idle_tick(now=eng.last_used + 300) == ["a"]
+    assert pool.idle_tick(now=eng.last_used + 301) == ["a"]  # not +300: float rounding can land just under
 
 
 def test_scribe_never_wins_the_idle_timeout(real_idle):
