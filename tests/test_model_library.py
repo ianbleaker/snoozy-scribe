@@ -307,16 +307,13 @@ def test_add_errors(monkeypatch, state, error, message):
 
 
 def test_used_by(monkeypatch, server):
-    from snoozy_scribe import settings_store
-
     monkeypatch.setattr(model_library, "inspect_cached", lambda repo: Kind(None, refused=UNKNOWN))
-    config = {
-        "dictation": {"whisper_model": "org/whisper", "cleanup_model": "org/llm"},
-        "whisper_model": "org/whisper",
-        "transcript_cleanup": {"model": "org/llm"},
-    }
-    monkeypatch.setattr(settings_store, "effective_config_or_empty", lambda: config)
-    server(state={"models": {"chat": "org/llm", "stt": "org/whisper", "tts": None}, "endpoints": {"stt": False}})
+    server(
+        config={"models": {"chat": "org/llm", "stt": "org/whisper", "tts": None}, "endpoints": {"stt": False}},
+        dictation={"whisper_model": "org/whisper", "cleanup_model": "org/llm"},
+        whisper_model="org/whisper",
+        transcript_cleanup={"model": "org/llm"},
+    )
     assert model_library.used_by("org/whisper") == ["Dictation", "Transcription"]
     assert model_library.used_by("org/llm") == ["Dictation", "Transcript cleanup", "Sharing"]
     from snoozy_scribe import chat_client
@@ -341,12 +338,14 @@ def test_entries_use_a_scans_kinds_without_reading_files(monkeypatch, state):
 
 
 def test_models_in_use(monkeypatch, server):
-    from snoozy_scribe import chat_client, settings_store
+    from snoozy_scribe import chat_client
 
     monkeypatch.setattr(model_library, "inspect_cached", lambda repo: Kind(None, refused=UNKNOWN))
-    config = {"dictation": {"whisper_model": "org/whisper", "cleanup_model": "org/llm"}, "whisper_model": "org/file"}
-    monkeypatch.setattr(settings_store, "effective_config_or_empty", lambda: config)
-    server(state={"models": {"chat": "org/llm", "stt": "org/server-stt", "tts": None}, "endpoints": {"stt": False}})
+    server(
+        config={"models": {"chat": "org/llm", "stt": "org/server-stt", "tts": None}, "endpoints": {"stt": False}},
+        dictation={"whisper_model": "org/whisper", "cleanup_model": "org/llm"},
+        whisper_model="org/file",
+    )
     chat_client.set_default_model("org/chat-window")
     assert model_library.models_in_use() == ["org/llm", "org/whisper", "org/chat-window"]
 

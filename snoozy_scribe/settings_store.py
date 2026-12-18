@@ -35,7 +35,6 @@ import yaml
 
 from snoozy_scribe import paths
 from snoozy_scribe.config import ConfigError, load_config
-from snoozy_scribe.dictation.state import load_state, update_state
 from snoozy_scribe.listeners import Listeners
 
 log = logging.getLogger(__name__)
@@ -43,19 +42,11 @@ log = logging.getLogger(__name__)
 # The last config problem effective_config_or_empty() logged.
 _last_warning: str | None = None
 
-KEY = "settings"
-MERGED_SECTIONS = ("dictation", "transcript_cleanup", "notifications")
 AUTO_LANGUAGE = "auto"
 # Taken around every read-change-write of the default config.yaml.
 LOCK_PATH = paths.SETTINGS_DIR / ".config.lock"
 
 _listeners = Listeners()
-
-
-def overrides() -> dict:
-    """The saved Settings choices, or {}."""
-    saved = load_state().get(KEY)
-    return saved if isinstance(saved, dict) else {}
 
 
 def _is_default(path: Path) -> bool:
@@ -79,15 +70,6 @@ def effective_config(path: Path = paths.DEFAULT_CONFIG_PATH) -> dict:
     if config.get("language") == AUTO_LANGUAGE:
         config.pop("language")
     return config
-
-
-def base_config() -> dict:
-    """config.yaml alone, without Settings' overrides, or {} when missing or
-    bad: what "Reset to default" returns to."""
-    try:
-        return load_config(paths.DEFAULT_CONFIG_PATH)
-    except ConfigError:
-        return {}
 
 
 def effective_config_or_empty() -> dict:

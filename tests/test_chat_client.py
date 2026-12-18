@@ -134,13 +134,13 @@ def test_default_model_and_migration(server):
     from snoozy_scribe.dictation.state import load_state
     from snoozy_scribe.server import models
 
-    server(state={"models": {"chat": "org/role-model"}})
+    server(config={"models": {"chat": "org/role-model"}})
     assert chat_client.default_model() == models.default_model("chat")
     chat_client.migrate_default_model()
     assert chat_client.default_model() == "org/role-model"
     assert load_state()["chat_model_migrated"] is True
     # Separate from Sharing's chat role from now on, and migrated only once.
-    models.update_server_state(lambda saved: saved.__setitem__("models", {"chat": "org/other"}))
+    models.update_server(lambda saved: saved.__setitem__("models", {"chat": "org/other"}))
     chat_client.set_default_model(None)
     chat_client.migrate_default_model()
     assert chat_client.default_model() == models.default_model("chat")
@@ -152,7 +152,7 @@ def test_migration_with_the_role_set_to_none(server):
     from snoozy_scribe import chat_client
     from snoozy_scribe.server import models
 
-    server(state={"models": {"chat": None}})
+    server(config={"models": {"chat": None}})
     chat_client.migrate_default_model()
     assert chat_client.default_model() == models.default_model("chat")
 

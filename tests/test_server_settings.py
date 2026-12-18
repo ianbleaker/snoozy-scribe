@@ -1,17 +1,17 @@
-"""server/models.server_choice and update_server_state: state > config > default,
-with the stricter config checks for security switches kept."""
+"""server/models.server_choice and update_server: config.yaml > default,
+with the stricter checks for security switches kept, and the API key kept
+in the state file."""
 
 import pytest
+import yaml
 
 from snoozy_scribe import paths
+from snoozy_scribe.dictation.state import load_state
 from snoozy_scribe.server import models
 
 
-def test_state_beats_config(server):
-    server(state={"enabled": False}, config={"enabled": True})
-    assert models.enabled() is False
-    server(state={"lan_access": False}, config={"lan_access": True})
-    assert models.lan_access() is False
+def _server_section() -> dict:
+    return (yaml.safe_load(paths.DEFAULT_CONFIG_PATH.read_text()) or {}).get("server", {})
 
 
 def test_config_security_switches_need_real_true(server):
@@ -23,9 +23,11 @@ def test_config_security_switches_need_real_true(server):
     assert models.allow_over_memory() is True
 
 
-def test_state_lan_access_true_is_on(server):
-    server(state={"lan_access": True})
+def test_settings_writes_pass_the_strict_checks(server):
+    server()
+    models.update_server(lambda saved: saved.update(lan_access=True, allow_over_memory=True))
     assert models.lan_access() is True
+    assert models.allow_over_memory() is True
 
 
 def test_enabled_with_no_keys_is_off(server):
@@ -37,58 +39,56 @@ def test_endpoint_disabled_in_config(server):
     server(config={"endpoints": {"chat": False}})
     assert models.endpoint_enabled("chat") is False
     assert models.endpoint_enabled("tts") is True
-    server(state={"endpoints": {"chat": True}}, config={"endpoints": {"chat": False}})
+    models.set_endpoint_enabled("chat", True)
     assert models.endpoint_enabled("chat") is True
-    # A state endpoints dict without the name still falls back to config.
-    server(state={"endpoints": {"tts": True}}, config={"endpoints": {"chat": False}})
-    assert models.endpoint_enabled("chat") is False
+    assert _server_section()["endpoints"] == {"chat": True}
 
 
-def test_assigned_state_null_is_none(server):
-    server(state={"models": {"chat": None}}, config={"models": {"chat": "a/b"}})
+def test_assigned_null_is_none_and_absent_is_the_default(server):
+    server(config={"models": {"chat": None, "stt": "a/b"}})
     assert models.assigned("chat") is None
+    assert models.assigned("stt") == "a/b"
+    assert models.assigned("tts") == models.default_model("tts")
 
 
-def test_update_server_state_writes_whole_dict(server):
-    server(state={"api_key": "k", "enabled": False})
-    models.update_server_state(lambda saved: saved.update(enabled=True))
-    assert models.server_state() == {"api_key": "k", "enabled": True}
-    models.set_endpoint_enabled("chat", False)
-    assert models.server_state()["endpoints"] == {"chat": False}
+def test_update_server_writes_config_and_leaves_the_api_key_in_state(server):
+    server(config={"enabled": False}, api_key="k")
+    models.update_server(lambda saved: saved.update(enabled=True))
+    assert _server_section() == {"enabled": True}
+    assert models.api_key() == "k"
+    key = models.regenerate_api_key()
+    assert load_state()["server"] == {"api_key": key}
+    assert "api_key" not in _server_section()
 
 
-def test_state_beats_config_for_port_lan_port_origins_idle(server):
-    server(
-        state={"port": 9100, "lan_port": 9200, "allowed_origins": ["http://a.test/"], "idle_minutes": 3},
-        config={"port": 8100, "lan_port": 8200, "allowed_origins": ["http://b.test"], "idle_minutes": 30},
-    )
-    assert models.port() == 9100
-    assert models.lan_port() == 9200
-    assert models.allowed_origins() == ["http://a.test"]
-    assert models.idle_minutes() == 3
+def test_update_server_leaves_invalid_yaml_alone(server, caplog):
+    server()
+    paths.DEFAULT_CONFIG_PATH.write_text("server: [unclosed\n")
+    models.update_server(lambda saved: saved.update(enabled=True))
+    assert paths.DEFAULT_CONFIG_PATH.read_text() == "server: [unclosed\n"
+    assert "couldn't save a choice" in caplog.text
 
 
-def test_config_used_when_state_unset(server):
-    server(config={"port": 8100, "allowed_origins": ["http://b.test"], "idle_minutes": 30})
+def test_config_port_lan_port_origins_idle(server):
+    server(config={"port": 8100, "allowed_origins": ["http://b.test/"], "idle_minutes": 30})
     assert models.port() == 8100
     assert models.lan_port() == 8101
     assert models.allowed_origins() == ["http://b.test"]
     assert models.idle_minutes() == 30
+    server(config={"lan_port": 8200})
+    assert models.lan_port() == 8200
 
 
-def test_invalid_state_value_falls_back_to_default(server):
-    server(
-        state={"port": "nope", "lan_port": "nope", "allowed_origins": "http://a.test", "idle_minutes": "soon"},
-        config={"port": 8100, "lan_port": 8200, "allowed_origins": ["http://b.test"], "idle_minutes": 30},
-    )
+def test_invalid_value_falls_back_to_default(server):
+    server(config={"port": "nope", "lan_port": "nope", "allowed_origins": "http://a.test", "idle_minutes": "soon"})
     assert models.port() == models.DEFAULT_PORT
     assert models.lan_port() == models.DEFAULT_PORT + 1
     assert models.allowed_origins() == []
     assert models.idle_minutes() == models.DEFAULT_IDLE_MINUTES
 
 
-def test_env_idle_minutes_beats_state(server, monkeypatch):
-    server(state={"idle_minutes": 3})
+def test_env_idle_minutes_beats_config(server, monkeypatch):
+    server(config={"idle_minutes": 3})
     monkeypatch.setenv("SNOOZY_SERVER_IDLE_MINUTES", "0.5")
     assert models.idle_minutes() == 0.5
 
@@ -166,77 +166,59 @@ def test_clear_stale_falls_back_to_engine_pid(monkeypatch):
 
 
 @pytest.fixture
-def dictation_config(monkeypatch):
-    """The effective config the migration reads, and no cached kinds."""
-    from snoozy_scribe import model_library, settings_store
+def no_kinds(monkeypatch):
+    """No cached kinds, so every configured repo is usable."""
+    from snoozy_scribe import model_library
     from snoozy_scribe.model_library import UNKNOWN, Kind
 
     monkeypatch.setattr(model_library, "inspect_cached", lambda repo: Kind(None, refused=UNKNOWN))
-    config = {}
-    monkeypatch.setattr(settings_store, "effective_config_or_empty", lambda: config)
-    return config
 
 
-def test_migration_keeps_the_strongest_value(server, dictation_config):
-    from snoozy_scribe.dictation.state import load_state
+def test_migration_keeps_the_strongest_value(server, no_kinds):
     from snoozy_scribe.local_llm import DEFAULT_DICTATION_CLEANUP_MODEL
 
     server(
-        state={
+        config={
             "models": {"chat": "org/llm", "stt": "org/whisper", "tts": "org/voice"},
-            "role_idle_minutes": {"chat": 60, "stt": 5},
+            "role_idle_minutes": {"chat": 60, "stt": 5, "tts": "never"},
         },
-        config={"role_idle_minutes": {"tts": "never", "chat": "pinned"}},
+        dictation={
+            "whisper_model": "org/whisper",
+            "cleanup_model": "org/llm",
+            "idle_minutes": 30,
+            "cleanup_idle_minutes": "never",
+        },
     )
-    dictation_config["dictation"] = {"whisper_model": "org/whisper", "cleanup_model": "org/llm", "idle_minutes": 30,
-                                     "cleanup_idle_minutes": "never"}
     models.migrate_model_idle()
-    saved = models.server_state()
-    # chat 60 (state wins over config's pinned) vs cleanup "never" (a pin) -> pinned
+    saved = _server_section()
+    # chat 60 vs cleanup "never" (a pin) -> pinned
     assert saved["model_idle"] == {"org/llm": "pinned", "org/whisper": 30, "org/voice": "never"}
     assert "role_idle_minutes" not in saved
     assert load_state()["model_idle_migrated"] is True
     assert DEFAULT_DICTATION_CLEANUP_MODEL not in saved["model_idle"]
 
 
-def test_migration_counts_the_old_dictation_default(server, dictation_config):
+def test_migration_counts_the_old_dictation_default(server, no_kinds):
     from snoozy_scribe.local_llm import DEFAULT_DICTATION_CLEANUP_MODEL
 
-    server(state={"models": {"stt": "org/whisper"}})
-    dictation_config["dictation"] = {"whisper_model": "org/whisper"}
+    server(config={"models": {"stt": "org/whisper"}}, dictation={"whisper_model": "org/whisper"})
     models.migrate_model_idle()
-    assert models.server_state()["model_idle"] == {"org/whisper": 15, DEFAULT_DICTATION_CLEANUP_MODEL: 15}
+    assert _server_section()["model_idle"] == {"org/whisper": 15, DEFAULT_DICTATION_CLEANUP_MODEL: 15}
 
 
-def test_migration_removes_the_settings_overrides_and_runs_once(server, dictation_config):
-    from snoozy_scribe import settings_store
-    from snoozy_scribe.dictation.state import STATE_PATH
-
-    server(state={})
-    removed = []
-    real = settings_store.set_override
-
-    def record(key, value, section=None):
-        removed.append((section, key, value))
-        real(key, value, section)
-
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(settings_store, "set_override", record)
-        models.migrate_model_idle()
-        assert ("dictation", "idle_minutes", None) in removed
-        assert ("dictation", "cleanup_idle_minutes", None) in removed
-        first = STATE_PATH.read_text()
-        models.update_server_state(lambda saved: saved.__setitem__("role_idle_minutes", {"chat": 5}))
-        after = STATE_PATH.read_text()
-        models.migrate_model_idle()
-        assert STATE_PATH.read_text() == after != first
+def test_migration_removes_the_old_keys_and_runs_once(server, no_kinds):
+    server(config={}, dictation={"idle_minutes": 5, "cleanup_idle_minutes": 5, "cleanup": True})
+    models.migrate_model_idle()
+    config = yaml.safe_load(paths.DEFAULT_CONFIG_PATH.read_text())
+    assert config["dictation"] == {"cleanup": True}
+    models.update_server(lambda saved: saved.__setitem__("role_idle_minutes", {"chat": 5}))
+    after = paths.DEFAULT_CONFIG_PATH.read_text()
+    models.migrate_model_idle()
+    assert paths.DEFAULT_CONFIG_PATH.read_text() == after
 
 
 def test_old_keys_in_config_are_reported(server, caplog):
-    import yaml
-
-    server()
-    paths.DEFAULT_CONFIG_PATH.write_text(yaml.safe_dump({"dictation": {"idle_minutes": 15}, "server": {}}))
+    server(config={}, dictation={"idle_minutes": 15})
     models.warn_ignored_idle_keys()
     assert "config.yaml dictation.idle_minutes is ignored" in caplog.text
     assert "role_idle_minutes" not in caplog.text

@@ -154,7 +154,7 @@ class ServerController:
 
     def set_enabled(self, enabled: bool) -> None:
         """Persist the choice and start or stop (stopping runs on a thread)."""
-        models.update_server_state(lambda saved: saved.update(enabled=enabled))
+        models.update_server(lambda saved: saved.update(enabled=enabled))
         if enabled:
             self.start()
         else:
@@ -163,7 +163,7 @@ class ServerController:
     def set_lan_access(self, on: bool) -> None:
         """Persist the choice; a running server restarts to rebind, which
         unloads its models and drops transcription jobs."""
-        models.update_server_state(lambda saved: saved.update(lan_access=on))
+        models.update_server(lambda saved: saved.update(lan_access=on))
         if not self.running:
             self._changed()
             return

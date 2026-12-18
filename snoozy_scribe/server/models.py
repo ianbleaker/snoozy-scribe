@@ -6,8 +6,10 @@ cache shared with other MLX tools (snoozy_scribe.models.cache_dir), like
 every other model the app uses. Nothing here downloads: a role whose model isn't cached is reported
 as such and the gateway refuses it.
 
-Config is read on every call, so edits to config.yaml's `server:` section
-apply without a restart.
+Choices live in config.yaml's `server:` section, written by the menu and
+Settings (`update_server`) or by hand; the LAN API key alone stays in
+data/dictation-state.json. Config is read on every call, so edits apply
+without a restart.
 """
 
 from __future__ import annotations
@@ -20,8 +22,8 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 
-from snoozy_scribe import paths
-from snoozy_scribe.config import ConfigError, load_config
+from snoozy_scribe import settings_store
+from snoozy_scribe.config import ConfigError
 from snoozy_scribe.dictation.state import load_state, update_state
 from snoozy_scribe.models import cache_complete, cache_dir, repo_folder  # noqa: F401 (re-exported)
 from snoozy_scribe.sysutil import ram_bytes  # noqa: F401 (re-exported)
@@ -61,18 +63,7 @@ def server_config() -> dict:
     A bad file must not take down a request handler or timer thread, so it
     is logged and treated as empty.
     """
-    try:
-        config = load_config(paths.DEFAULT_CONFIG_PATH)
-    except ConfigError as e:
-        log.warning("model server: ignoring config: %s", e)
-        return {}
-    section = config.get("server")
-    return section if isinstance(section, dict) else {}
-
-
-def server_state() -> dict:
-    """The `server` dict in data/dictation-state.json (menu and Settings choices)."""
-    section = load_state().get("server")
+    section = settings_store.effective_config_or_empty().get("server")
     return section if isinstance(section, dict) else {}
 
 
@@ -89,27 +80,36 @@ def _lookup(section: dict, path: tuple[str, ...]):
 
 
 def server_choice(key: str | tuple[str, ...], coerce: Callable, default, config_coerce: Callable | None = None):
-    """A server choice: Settings/menu state > config.yaml `server:` > default.
+    """A server choice: config.yaml `server:` > default.
 
     `key` is a key or a path into nested dicts (`("endpoints", "chat")`).
-    `coerce` converts the found value; `config_coerce`, when given, converts
-    a config.yaml value instead (a stricter check for security settings).
+    The found value is converted by `config_coerce` when given (a stricter
+    check for security settings, which Settings' own writes pass), else by
+    `coerce`.
     """
     path = (key,) if isinstance(key, str) else key
-    value = _lookup(server_state(), path)
-    if value is not _MISSING:
-        return coerce(value)
     value = _lookup(server_config(), path)
     if value is not _MISSING:
         return (config_coerce or coerce)(value)
     return default
 
 
-def update_server_state(change: Callable[[dict], None]) -> None:
-    """Apply `change(server_dict)` to the saved `server` state and write it whole."""
-    saved = server_state()
-    change(saved)
-    update_state(server=saved)
+def update_server(change: Callable[[dict], None]) -> None:
+    """Apply `change(server_section)` to config.yaml's `server:` section
+    (settings_store.update). A config.yaml that isn't valid YAML is left
+    alone: the change is logged and dropped."""
+
+    def apply(config: dict) -> None:
+        section = config.get("server")
+        if not isinstance(section, dict):
+            section = {}
+            config["server"] = section
+        change(section)
+
+    try:
+        settings_store.update(apply)
+    except ConfigError as e:
+        log.warning("model server: couldn't save a choice: %s", e)
 
 
 def _is_true(value) -> bool:
@@ -201,7 +201,7 @@ def model_idle(repo: str) -> float | str | None:
     """`repo`'s own unload setting (#219): minutes, NEVER (not unloaded when
     idle, not started early), PINNED (started at once and kept loaded while
     something uses it), or None for the default (idle_minutes())."""
-    saved = server_state().get(IDLE_KEY)
+    saved = server_config().get(IDLE_KEY)
     return idle_value(saved.get(repo)) if isinstance(saved, dict) else None
 
 
@@ -222,7 +222,7 @@ def set_model_idle(repo: str, value: float | str | None) -> None:
         else:
             saved.pop(IDLE_KEY, None)
 
-    update_server_state(change)
+    update_server(change)
 
 
 def model_idle_timeout(repo: str) -> float | None:
@@ -266,13 +266,10 @@ def _old_dictation_idle(value) -> float | str:
 def migrate_model_idle() -> None:
     """Once: turn the per-use unload settings into per-model ones (#219). For
     each model, every value that applied to it keeps the strongest: a role's
-    role_idle_minutes (Settings, then config.yaml; a role with none adds
-    nothing), dictation.idle_minutes for dictation's speech model and
-    dictation.cleanup_idle_minutes for its cleanup model (Settings, then
-    config.yaml, then the old default of 15). Then the old Settings values
-    are removed."""
-    from snoozy_scribe import settings_store
-    from snoozy_scribe.dictation.state import load_state
+    role_idle_minutes (a role with none adds nothing), dictation.idle_minutes
+    for dictation's speech model and dictation.cleanup_idle_minutes for its
+    cleanup model (else the old default of 15), all read from config.yaml.
+    Then the old values are removed."""
     from snoozy_scribe.local_llm import DEFAULT_DICTATION_CLEANUP_MODEL
     from snoozy_scribe.models import dictation_models
 
@@ -284,14 +281,9 @@ def migrate_model_idle() -> None:
         if repo and value is not None:
             found[repo] = _stronger(found.get(repo), value)
 
-    state_roles = server_state().get("role_idle_minutes")
     config_roles = server_config().get("role_idle_minutes")
     for role in ROLES:
-        value = None
-        for source in (state_roles, config_roles):
-            if isinstance(source, dict) and role in source:
-                value = idle_value(source[role])
-                break
+        value = idle_value(config_roles[role]) if isinstance(config_roles, dict) and role in config_roles else None
         offer(assigned(role), value)
 
     config = settings_store.effective_config_or_empty()
@@ -309,22 +301,18 @@ def migrate_model_idle() -> None:
             saved[IDLE_KEY] = settings
         saved.pop("role_idle_minutes", None)
 
-    update_server_state(change)
+    update_server(change)
     settings_store.set_override("idle_minutes", None, "dictation")
     settings_store.set_override("cleanup_idle_minutes", None, "dictation")
-    from snoozy_scribe.dictation.state import update_state
-
     update_state(**{IDLE_MIGRATED_KEY: True})
     log.info("model server: per-model unload settings migrated: %s", found)
 
 
 def warn_ignored_idle_keys() -> None:
     """One log warning per old unload key still in config.yaml (#219)."""
-    from snoozy_scribe import settings_store
-
-    base = settings_store.base_config()
+    config = settings_store.effective_config_or_empty()
     for section, key in OLD_IDLE_KEYS:
-        values = base.get(section)
+        values = config.get(section)
         if isinstance(values, dict) and key in values:
             log.warning(
                 "config.yaml %s.%s is ignored: models unload per model now, set in Settings › Models", section, key
@@ -357,7 +345,7 @@ def set_endpoint_enabled(name: str, on: bool) -> None:
         endpoints[name] = on
         saved["endpoints"] = endpoints
 
-    update_server_state(change)
+    update_server(change)
 
 
 def endpoint_disabled_message(name: str) -> str:
@@ -370,8 +358,10 @@ def lan_access() -> bool:
 
 
 def api_key() -> str | None:
-    """The LAN API key, or None before the first LAN start."""
-    key = server_state().get("api_key")
+    """The LAN API key, or None before the first LAN start. Kept in
+    data/dictation-state.json (0600), never in config.yaml."""
+    saved = load_state().get("server")
+    key = saved.get("api_key") if isinstance(saved, dict) else None
     return key if isinstance(key, str) and key else None
 
 
@@ -385,7 +375,8 @@ def ensure_api_key() -> str:
 
 def regenerate_api_key() -> str:
     key = secrets.token_urlsafe(32)
-    update_server_state(lambda saved: saved.update(api_key=key))
+    saved = load_state().get("server")
+    update_state(server={**(saved if isinstance(saved, dict) else {}), "api_key": key})
     return key
 
 
@@ -427,16 +418,11 @@ def default_model(role: str) -> str:
 
 
 def assigned(role: str) -> str | None:
-    """The model serving `role`: state override > config.yaml > default.
-
-    A stored null in the state file means the user chose None.
-    """
-    state_models = server_state().get("models")
-    if isinstance(state_models, dict) and role in state_models:
-        return state_models[role] or None
+    """The model serving `role`: config.yaml's `server.models.<role>`, else
+    the default. A present null means the user chose None."""
     config_models = server_config().get("models")
-    if isinstance(config_models, dict) and config_models.get(role):
-        return str(config_models[role])
+    if isinstance(config_models, dict) and role in config_models:
+        return str(config_models[role]) if config_models[role] else None
     return default_model(role)
 
 
@@ -517,21 +503,16 @@ def _overrides(value, repo: str, source: str) -> dict:
 
 
 def sampling_overrides(repo: str) -> dict:
-    """The user's sampling overrides for `repo` (Settings state > config.yaml
+    """The user's sampling overrides for `repo` (config.yaml
     `server.sampling_overrides`, per repo). Invalid fields are logged and
     dropped."""
-    return server_choice(
-        ("sampling_overrides", repo),
-        lambda value: _overrides(value, repo, "Settings"),
-        {},
-        config_coerce=lambda value: _overrides(value, repo, "config.yaml"),
-    )
+    return server_choice(("sampling_overrides", repo), lambda value: _overrides(value, repo, "config.yaml"), {})
 
 
 def set_sampling_override(repo: str, field: str, value: float | int | None) -> None:
     """Set (or with None, clear) one sampling override for `repo`. Clearing
-    the last one keeps an empty entry, so config.yaml's overrides for the repo
-    don't come back."""
+    the last one removes the repo's entry. Invalid fields already there are
+    dropped."""
     if field not in SAMPLING_FIELDS:
         raise ValueError(f"unknown sampling field {field!r}")
     if value is not None and _sampling_value(field, value) is None:
@@ -542,7 +523,7 @@ def set_sampling_override(repo: str, field: str, value: float | int | None) -> N
         if not isinstance(overrides, dict):
             overrides = {}
         entry = overrides.get(repo)
-        entry = dict(entry) if isinstance(entry, dict) else sampling_overrides(repo)
+        entry = _overrides(entry, repo, "config.yaml") if entry is not None else {}
         if value is None:
             entry.pop(field, None)
         else:
@@ -550,20 +531,18 @@ def set_sampling_override(repo: str, field: str, value: float | int | None) -> N
         overrides[repo] = entry
         saved["sampling_overrides"] = overrides
 
-    update_server_state(change)
+    update_server(change)
 
 
 def clear_sampling_overrides(repo: str) -> None:
-    """Drop every override for `repo` ("Use model defaults"), config's too."""
+    """Drop every override for `repo` ("Use model defaults")."""
 
     def change(saved: dict) -> None:
         overrides = saved.get("sampling_overrides")
-        if not isinstance(overrides, dict):
-            overrides = {}
-        overrides[repo] = {}
-        saved["sampling_overrides"] = overrides
+        if isinstance(overrides, dict):
+            overrides.pop(repo, None)
 
-    update_server_state(change)
+    update_server(change)
 
 
 def sampling_placeholder(field: str, checkpoint: dict) -> str:
