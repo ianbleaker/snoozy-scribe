@@ -108,13 +108,12 @@ class DictationSection:
                 self._clear = cocoa_ui.button("Clear", lambda _s, r=role: self._bindings.clear(r), t)
                 controls.append(self._clear)
             rows.append(cocoa_ui.row(label, *controls))
-        rows.append(cocoa_ui.row("", cocoa_ui.button("Reset to config defaults", lambda _s: self._reset_hotkeys(), t)))
+        rows.append(cocoa_ui.row("", cocoa_ui.button("Reset to defaults", lambda _s: self._reset_hotkeys(), t)))
         return cocoa_ui.group(
             rows,
             heading="Hotkeys",
             help="Off ignores the hold and toggle hotkeys. Other apps can still dictate through the model server. "
-            "Hold to talk takes a modifier, key or mouse button held down; the others take a key, chord or button. "
-            "Choices here override config.yaml.",
+            "Hold to talk takes a modifier, key or mouse button held down; the others take a key, chord or button.",
         )
 
     def _vocab_group(self):
@@ -285,7 +284,7 @@ class DictationSection:
 
     def _refresh(self) -> None:
         config = settings_store.effective_config_or_empty()
-        set_on(self._switch, hotkey_dictation_enabled(config))
+        set_on(self._switch, hotkey_dictation_enabled())
         capturing = self._bindings.capturing_role
         for role, value in self._values.items():
             if role == capturing:
