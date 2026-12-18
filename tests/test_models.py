@@ -329,3 +329,15 @@ def test_seeded_old_dictation_cleanup_gives_default(monkeypatch):
     assert dictation_models(config)[1] == DEFAULT_DICTATION_CLEANUP_MODEL
     _settings(monkeypatch, config, {"dictation": {"cleanup_model": OLD}})
     assert dictation_models(config)[1] == OLD
+
+
+def test_seeded_base_with_another_override_still_gives_default(monkeypatch):
+    """Settings' "default" label reads the base config while an override is set."""
+    from snoozy_scribe.local_llm import DEFAULT_TRANSCRIPT_CLEANUP_MODEL
+    from snoozy_scribe.models import transcript_cleanup_model
+
+    base = {"dictation": {"cleanup_model": OLD}, "transcript_cleanup": {"model": OLD}}
+    saved = {"dictation": {"cleanup_model": "org/picked"}, "transcript_cleanup": {"model": "org/picked"}}
+    _settings(monkeypatch, base, saved)
+    assert dictation_models(base)[1] == DEFAULT_DICTATION_CLEANUP_MODEL
+    assert transcript_cleanup_model(base) == DEFAULT_TRANSCRIPT_CLEANUP_MODEL

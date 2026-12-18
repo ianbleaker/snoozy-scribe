@@ -39,8 +39,11 @@ def _seeded_value(section: str, key: str, model: str | None, default: str, defau
         return False
     from snoozy_scribe import settings_store
 
+    # Only a Settings pick of this same repo makes it the user's choice; with
+    # another pick, a config holding the old repo is the base config (as in
+    # Settings' "default" label).
     saved = settings_store.overrides().get(section)
-    if isinstance(saved, dict) and key in saved:
+    if isinstance(saved, dict) and saved.get(key) == model:
         return False
     base = settings_store.base_config().get(section)
     if not isinstance(base, dict) or base.get(key) != model:
