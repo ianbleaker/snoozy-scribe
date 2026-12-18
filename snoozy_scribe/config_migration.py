@@ -216,6 +216,9 @@ def migrate_to_sparse() -> None:
         return
     path = paths.DEFAULT_CONFIG_PATH
     with settings_store.locked():
+        # Another process may have migrated while this one waited.
+        if load_state().get(MIGRATED_KEY) is True:
+            return
         try:
             config = settings_store.read_store()
         except ConfigError as e:

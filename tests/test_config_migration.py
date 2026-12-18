@@ -172,3 +172,25 @@ def test_invalid_yaml_changes_nothing(migrate, store):
     assert store.read_text() == result_text
     assert load_state() == {"settings": {"language": "de"}}
     assert not BACKUP_PATH.exists()
+
+
+def test_migration_finished_while_waiting_for_the_lock_is_not_redone(migrate, store, monkeypatch):
+    import contextlib
+
+    from snoozy_scribe import settings_store
+    from snoozy_scribe.dictation.state import update_state
+
+    store.write_text("language: en\n")
+    STATE_PATH.write_text("{}")
+    real = settings_store.locked
+
+    @contextlib.contextmanager
+    def other_process_got_there_first():
+        update_state(**{MIGRATED_KEY: True})
+        with real():
+            yield
+
+    monkeypatch.setattr(settings_store, "locked", other_process_got_there_first)
+    config_migration.migrate_to_sparse()
+    assert store.read_text() == "language: en\n"
+    assert not BACKUP_PATH.exists()
