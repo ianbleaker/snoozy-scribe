@@ -1,0 +1,61 @@
+"""transcript_cleanup's per-line guards and reply handling (#199)."""
+
+from collections import Counter
+
+import pytest
+
+from snoozy_scribe.transcript_cleanup import STAT_KEYS, apply_reply, deletes_only_fillers_or_repeats
+
+MIN_SIMILARITY = 0.8
+MAX_DROP_WORDS = 6
+
+
+def _apply(items, reply):
+    stats = Counter({key: 0 for key in STAT_KEYS})
+    return apply_reply(items, reply, MIN_SIMILARITY, MAX_DROP_WORDS, stats), stats
+
+
+@pytest.mark.parametrize(
+    "original,new",
+    [
+        ("Uh, yeah.", "Yeah."),
+        ("Yeah. Yeah.", "Yeah."),
+        ("mmmm Okay.", "Okay."),
+        ("let me let me back up", "let me back up"),
+    ],
+)
+def test_filler_or_repeat_deletion_accepted_on_short_lines(original, new):
+    assert deletes_only_fillers_or_repeats(original, new)
+    results, stats = _apply([(1, "Mason", original)], {1: new})
+    assert results == [new]
+    assert stats["rewritten"] == 1 and stats["guard_fallbacks"] == 0
+
+
+@pytest.mark.parametrize(
+    "original,new",
+    [
+        ("I am here.", "here."),
+        ("sort of kind of", "sort of"),
+        ("Uh-huh.", "Huh."),
+        ("Mm-hmm, okay.", "okay."),
+    ],
+)
+def test_other_short_line_edits_still_rejected(original, new):
+    assert not deletes_only_fillers_or_repeats(original, new)
+    results, stats = _apply([(1, "Mason", original)], {1: new})
+    assert results == [original]
+    assert stats["guard_fallbacks"] == 1
+
+
+def test_long_line_like_deletion_still_accepted():
+    original = (
+        "So we went down to the cellar and there was like a whole pile of old maps "
+        "on the table, and I think one of them showed the tower, so we grabbed it "
+        "and ran back up the stairs before the guards came."
+    )
+    new = original.replace("there was like a whole", "there was a whole")
+    assert len(original.split()) >= 40
+    assert not deletes_only_fillers_or_repeats(original, new)
+    results, stats = _apply([(1, "Mason", original)], {1: new})
+    assert results == [new]
+    assert stats["rewritten"] == 1

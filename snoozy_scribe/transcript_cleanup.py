@@ -30,6 +30,12 @@ DEFAULT_MAX_DROP_WORDS = DEFAULTS["transcript_cleanup"]["max_drop_words"]
 
 _LINE = re.compile(r"^\[(?P<ts>[^\]]+)\] (?P<speaker>[^:]+): (?P<text>.*)$")
 _REPLY_LINE = re.compile(r"^(\d+):\s?(.*)$")
+# um, uh, er(m), hmm, mm(m), mhm, ah, in any length and case (#199). Hyphenated
+# words ("uh-huh", "mm-hmm") are words in their own right, never fillers.
+_FILLER = re.compile(r"^(u+m+|u+h+|e+r+m*|h+m+|m+h*m+|a+h+)$", re.IGNORECASE)
+# Punctuation stripped from each end of a whitespace token; inner hyphens and
+# apostrophes stay.
+_EDGE_PUNCT = re.compile(r"^[^\w]+|[^\w]+$")
 
 STAT_KEYS = ("lines_sent", "dropped", "rewritten", "guard_fallbacks", "drop_refused")
 
@@ -77,6 +83,68 @@ def only_deletes_words(original: str, new: str) -> bool:
     """
     remaining = iter(_words(original))
     return all(word in remaining for word in _words(new))
+
+
+def _tokens(text: str) -> list[str]:
+    """Whitespace tokens, lowercased, with surrounding punctuation stripped.
+    Unlike `_words`, "Uh-huh." stays one token."""
+    return [t for t in (_EDGE_PUNCT.sub("", raw).lower() for raw in text.split()) if t]
+
+
+def _is_filler(token: str) -> bool:
+    return bool(_FILLER.match(token))
+
+
+def _is_repeat(run: list[str], before: list[str], after: list[str]) -> bool:
+    """Whether `run` is one or more copies of a 1–3 word phrase that equals
+    the words right before or right after it."""
+    for size in range(1, 4):
+        if len(run) % size:
+            continue
+        unit = run[:size]
+        if run != unit * (len(run) // size):
+            continue
+        if before[-size:] == unit or after[:size] == unit:
+            return True
+    return False
+
+
+def deletes_only_fillers_or_repeats(original: str, new: str) -> bool:
+    """True if `new` is `original` with only fillers and adjacent repeats
+    deleted ("Uh, yeah." → "Yeah.", "let me let me back up" → "let me back
+    up"). Case and surrounding punctuation are ignored; any other change,
+    or deleting everything, fails."""
+    a, b = _tokens(original), _tokens(new)
+    if not b or a == b:
+        return False
+    for tag, i1, i2, _j1, _j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if tag == "equal":
+            continue
+        if tag != "delete":
+            return False
+        run = [t for t in a[i1:i2] if not _is_filler(t)]
+        if not run:
+            continue
+        # Neighbours skip fillers, so "I, uh, I think" → "I think" is a repeat.
+        before = [t for t in a[:i1] if not _is_filler(t)]
+        after = [t for t in a[i2:] if not _is_filler(t)]
+        if not _is_repeat(run, before, after):
+            return False
+    return True
+
+
+def passes_guards(original: str, new: str, min_similarity: float) -> bool:
+    """Whether a rewrite of `original` is safe to keep. A rewrite that only
+    deletes fillers or adjacent repeats always is, so short lines aren't
+    rejected on similarity alone (#199); otherwise it must be similar, not
+    much longer, and only delete words."""
+    if only_deletes_words(original, new) and deletes_only_fillers_or_repeats(original, new):
+        return True
+    return (
+        word_similarity(original, new) >= min_similarity
+        and len(new) <= 1.5 * len(original) + 40
+        and only_deletes_words(original, new)
+    )
 
 
 def changed_spans(original: str, new: str) -> str:
@@ -131,11 +199,7 @@ def apply_reply(
         echo = f"{speaker}:"
         if new.startswith(echo) and not original.startswith(echo):
             new = new[len(echo) :].lstrip()
-        if (
-            word_similarity(original, new) < min_similarity
-            or len(new) > 1.5 * len(original) + 40
-            or not only_deletes_words(original, new)
-        ):
+        if not passes_guards(original, new, min_similarity):
             stats["guard_fallbacks"] += 1
             results.append(original)
             continue
