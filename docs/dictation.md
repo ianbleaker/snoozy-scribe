@@ -30,7 +30,7 @@ The feather menu holds the things you do while dictating; everything you set up 
 - **Add Selection to Vocabulary**: copies the selection from the frontmost app and asks which vocabulary to add it to (`Term`, or `Term | misheard1, misheard2`).
 - **Recent Dictations ▸**: the last few results (memory only; dictated text is never written to disk). Each has "Copy cleaned" and "Copy raw", and "(fallback used)" when the cleanup model's output was rejected and the raw text was pasted instead.
 - **Transcribe Audio…** (⌘T while the menu is open) opens the Transcribe audio window: pick an audio input and press Start (closing the window keeps a run going; quitting the app stops it). The model, output folder and markers come from Settings › Transcription.
-- **Chat…** (⌘K while the menu is open) opens a chat window for trying your text models: pick its default model (set in Settings › Chat) or another downloaded one, choose how much it reasons, and chat. It needs the model server on, keeps the conversation only while the app runs, and shows each reply's token counts and speed.
+- **Chat…** (⌘K while the menu is open) opens a chat window for trying your text models: pick its default model (set in Settings › Chat) or another downloaded one, choose how much it reasons, and chat. It works whatever Sharing is set to, keeps the conversation only while the app runs, and shows each reply's token counts and speed.
 - **Settings…** (⌘,) opens the Settings window; its sections are described in [Settings](settings.md).
 
 ## Fixing a word from any app
