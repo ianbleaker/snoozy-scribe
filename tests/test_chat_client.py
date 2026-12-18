@@ -54,6 +54,17 @@ def test_no_sampling_fields():
     assert not {"temperature", "top_p", "top_k", "seed"} & set(body)
 
 
+def test_engine_body_fills_sampling_and_a_seed(monkeypatch):
+    from snoozy_scribe.server import models
+
+    monkeypatch.setattr(models, "effective_sampling", lambda repo: {"temperature": 0.7})
+    body = build_request(HISTORY, "", "org/m", "low")
+    before = json.dumps(body)
+    sent = chat_client.engine_body(body)
+    assert sent["temperature"] == 0.7 and isinstance(sent["seed"], int)
+    assert json.dumps(body) == before
+
+
 def test_headers():
     assert chat_client.headers(None)["X-Scribe-Client"] == "Scribe Chat"
     assert "Authorization" not in chat_client.headers(None)

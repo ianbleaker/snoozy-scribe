@@ -17,6 +17,8 @@ from dataclasses import dataclass, field
 from http import HTTPStatus
 from pathlib import Path
 
+from snoozy_scribe.server import models
+
 MAX_TOKENS = 4096
 # Stops long thinking before it eats the whole reply (the Unbound Qwen4
 # card's advice).
@@ -72,6 +74,16 @@ def build_request(history: list[dict], system_prompt: str, model: str, effort: s
     if effort != "off":
         body["thinking_budget"] = THINKING_BUDGET
     return body
+
+
+def engine_body(body: dict) -> dict:
+    """`body` as the engine gets it: the model's sampling (Settings' per-model
+    overrides, else the checkpoint's) and a random seed filled in, as the
+    gateway does for other apps. A copy; `body` is unchanged."""
+    sent = dict(body)
+    models.apply_sampling_defaults("chat/completions", sent, models.effective_sampling(sent["model"]))
+    models.apply_seed("chat/completions", sent)
+    return sent
 
 
 @dataclass
