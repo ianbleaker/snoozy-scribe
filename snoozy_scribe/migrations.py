@@ -16,6 +16,7 @@ def run() -> None:
 
     steps = (
         ("model library", model_library.migrate),
+        ("legacy Whisper model", model_library.migrate_legacy_whisper),
         ("unload settings", models.migrate_model_idle),
         ("Chat window model", chat_client.migrate_default_model),
     )

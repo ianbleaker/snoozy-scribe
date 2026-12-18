@@ -398,3 +398,77 @@ def test_wanted_models_include_enabled_sharing_roles(monkeypatch, state):
     monkeypatch.setattr(models, "assigned", lambda role: f"org/{role}")
     assert ("org/tts", "voice", False) in model_library.wanted_models()
     assert not any(repo in ("org/chat", "org/stt") for repo, _, _ in model_library.wanted_models())
+
+
+# --- migrate_legacy_whisper (#199) -----------------------------------------------
+
+LEGACY = "mlx-community/whisper-large-v3-turbo"
+TWIN = "mlx-community/whisper-large-v3-turbo-asr-fp16"
+
+
+@pytest.fixture
+def config_file():
+    """Write config.yaml; restored after."""
+    import yaml
+
+    path = paths.DEFAULT_CONFIG_PATH
+    saved = path.read_text() if path.exists() else None
+
+    def write(data: dict) -> str:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        text = yaml.safe_dump(data)
+        path.write_text(text)
+        return text
+
+    yield write
+    if saved is None:
+        path.unlink(missing_ok=True)
+    else:
+        path.write_text(saved)
+
+
+def _not_cached(monkeypatch):
+    from snoozy_scribe.server import models
+
+    monkeypatch.setattr(models, "_is_cached", lambda repo, filename: False)
+
+
+def test_legacy_whisper_becomes_its_twin_as_an_override(monkeypatch, state, config_file):
+    from snoozy_scribe import settings_store
+
+    _not_cached(monkeypatch)
+    text = config_file({"whisper_model": LEGACY, "dictation": {"whisper_model": LEGACY}})
+    state({"library": [{"repo": LEGACY, "kind": "speech", "whisper": True}]})
+    model_library.migrate_legacy_whisper()
+    assert settings_store.overrides() == {"whisper_model": TWIN, "dictation": {"whisper_model": TWIN}}
+    assert paths.DEFAULT_CONFIG_PATH.read_text() == text
+    assert load_state()["library"] == []
+    assert load_state()["legacy_whisper_migrated"] is True
+
+
+def test_legacy_whisper_migration_runs_once(monkeypatch, state, config_file):
+    _not_cached(monkeypatch)
+    config_file({"whisper_model": LEGACY})
+    model_library.migrate_legacy_whisper()
+    first = STATE_PATH.read_text()
+    model_library.migrate_legacy_whisper()
+    assert STATE_PATH.read_text() == first
+
+
+def test_legacy_whisper_override_to_something_else_is_left_alone(monkeypatch, state, config_file):
+    from snoozy_scribe import settings_store
+
+    _not_cached(monkeypatch)
+    config_file({"whisper_model": LEGACY})
+    state({"settings": {"whisper_model": "org/other-whisper"}})
+    model_library.migrate_legacy_whisper()
+    assert settings_store.overrides() == {"whisper_model": "org/other-whisper"}
+
+
+def test_legacy_whisper_uncached_gives_the_default(monkeypatch):
+    from snoozy_scribe.models import transcription_model
+    from snoozy_scribe.server.models import default_model
+
+    _not_cached(monkeypatch)
+    monkeypatch.setattr(model_library, "inspect_cached", lambda repo: Kind(None, refused=UNKNOWN))
+    assert transcription_model({"whisper_model": LEGACY}) == default_model("stt")

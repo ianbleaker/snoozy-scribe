@@ -56,6 +56,10 @@ def _cant_use(repo: str, kind: str, whisper: bool = False) -> str | None:
     its library entry); None when it can, or when nothing tells."""
     from snoozy_scribe import model_library
 
+    twin = model_library.LEGACY_TWINS.get(repo)
+    if twin is not None:
+        # Known even when not cached, so a stale setting never loads it (#199).
+        return f"Older MLX Whisper layout; use {twin}."
     found = model_library.kind_of(repo)
     return None if found is None else model_library.mismatch(found, kind, whisper)
 

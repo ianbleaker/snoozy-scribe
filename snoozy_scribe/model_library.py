@@ -100,6 +100,10 @@ def inspect_cached(repo: str) -> Kind:
 ROLE_KINDS = {"stt": SPEECH, "chat": TEXT, "tts": VOICE}
 LIBRARY_KEY = "library"
 MIGRATED_KEY = "library_migrated"
+LEGACY_WHISPER_MIGRATED_KEY = "legacy_whisper_migrated"
+# Repos in the older MLX Whisper layout, which the engine can't load, and
+# their HF-layout twins (#199).
+LEGACY_TWINS = {"mlx-community/whisper-large-v3-turbo": "mlx-community/whisper-large-v3-turbo-asr-fp16"}
 
 
 class Entry(NamedTuple):
@@ -412,6 +416,30 @@ def used_by(repo: str) -> list[str]:
     if any(models.assigned(role) == repo and models.endpoint_enabled(role) for role in models.ROLES):
         labels.append("Sharing")
     return labels
+
+
+def migrate_legacy_whisper() -> None:
+    """Once: a `whisper_model` or `dictation.whisper_model` naming a legacy
+    repo becomes its twin, as a Settings override (config.yaml is never
+    written, so "Reset to default" goes back to it); then a legacy repo
+    that isn't cached leaves the library."""
+    from snoozy_scribe import settings_store
+    from snoozy_scribe.dictation.state import load_state, update_state
+    from snoozy_scribe.server.models import _is_cached
+
+    if load_state().get(LEGACY_WHISPER_MIGRATED_KEY) is True:
+        return
+    config = settings_store.effective_config_or_empty()
+    dictation = config.get("dictation") if isinstance(config.get("dictation"), dict) else {}
+    for value, section in ((config.get("whisper_model"), None), (dictation.get("whisper_model"), "dictation")):
+        if value in LEGACY_TWINS:
+            settings_store.set_override("whisper_model", LEGACY_TWINS[value], section)
+            key = f"{section}.whisper_model" if section else "whisper_model"
+            log.info("%s %s is the older MLX Whisper layout; using %s", key, value, LEGACY_TWINS[value])
+    for legacy in LEGACY_TWINS:
+        if not _is_cached(legacy, "config.json"):
+            forget(legacy)
+    update_state(**{LEGACY_WHISPER_MIGRATED_KEY: True})
 
 
 def models_in_use() -> list[str]:
