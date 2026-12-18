@@ -116,6 +116,7 @@ Everything else under `/v1/` goes to the model's engine (`mlx_vlm.server`), afte
   The engine keeps recent prompts in memory, so a request that repeats an earlier one's messages and adds to the end (an agent's or chat's next turn) skips re-reading them: `usage.prompt_tokens_details.cached_tokens` says how many it reused. Editing or reordering an earlier message loses that, and the whole prompt is read again.
   **Sampling defaults.** A `chat/completions` or `completions` request that sends none of `temperature`, `top_p` or `top_k` gets the model's own recommended values from its `generation_config.json` (none when that file asks for greedy decoding), with any per-model overrides from Settings › Chat › Sampling on top, field by field. Send any one of the three to opt out: the request then keeps exactly what it sent. A request without a `seed` gets a random one, so identical requests give varied answers; send your own `seed` to make a reply repeatable.
 - `POST /v1/audio/transcriptions`, multipart: `file`, `model=stt`, plus the usual OpenAI fields. Returns `{"text": …}`. Whisper's output comes back as is: no vocabulary, filters or cleanup, unlike `/scribe/v1/dictations`. So this is the endpoint for keeping what the speaker actually said, grammar mistakes included (a language tutor, say); in testing it kept more of a learner's mistakes than the dictation path. `prompt` is passed to Whisper as text that came before the clip, which it continues rather than obeys: it steers style (punctuation, casing) and the spelling of names, not grammar, and an instruction in it does nothing. Other speech models get it too, through whatever field each uses to bias toward names and terms (Qwen3-ASR's system prompt, for example); a model with no such field ignores it.
+  `response_format=verbose_json` returns OpenAI's verbose form instead: the model's full result as is, which for Whisper is `text`, `language` (the detected one), `segments` (each with its `start`, `end` and `text`, among others) and `duration` in seconds. When the reply has no `duration`, the gateway adds the length it measured for the clip.
 - `POST /v1/audio/speech`, JSON: `{"model": "tts", "input": …, "voice": "de_female", "response_format": "wav"}`. Returns audio bytes.
 
 ```sh
@@ -123,6 +124,7 @@ URL=$(python3 -c 'import json,os; print(json.load(open(os.path.expanduser("~/Lib
 curl -N "$URL/v1/chat/completions" -H 'content-type: application/json' \
   -d '{"model": "chat", "stream": true, "messages": [{"role": "user", "content": "Hallo!"}]}'
 curl "$URL/v1/audio/transcriptions" -F model=stt -F file=@clip.wav
+curl "$URL/v1/audio/transcriptions" -F model=stt -F response_format=verbose_json -F file=@clip.wav
 curl "$URL/v1/audio/transcriptions" -F model=stt -F language=de \
   -F 'prompt=Gestern hat Frau Okonkwo mit Herrn Brandtner telefoniert.' -F file=@clip.wav
 # With LAN access on, add the key to every request:

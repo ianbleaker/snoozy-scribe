@@ -153,6 +153,23 @@ def test_transcription_records_audio_seconds(gateway_client, store):
     assert record["role"] == "stt" and abs(record["audio_s"] - 1.0) < 0.01
 
 
+def test_verbose_json_transcription_gets_duration(gateway_client, store):
+    from snoozy_scribe.server.engine import silent_wav
+
+    make, _sent = gateway_client
+    clip = {"file": ("a.wav", silent_wav(1.0), "audio/wav")}
+    verbose = {"model": "stt", "response_format": "verbose_json"}
+    reply = {"text": "hi", "language": "en", "segments": [{"start": 0.0, "end": 1.0, "text": "hi"}]}
+    body = make(lambda request: raw(200, reply)).post("/v1/audio/transcriptions", data=verbose, files=clip).json()
+    assert abs(body.pop("duration") - 1.0) < 0.01 and body == reply
+
+    # The engine's own duration wins; plain json replies are left alone.
+    own = make(lambda request: raw(200, {**reply, "duration": 7.5}))
+    assert own.post("/v1/audio/transcriptions", data=verbose, files=clip).json()["duration"] == 7.5
+    plain = make(lambda request: raw(200, {"text": "hi"}))
+    assert plain.post("/v1/audio/transcriptions", data={"model": "stt"}, files=clip).json() == {"text": "hi"}
+
+
 def test_other_paths_not_recorded(gateway_client, store):
     make, _sent = gateway_client
     client = make(lambda request: raw(200, {"data": []}))

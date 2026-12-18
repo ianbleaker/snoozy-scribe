@@ -181,6 +181,32 @@ def apply_seed(path: str, payload: dict) -> bool:
     return True
 
 
+class DurationTap:
+    """Holds a `verbose_json` speech-to-text reply to add the `duration` the
+    engine leaves out (#187), from the gateway's own probe of the clip. A
+    reply that isn't a JSON object, or already has a duration, goes back as
+    is."""
+
+    def __init__(self, duration: float) -> None:
+        self.duration = duration
+        self._parts: list[bytes] = []
+
+    def feed(self, chunk: bytes) -> bytes:
+        self._parts.append(chunk)
+        return b""
+
+    def finish(self) -> bytes:
+        body = b"".join(self._parts)
+        try:
+            data = json.loads(body)
+        except ValueError:
+            return body
+        if not isinstance(data, dict) or data.get("duration") is not None:
+            return body
+        data["duration"] = round(self.duration, 3)
+        return json.dumps(data).encode()
+
+
 def stats_model(requested: object) -> str | None:
     """A stats record's `model` when nothing was resolved: the requested
     value as a string, or None."""
@@ -358,6 +384,9 @@ def create_app(
         recorded = stats_path in STATS_PATHS
         # Serving-stats figures known before sending (#168).
         audio_s = input_chars = None
+        # A speech-to-text request for OpenAI's verbose_json, whose reply
+        # gets the clip's `duration` (#187).
+        verbose = False
         # Whether the gateway asked for the usage event the client didn't.
         strip_usage = False
 
@@ -379,7 +408,8 @@ def create_app(
                 return failure
             data["model"] = [model]
             resolved = model
-            if recorded and endpoint == "stt" and files:
+            verbose = endpoint == "stt" and data.get("response_format", [""])[0] == "verbose_json"
+            if (recorded or verbose) and endpoint == "stt" and files:
                 _key, (filename, audio, _type) = files[0]
                 suffix = Path(filename or "").suffix
                 audio_s = await asyncio.to_thread(audio_decode.probe_duration_bytes, audio, suffix)
@@ -475,6 +505,8 @@ def create_app(
                     tap = stats.SSEUsageTap(strip_usage=strip_usage, started=sent)
                 elif upstream_type.startswith("application/json"):
                     tap = stats.JSONUsageTap()
+            elif verbose and audio_s is not None and upstream.status_code == 200 and upstream_type.startswith("application/json"):
+                tap = DurationTap(audio_s)
 
             async def relay():
                 try:
