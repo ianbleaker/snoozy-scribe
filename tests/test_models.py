@@ -1,6 +1,6 @@
 """models.dictation_models: which speech and cleanup repos dictation loads."""
 
-from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
+from snoozy_scribe.local_llm import DEFAULT_DICTATION_CLEANUP_MODEL
 from snoozy_scribe.models import dictation_models, dictation_speech_notice
 from snoozy_scribe.server.models import default_model
 
@@ -16,7 +16,7 @@ def test_top_level_whisper_model_is_ignored():
 
 
 def test_defaults_when_unset():
-    assert dictation_models({}) == (default_model("stt"), DEFAULT_CLEANUP_MODEL)
+    assert dictation_models({}) == (default_model("stt"), DEFAULT_DICTATION_CLEANUP_MODEL)
 
 
 def test_cleanup_off_gives_none():
@@ -80,10 +80,36 @@ def test_dictation_models_fall_back_on_the_wrong_kind(monkeypatch, caplog):
         {"org/chat": {"model_type": "qwen3"}, "org/parakeet": {"model_type": "parakeet_tdt"}},
     )
     config = {"dictation": {"whisper_model": "org/chat", "cleanup_model": "org/parakeet"}}
-    assert dictation_models(config) == (default_model("stt"), DEFAULT_CLEANUP_MODEL)
+    assert dictation_models(config) == (default_model("stt"), DEFAULT_DICTATION_CLEANUP_MODEL)
     assert "dictation.whisper_model org/chat can't be used" in caplog.text
     # Any speech model is fine for dictation, Whisper or not.
     assert dictation_models({"dictation": {"whisper_model": "org/parakeet"}})[0] == "org/parakeet"
+
+
+def test_transcript_cleanup_model_unset_is_gemma_default():
+    from snoozy_scribe.local_llm import DEFAULT_TRANSCRIPT_CLEANUP_MODEL
+    from snoozy_scribe.models import transcript_cleanup_model
+
+    assert DEFAULT_TRANSCRIPT_CLEANUP_MODEL == "mlx-community/gemma-4-e4b-it-4bit"
+    assert transcript_cleanup_model({}) == DEFAULT_TRANSCRIPT_CLEANUP_MODEL
+    assert transcript_cleanup_model({"transcript_cleanup": {"model": ""}}) == DEFAULT_TRANSCRIPT_CLEANUP_MODEL
+
+
+def test_transcript_cleanup_model_set_text_repo_is_kept(monkeypatch):
+    from snoozy_scribe.models import transcript_cleanup_model
+
+    _cached_configs(monkeypatch, {"org/chat": {"model_type": "qwen3"}})
+    assert transcript_cleanup_model({"transcript_cleanup": {"model": "org/chat"}}) == "org/chat"
+
+
+def test_transcript_cleanup_model_speech_repo_falls_back(monkeypatch, caplog):
+    from snoozy_scribe.local_llm import DEFAULT_TRANSCRIPT_CLEANUP_MODEL
+    from snoozy_scribe.models import transcript_cleanup_model
+
+    _cached_configs(monkeypatch, {"org/parakeet": {"model_type": "parakeet_tdt"}})
+    config = {"transcript_cleanup": {"model": "org/parakeet"}}
+    assert transcript_cleanup_model(config) == DEFAULT_TRANSCRIPT_CLEANUP_MODEL
+    assert "transcript_cleanup.model org/parakeet can't be used" in caplog.text
 
 
 # server.models sampling defaults (#172): the checkpoint's generation_config.json,
@@ -247,3 +273,71 @@ def test_speech_notice_names_an_unusable_choice(monkeypatch):
         "Speech model mlx-community/whisper-large-v3-turbo isn't available, so dictation uses the default; "
         "pick one in Settings › Dictation."
     )
+
+
+# The old seeded cleanup repo in config.yaml counts as unset (#199).
+
+OLD = "mlx-community/Qwen3-4B-Instruct-2507-4bit"
+
+
+def _settings(monkeypatch, base: dict, saved: dict):
+    from snoozy_scribe import settings_store
+
+    monkeypatch.setattr(settings_store, "base_config", lambda: base)
+    monkeypatch.setattr(settings_store, "overrides", lambda: saved)
+
+
+def test_seeded_old_value_in_base_config_gives_default(monkeypatch, caplog):
+    import logging
+
+    from snoozy_scribe.local_llm import DEFAULT_TRANSCRIPT_CLEANUP_MODEL
+    from snoozy_scribe.models import transcript_cleanup_model
+
+    caplog.set_level(logging.INFO)
+    config = {"transcript_cleanup": {"model": OLD}}
+    _settings(monkeypatch, config, {})
+    assert transcript_cleanup_model(config) == DEFAULT_TRANSCRIPT_CLEANUP_MODEL
+    assert "from the seeded config" in caplog.text
+
+
+def test_old_value_picked_in_settings_is_honoured(monkeypatch):
+    from snoozy_scribe.models import transcript_cleanup_model
+
+    _settings(monkeypatch, {"transcript_cleanup": {"model": OLD}}, {"transcript_cleanup": {"model": OLD}})
+    assert transcript_cleanup_model({"transcript_cleanup": {"model": OLD}}) == OLD
+
+
+def test_other_repo_in_base_config_is_kept(monkeypatch):
+    from snoozy_scribe.models import transcript_cleanup_model
+
+    config = {"transcript_cleanup": {"model": "org/other"}}
+    _settings(monkeypatch, config, {})
+    assert transcript_cleanup_model(config) == "org/other"
+
+
+def test_old_value_in_another_config_file_is_honoured(monkeypatch):
+    from snoozy_scribe.models import transcript_cleanup_model
+
+    config = {"transcript_cleanup": {"model": OLD}}
+    _settings(monkeypatch, config, {})
+    assert transcript_cleanup_model(config, default_config=False) == OLD
+
+
+def test_seeded_old_dictation_cleanup_gives_default(monkeypatch):
+    config = {"dictation": {"cleanup_model": OLD}}
+    _settings(monkeypatch, config, {})
+    assert dictation_models(config)[1] == DEFAULT_DICTATION_CLEANUP_MODEL
+    _settings(monkeypatch, config, {"dictation": {"cleanup_model": OLD}})
+    assert dictation_models(config)[1] == OLD
+
+
+def test_seeded_base_with_another_override_still_gives_default(monkeypatch):
+    """Settings' "default" label reads the base config while an override is set."""
+    from snoozy_scribe.local_llm import DEFAULT_TRANSCRIPT_CLEANUP_MODEL
+    from snoozy_scribe.models import transcript_cleanup_model
+
+    base = {"dictation": {"cleanup_model": OLD}, "transcript_cleanup": {"model": OLD}}
+    saved = {"dictation": {"cleanup_model": "org/picked"}, "transcript_cleanup": {"model": "org/picked"}}
+    _settings(monkeypatch, base, saved)
+    assert dictation_models(base)[1] == DEFAULT_DICTATION_CLEANUP_MODEL
+    assert transcript_cleanup_model(base) == DEFAULT_TRANSCRIPT_CLEANUP_MODEL

@@ -17,7 +17,7 @@ from pathlib import Path
 
 from snoozy_scribe import paths
 from snoozy_scribe.config import setting
-from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
+from snoozy_scribe.local_llm import DEFAULT_DICTATION_CLEANUP_MODEL, DEFAULT_TRANSCRIPT_CLEANUP_MODEL
 from snoozy_scribe.settings_store import effective_config_or_empty
 
 log = logging.getLogger(__name__)
@@ -25,12 +25,44 @@ log = logging.getLogger(__name__)
 # Headroom over the summed repo file sizes for the disk-space check.
 DISK_MARGIN = 1.10
 
+# The cleanup model config.example.yaml used to seed, uncommented, into new
+# users' config.yaml (#199). A base config holding exactly this is read as
+# unset, so the new default reaches them; a Settings pick of it is honoured.
+OLD_SEEDED_CLEANUP_MODEL = "mlx-community/Qwen3-4B-Instruct-2507-4bit"
+_seeded_logged: set[str] = set()
+
+
+def _seeded_value(section: str, key: str, model: str | None, default: str, default_config: bool) -> bool:
+    """Whether `model` is the old seeded cleanup repo coming from config.yaml
+    (not from a Settings override) on the default config path; logs once."""
+    if not default_config or model != OLD_SEEDED_CLEANUP_MODEL:
+        return False
+    from snoozy_scribe import settings_store
+
+    # Only a Settings pick of this same repo makes it the user's choice; with
+    # another pick, a config holding the old repo is the base config (as in
+    # Settings' "default" label).
+    saved = settings_store.overrides().get(section)
+    if isinstance(saved, dict) and saved.get(key) == model:
+        return False
+    base = settings_store.base_config().get(section)
+    if not isinstance(base, dict) or base.get(key) != model:
+        return False
+    if f"{section}.{key}" not in _seeded_logged:
+        _seeded_logged.add(f"{section}.{key}")
+        log.info("ignoring %s.%s %s from the seeded config; using %s", section, key, model, default)
+    return True
+
 
 def _cant_use(repo: str, kind: str, whisper: bool = False) -> str | None:
     """Why `repo` can't serve as a `kind` model, from its cached config (or
     its library entry); None when it can, or when nothing tells."""
     from snoozy_scribe import model_library
 
+    twin = model_library.LEGACY_TWINS.get(repo)
+    if twin is not None:
+        # Known even when not cached, so a stale setting never loads it (#199).
+        return f"Older MLX Whisper layout; use {twin}."
     found = model_library.kind_of(repo)
     return None if found is None else model_library.mismatch(found, kind, whisper)
 
@@ -60,7 +92,7 @@ def dictation_models(config: dict) -> tuple[str, str | None]:
     Speech: `dictation.whisper_model`, else the model server's stt default
     (the top-level `whisper_model` is Transcription's own setting, so it
     isn't inherited). Cleanup: `dictation.cleanup_model`, else local_llm's
-    default. A repo whose cached kind doesn't fit gives the default, with a
+    default (the old seeded repo in config.yaml counts as unset, #199). A repo whose cached kind doesn't fit gives the default, with a
     warning (see dictation_speech_notice).
     """
     from snoozy_scribe.model_library import SPEECH, TEXT
@@ -74,12 +106,36 @@ def dictation_models(config: dict) -> tuple[str, str | None]:
         speech = default_model("stt")
     if not setting(config, "cleanup", "dictation"):
         return speech, None
-    cleanup = dictation.get("cleanup_model") or DEFAULT_CLEANUP_MODEL
+    cleanup = dictation.get("cleanup_model")
+    if not cleanup or _seeded_value("dictation", "cleanup_model", cleanup, DEFAULT_DICTATION_CLEANUP_MODEL, True):
+        cleanup = DEFAULT_DICTATION_CLEANUP_MODEL
     problem = _cant_use(cleanup, TEXT)
     if problem is not None:
-        log.warning("dictation.cleanup_model %s can't be used (%s); using %s", cleanup, problem, DEFAULT_CLEANUP_MODEL)
-        cleanup = DEFAULT_CLEANUP_MODEL
+        log.warning("dictation.cleanup_model %s can't be used (%s); using %s", cleanup, problem, DEFAULT_DICTATION_CLEANUP_MODEL)
+        cleanup = DEFAULT_DICTATION_CLEANUP_MODEL
     return speech, cleanup
+
+
+def transcript_cleanup_model(config: dict, *, default_config: bool = True) -> str:
+    """Transcript cleanup's text repo: `transcript_cleanup.model`, else
+    local_llm's transcript default. A repo whose cached kind doesn't fit
+    gives the default, with a warning; config isn't rewritten. With
+    `default_config` (the run reads the default config.yaml), the old seeded
+    repo in config.yaml counts as unset (#199); another --config file's
+    value is always honoured."""
+    from snoozy_scribe.model_library import TEXT
+
+    section = config.get("transcript_cleanup") if isinstance(config.get("transcript_cleanup"), dict) else {}
+    model = section.get("model")
+    if not model or _seeded_value("transcript_cleanup", "model", model, DEFAULT_TRANSCRIPT_CLEANUP_MODEL, default_config):
+        model = DEFAULT_TRANSCRIPT_CLEANUP_MODEL
+    problem = _cant_use(model, TEXT)
+    if problem is not None:
+        log.warning(
+            "transcript_cleanup.model %s can't be used (%s); using %s", model, problem, DEFAULT_TRANSCRIPT_CLEANUP_MODEL
+        )
+        return DEFAULT_TRANSCRIPT_CLEANUP_MODEL
+    return model
 
 
 def dictation_speech_notice(config: dict) -> str | None:

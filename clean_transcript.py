@@ -14,7 +14,7 @@ from pathlib import Path
 
 from snoozy_scribe import paths
 from snoozy_scribe.config import ConfigError, setting
-from snoozy_scribe.settings_store import effective_config
+from snoozy_scribe.settings_store import _is_default, effective_config
 from snoozy_scribe.transcript_format import DERIVED_SUFFIXES
 
 # Seconds one chunk's request may take, the engine's start and load included.
@@ -46,8 +46,8 @@ def main() -> None:
         sys.exit(f"error: {transcript.name} is a derived file; pass the original transcript .md")
 
     # Imported after argument checks.
-    from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL, LocalLLM
-    from snoozy_scribe.models import resolve_model_path
+    from snoozy_scribe.local_llm import LocalLLM
+    from snoozy_scribe.models import resolve_model_path, transcript_cleanup_model
     from snoozy_scribe.transcript_cleanup import clean_transcript, parse_transcript
 
     try:
@@ -60,8 +60,7 @@ def main() -> None:
         config = effective_config(args.config)
     except ConfigError as e:
         sys.exit(f"error: {e}")
-    settings = config.get("transcript_cleanup") or {}
-    model = settings.get("model", DEFAULT_CLEANUP_MODEL)
+    model = transcript_cleanup_model(config, default_config=_is_default(args.config))
 
     start_time = time.monotonic()
     resolve_model_path(model, on_download=lambda: print(f"Downloading {model}…"))
@@ -83,7 +82,8 @@ def main() -> None:
     print(f"Wrote {result['changes_path']}")
     print(
         f"Lines sent: {result['lines_sent']}, dropped: {result['dropped']}, "
-        f"rewritten: {result['rewritten']}, guard fallbacks: {result['guard_fallbacks']}, "
+        f"rewritten: {result['rewritten']}, realigned: {result['realigned']}, "
+        f"guard fallbacks: {result['guard_fallbacks']}, "
         f"drops refused: {result['drop_refused']} ({elapsed:.0f}s)"
     )
 

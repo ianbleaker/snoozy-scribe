@@ -16,6 +16,7 @@ refused with a reason.
 
 from __future__ import annotations
 
+import contextvars
 import logging
 from collections.abc import Iterable, Mapping
 from typing import NamedTuple
@@ -100,6 +101,13 @@ def inspect_cached(repo: str) -> Kind:
 ROLE_KINDS = {"stt": SPEECH, "chat": TEXT, "tts": VOICE}
 LIBRARY_KEY = "library"
 MIGRATED_KEY = "library_migrated"
+LEGACY_WHISPER_MIGRATED_KEY = "legacy_whisper_migrated"
+# A Settings scan's {repo: kind} while entries() resolves the wanted models,
+# so kind_of answers from it instead of reading the cache.
+_scan_kinds: contextvars.ContextVar[Mapping[str, Kind] | None] = contextvars.ContextVar("scan_kinds", default=None)
+# Repos in the older MLX Whisper layout, which the engine can't load, and
+# their HF-layout twins (#199).
+LEGACY_TWINS = {"mlx-community/whisper-large-v3-turbo": "mlx-community/whisper-large-v3-turbo-asr-fp16"}
 
 
 class Entry(NamedTuple):
@@ -134,14 +142,17 @@ def _write(items: list[dict]) -> None:
 
 def entries(cached: Iterable[str] | Mapping[str, Kind] | None = None) -> list[Entry]:
     """Every cached repo with its kind, then the added repos that aren't
-    cached. `cached` is the cached repo ids when the caller has them, or a
-    Settings scan's {repo: kind} (classified on its worker, so a refresh
-    reads no files); None scans the cache."""
+    cached, then the repos a feature uses that are neither (wanted_models,
+    #199), so a used model is listed even before it is downloaded or after
+    it is deleted. `cached` is the cached repo ids when the caller has them,
+    or a Settings scan's {repo: kind} (classified on its worker, so a
+    refresh reads no files); None scans the cache."""
     if cached is None:
         from snoozy_scribe.server.models import cached_repos
 
         cached = [repo.repo_id for repo in cached_repos()]
-    kinds = cached if isinstance(cached, Mapping) else {}
+    scanned = isinstance(cached, Mapping)
+    kinds = cached if scanned else {}
     cached = list(cached)
     stored = {item["repo"]: item for item in _stored()}
     result = []
@@ -156,7 +167,47 @@ def entries(cached: Iterable[str] | Mapping[str, Kind] | None = None) -> list[En
             result.append(Entry(repo, kind.kind, kind.whisper, kind.vision, mlx, kind.refused, True))
     listed = set(cached)
     result += [_from_item(item) for repo, item in stored.items() if repo not in listed]
+    listed |= set(stored)
+    # With a scan's kinds, resolving the features' models reads no files.
+    token = _scan_kinds.set(kinds if scanned else None)
+    try:
+        wanted = wanted_models()
+    finally:
+        _scan_kinds.reset(token)
+    result += [Entry(repo, kind, whisper) for repo, kind, whisper in wanted if repo not in listed]
     return result
+
+
+def wanted_models() -> list[tuple[str, str, bool]]:
+    """(repo, kind, whisper) for each feature's effective model, whether its
+    default or the user's pick: dictation's speech and cleanup (when on)
+    models, transcription's Whisper, transcript cleanup's, the Chat window's
+    default and each enabled Sharing role's. One per repo, in that order; a
+    repo wanted both as a Whisper and as any speech model counts as Whisper."""
+    from snoozy_scribe import models as local_models
+    from snoozy_scribe import settings_store
+    from snoozy_scribe.server import models
+
+    config = settings_store.effective_config_or_empty()
+    speech, cleanup = local_models.dictation_models(config)
+    wanted = [
+        (speech, SPEECH, False),
+        (cleanup, TEXT, False),
+        (local_models.transcription_model(config), SPEECH, True),
+        (local_models.transcript_cleanup_model(config), TEXT, False),
+        (chat_default(), TEXT, False),
+    ]
+    wanted += [(models.assigned(role), ROLE_KINDS[role], False) for role in models.ROLES if models.endpoint_enabled(role)]
+    found: dict[str, tuple[str, str, bool]] = {}
+    for repo, kind, whisper in wanted:
+        if not repo:
+            continue
+        if repo in found:
+            first = found[repo]
+            found[repo] = (repo, first[1], first[2] or (whisper and first[1] == kind))
+        else:
+            found[repo] = (repo, kind, whisper)
+    return list(found.values())
 
 
 def _from_item(item: dict, cached: bool = False) -> Entry:
@@ -174,7 +225,9 @@ def _from_item(item: dict, cached: bool = False) -> Entry:
 def kind_of(repo: str) -> Kind | None:
     """`repo`'s kind from its cached config, else from its library entry;
     None when neither tells."""
-    found = inspect_cached(repo)
+    scan = _scan_kinds.get()
+    # In a scan, a repo it doesn't hold isn't cached.
+    found = (scan.get(repo) or Kind(None)) if scan is not None else inspect_cached(repo)
     if found.kind is not None:
         return found
     for item in _stored():
@@ -361,23 +414,45 @@ def used_by(repo: str) -> list[str]:
     config and the saved choices."""
     from snoozy_scribe import models as local_models
     from snoozy_scribe import settings_store
-    from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
     from snoozy_scribe.server import models
 
     config = settings_store.effective_config_or_empty()
-    cleanup = config.get("transcript_cleanup") if isinstance(config.get("transcript_cleanup"), dict) else {}
     labels = []
     if repo in local_models.dictation_models(config):
         labels.append("Dictation")
     if local_models.transcription_model(config) == repo:
         labels.append("Transcription")
-    if (cleanup.get("model") or DEFAULT_CLEANUP_MODEL) == repo:
+    if local_models.transcript_cleanup_model(config) == repo:
         labels.append("Transcript cleanup")
     if chat_default() == repo:
         labels.append("Chat")
     if any(models.assigned(role) == repo and models.endpoint_enabled(role) for role in models.ROLES):
         labels.append("Sharing")
     return labels
+
+
+def migrate_legacy_whisper() -> None:
+    """Once: a `whisper_model` or `dictation.whisper_model` naming a legacy
+    repo becomes its twin, as a Settings override (config.yaml is never
+    written, so "Reset to default" goes back to it); then a legacy repo
+    that isn't cached leaves the library."""
+    from snoozy_scribe import settings_store
+    from snoozy_scribe.dictation.state import load_state, update_state
+    from snoozy_scribe.server.models import _is_cached
+
+    if load_state().get(LEGACY_WHISPER_MIGRATED_KEY) is True:
+        return
+    config = settings_store.effective_config_or_empty()
+    dictation = config.get("dictation") if isinstance(config.get("dictation"), dict) else {}
+    for value, section in ((config.get("whisper_model"), None), (dictation.get("whisper_model"), "dictation")):
+        if value in LEGACY_TWINS:
+            settings_store.set_override("whisper_model", LEGACY_TWINS[value], section)
+            key = f"{section}.whisper_model" if section else "whisper_model"
+            log.info("%s %s is the older MLX Whisper layout; using %s", key, value, LEGACY_TWINS[value])
+    for legacy in LEGACY_TWINS:
+        if not _is_cached(legacy, "config.json"):
+            forget(legacy)
+    update_state(**{LEGACY_WHISPER_MIGRATED_KEY: True})
 
 
 def models_in_use() -> list[str]:

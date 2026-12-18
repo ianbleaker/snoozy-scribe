@@ -21,7 +21,7 @@ import objc
 from snoozy_scribe import cocoa_ui, model_library, paths, settings_store
 from snoozy_scribe import models as local_models
 from snoozy_scribe.config import ConfigError, setting, transcription_settings
-from snoozy_scribe.local_llm import DEFAULT_CLEANUP_MODEL
+from snoozy_scribe.local_llm import DEFAULT_TRANSCRIPT_CLEANUP_MODEL
 from snoozy_scribe.server import models as server_models
 from snoozy_scribe.settings_sections.controls import ON, VocabularyChecklist, set_on
 from snoozy_scribe.settings_sections.model_picker import ModelPickerRow, ModelStatus, set_warning, warning_line
@@ -247,9 +247,9 @@ class TranscriptionSection:
             self._status,
             t,
             choices=lambda: model_library.choices(
-                model_library.TEXT, DEFAULT_CLEANUP_MODEL, cached=self._status.cached_kinds()
+                model_library.TEXT, DEFAULT_TRANSCRIPT_CLEANUP_MODEL, cached=self._status.cached_kinds()
             ),
-            current=lambda: settings_store.get("model", CLEANUP) or self._cleanup_default(),
+            current=lambda: local_models.transcript_cleanup_model(settings_store.effective_config_or_empty()),
             default=self._cleanup_default,
             has_override=lambda: _has_override("model", CLEANUP),
             on_pick=lambda repo: settings_store.set_override("model", repo, CLEANUP),
@@ -266,8 +266,7 @@ class TranscriptionSection:
 
     @staticmethod
     def _cleanup_default() -> str:
-        section = settings_store.base_config().get(CLEANUP)
-        return (section.get("model") if isinstance(section, dict) else None) or DEFAULT_CLEANUP_MODEL
+        return local_models.transcript_cleanup_model(settings_store.base_config())
 
     # --- shown / hidden ------------------------------------------------------
 

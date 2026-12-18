@@ -30,8 +30,16 @@ DEFAULT_MAX_DROP_WORDS = DEFAULTS["transcript_cleanup"]["max_drop_words"]
 
 _LINE = re.compile(r"^\[(?P<ts>[^\]]+)\] (?P<speaker>[^:]+): (?P<text>.*)$")
 _REPLY_LINE = re.compile(r"^(\d+):\s?(.*)$")
+# um, uh, er(m), hmm, mm(m), mhm, ah, in any length and case (#199). Hyphenated
+# words ("uh-huh", "mm-hmm") are words in their own right, never fillers.
+_FILLER = re.compile(r"^(u+m+|u+h+|e+r+m*|h+m+|m+h*m+|a+h+)$", re.IGNORECASE)
+# Punctuation stripped from each end of a whitespace token; inner hyphens and
+# apostrophes stay.
+_EDGE_PUNCT = re.compile(r"^[^\w]+|[^\w]+$")
 
-STAT_KEYS = ("lines_sent", "dropped", "rewritten", "guard_fallbacks", "drop_refused")
+STAT_KEYS = ("lines_sent", "dropped", "rewritten", "realigned", "guard_fallbacks", "drop_refused")
+# How far a reply line may have shifted from its item and still be realigned.
+REALIGN_OFFSETS = (-1, 1, -2, 2)
 
 
 def parse_transcript(text: str) -> tuple[dict, list[str]]:
@@ -79,6 +87,68 @@ def only_deletes_words(original: str, new: str) -> bool:
     return all(word in remaining for word in _words(new))
 
 
+def _tokens(text: str) -> list[str]:
+    """Whitespace tokens, lowercased, with surrounding punctuation stripped.
+    Unlike `_words`, "Uh-huh." stays one token."""
+    return [t for t in (_EDGE_PUNCT.sub("", raw).lower() for raw in text.split()) if t]
+
+
+def _is_filler(token: str) -> bool:
+    return bool(_FILLER.match(token))
+
+
+def _is_repeat(run: list[str], before: list[str], after: list[str]) -> bool:
+    """Whether `run` is one or more copies of a 1–3 word phrase that equals
+    the words right before or right after it."""
+    for size in range(1, 4):
+        if len(run) % size:
+            continue
+        unit = run[:size]
+        if run != unit * (len(run) // size):
+            continue
+        if before[-size:] == unit or after[:size] == unit:
+            return True
+    return False
+
+
+def deletes_only_fillers_or_repeats(original: str, new: str) -> bool:
+    """True if `new` is `original` with only fillers and adjacent repeats
+    deleted ("Uh, yeah." → "Yeah.", "let me let me back up" → "let me back
+    up"). Case and surrounding punctuation are ignored; any other change,
+    or deleting everything, fails."""
+    a, b = _tokens(original), _tokens(new)
+    if not b or a == b:
+        return False
+    for tag, i1, i2, _j1, _j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if tag == "equal":
+            continue
+        if tag != "delete":
+            return False
+        run = [t for t in a[i1:i2] if not _is_filler(t)]
+        if not run:
+            continue
+        # Neighbours skip fillers, so "I, uh, I think" → "I think" is a repeat.
+        before = [t for t in a[:i1] if not _is_filler(t)]
+        after = [t for t in a[i2:] if not _is_filler(t)]
+        if not _is_repeat(run, before, after):
+            return False
+    return True
+
+
+def passes_guards(original: str, new: str, min_similarity: float) -> bool:
+    """Whether a rewrite of `original` is safe to keep. A rewrite that only
+    deletes fillers or adjacent repeats always is, so short lines aren't
+    rejected on similarity alone (#199); otherwise it must be similar, not
+    much longer, and only delete words."""
+    if only_deletes_words(original, new) and deletes_only_fillers_or_repeats(original, new):
+        return True
+    return (
+        word_similarity(original, new) >= min_similarity
+        and len(new) <= 1.5 * len(original) + 40
+        and only_deletes_words(original, new)
+    )
+
+
 def changed_spans(original: str, new: str) -> str:
     """The changed word spans of a rewrite, each with one unchanged word of
     context per side, e.g. "`lose, um, I` → `lose, I`; `we just, we're doing` → `we just are doing`".
@@ -103,6 +173,17 @@ def changed_spans(original: str, new: str) -> str:
     return "; ".join(spans)
 
 
+def strip_speaker(new: str, original: str, speakers: set[str]) -> str:
+    """`new` without a leading "<Name>:" echo of any speaker in the chunk
+    (models echo the line's speaker, or a neighbour's when a reply shifts,
+    #199), unless the original itself starts that way."""
+    for speaker in speakers:
+        echo = f"{speaker}:"
+        if new.startswith(echo) and not original.startswith(echo):
+            return new[len(echo) :].lstrip()
+    return new
+
+
 def apply_reply(
     items: list[tuple[int, str, str]],
     reply: dict[int, str | None],
@@ -110,38 +191,57 @@ def apply_reply(
     max_drop_words: int,
     stats: Counter,
 ) -> list[str | None]:
-    """The new text for each item (None = drop), after the per-line guards."""
-    results: list[str | None] = []
-    for local_id, speaker, original in items:
+    """The new text for each item (None = drop), after the per-line guards.
+
+    A reply line that fails the guards against its own item may have shifted
+    (a model giving line N the text of line N+1, #199): it is moved to the
+    one not-yet-matched item within two lines that it passes against, if
+    exactly one does. A DROP is never moved; an item left without a passing
+    reply keeps its original text."""
+    speakers = {speaker for _, speaker, _ in items}
+    results: list[str | None] = [original for _, _, original in items]
+    settled: set[int] = set()
+    failing: list[tuple[int, str]] = []
+    for index, (local_id, _speaker, original) in enumerate(items):
         if local_id not in reply:
-            results.append(original)
             continue
         new = reply[local_id]
         if new is None:
+            settled.add(index)
             # A question is never content-free, however short (as in merge_tracks).
             if len(_words(original)) > max_drop_words or original.rstrip().endswith("?"):
                 stats["drop_refused"] += 1
-                results.append(original)
             else:
                 stats["dropped"] += 1
-                results.append(None)
+                results[index] = None
             continue
-        # The model sometimes echoes the speaker despite the prompt; strip it
-        # so the guards judge only the text.
-        echo = f"{speaker}:"
-        if new.startswith(echo) and not original.startswith(echo):
-            new = new[len(echo) :].lstrip()
-        if (
-            word_similarity(original, new) < min_similarity
-            or len(new) > 1.5 * len(original) + 40
-            or not only_deletes_words(original, new)
-        ):
-            stats["guard_fallbacks"] += 1
-            results.append(original)
+        new = strip_speaker(new, original, speakers)
+        if passes_guards(original, new, min_similarity):
+            settled.add(index)
+            results[index] = new
+            if new != original:
+                stats["rewritten"] += 1
+        else:
+            failing.append((index, new))
+
+    for index, new in failing:
+        candidates = [
+            target
+            for target in (index + offset for offset in REALIGN_OFFSETS)
+            if 0 <= target < len(items)
+            and target not in settled
+            and passes_guards(items[target][2], new, min_similarity)
+        ]
+        if len(candidates) != 1:
             continue
-        if new != original:
+        target = candidates[0]
+        settled.add(target)
+        results[target] = new
+        stats["realigned"] += 1
+        if new != items[target][2]:
             stats["rewritten"] += 1
-        results.append(new)
+
+    stats["guard_fallbacks"] += sum(1 for index, _ in failing if index not in settled)
     return results
 
 
