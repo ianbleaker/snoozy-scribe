@@ -14,7 +14,7 @@ The models (roughly 7 GB) load on first use and unload when idle, so an idle app
 - **ctrl+Option+D** (`dictation.toggle_hotkey`) starts a hands-free recording; press it again to stop. The hold key does nothing meanwhile.
 - **Add selected text** can also get a hotkey (`dictation.add_selection_hotkey`).
 
-Rebind any of them in **Settings… › Dictation › Hotkeys**: click **Change…**, then press the key or mouse button you want (Esc cancels, ⌫ clears Add selected text). The hold key can be any modifier, an F-key or mouse button 3 and up; the others take optional modifiers plus a key or button. Foot pedals and macro pads that send F13–F19 or extra mouse buttons work too; controllers that only show up as gamepads don't. Keys that type need a modifier, and left/right click can't be bound.
+Rebind any of them in **Settings… › Dictation › Hotkeys**: click **Change…**, then press the key or mouse button you want (Esc cancels, ⌫ clears Add selected text). The hold key can be any modifier, an F-key or mouse button 3 and up; the others take optional modifiers plus a key or button. Foot pedals and macro pads that send F13–F19 or extra mouse buttons work too; controllers that only show up as gamepads don't. Keys that type need a modifier, and left/right click can't be bound. Your bindings are saved as these `dictation.*` keys in `settings/config.yaml`, so you can also set them there. **Reset to defaults** removes them. A bad or clashing binding in the file falls back to its default, with a message.
 
 ## The pill and toasts
 

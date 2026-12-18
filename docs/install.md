@@ -51,16 +51,16 @@ The grants are tied to the app's signature, so they survive updates and moving t
 
 ## Where things live
 
-Your settings and data live outside the repo, in `~/Library/Application Support/snoozy-scribe/`. The first run of the app or any of the scripts creates it, with a default `settings/config.yaml` and `settings/vocabulary/vocabulary.example.md`. It never overwrites a file that's already there.
+Your settings and data live outside the repo, in `~/Library/Application Support/snoozy-scribe/`. The first run of the app or any of the scripts creates it, with `settings/vocabulary/vocabulary.example.md` (never overwritten). `settings/config.yaml` is created on your first change in Settings, and holds only what you've changed (see [Config](settings.md#config)).
 
 ```
-settings/config.yaml           your config
+settings/config.yaml           the settings you've changed (created on the first change)
 settings/vocabulary/<name>.md  vocabularies
 settings/prompts/<name>.md     optional prompt overrides (see settings.md, Config)
 data/models/                   model weights from older versions (still used until deleted in Settings › Models)
 data/input/                    drop folder for Craig exports
 data/cache/partial/            per-track segment cache for audio file transcription
-data/dictation-state.json      menu and Settings choices (vocabularies, hotkeys, model server, model library, appearance)
+data/dictation-state.json      app records: ticked vocabularies, model library, appearance, Chat window, the model server's API key
 server.json                    the model server's address, while it's on
 ```
 
