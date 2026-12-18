@@ -477,3 +477,16 @@ def test_legacy_whisper_uncached_gives_the_default(monkeypatch):
     _not_cached(monkeypatch)
     monkeypatch.setattr(model_library, "inspect_cached", lambda repo: Kind(None, refused=UNKNOWN))
     assert transcription_model({"whisper_model": LEGACY}) == default_model("stt")
+
+
+def test_scan_kinds_answers_kind_of_without_reading(monkeypatch):
+    def fail(repo):
+        raise AssertionError(f"read {repo}")
+
+    monkeypatch.setattr(model_library, "inspect_cached", fail)
+    with model_library.scan_kinds({"org/lm": Kind("text")}):
+        assert model_library.kind_of("org/lm") == Kind("text")
+    read = []
+    monkeypatch.setattr(model_library, "inspect_cached", lambda repo: read.append(repo) or Kind("text"))
+    assert model_library.kind_of("org/lm") == Kind("text")
+    assert read == ["org/lm"]
