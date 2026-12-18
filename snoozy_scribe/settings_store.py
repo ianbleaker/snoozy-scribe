@@ -1,17 +1,21 @@
-"""Settings choices layered over config.yaml.
+"""The default config.yaml as a sparse settings store.
 
-Settings saves what the user changes into the `settings` dict of
-data/dictation-state.json, shaped like config.yaml. `effective_config()`
-merges it over config.yaml, and every reader of the default config (the
-app, transcribe.py, clean_transcript.py, the Transcribe audio window) goes
-through it, so a choice made in Settings applies everywhere. config.yaml
-itself is never written: it stays the user's hand-edited defaults.
+settings/config.yaml holds only the keys someone set: Settings writes its
+choices there (`set_override`, `update`), and hand edits are read the same
+way. Everything absent falls back to the package defaults (config.DEFAULTS
+and the defaults next to each reader), so a shipped default change reaches
+everyone and "Reset to default" just deletes the key. Every reader of the
+default config (the app, transcribe.py, clean_transcript.py, the Transcribe
+audio window) goes through `effective_config()`.
 
-Merge rules: the `dictation`, `transcript_cleanup` and `notifications`
-sections merge one level deep; every other key is replaced whole, so removing a speaker or a
-vocabulary works. A `language` of "auto" means the key is absent (auto-
-detect), since storing None would delete the override instead. A config
-file other than the default one is returned as-is.
+A missing default config.yaml is {}. A `language` of "auto" reads as absent
+(auto-detect). A config file other than the default one (`--config`) is
+read as-is and never written.
+
+Writes take an flock on settings/.config.lock, re-read the file, apply the
+change and replace the file atomically, so a hand edit made meanwhile is
+kept; a file that isn't valid YAML is never overwritten. Comments in the
+file don't survive an app write.
 
 `set_override` and the listeners run on the main thread.
 """
@@ -62,20 +66,16 @@ def _is_default(path: Path) -> bool:
 
 
 def effective_config(path: Path = paths.DEFAULT_CONFIG_PATH) -> dict:
-    """config.yaml at `path`, with Settings' overrides applied when it is the
-    default config. Raises ConfigError like load_config on a missing or bad file."""
-    config = load_config(path)
-    if not _is_default(path):
-        return config
-    config = copy.deepcopy(config)
-    for key, value in overrides().items():
-        if key in MERGED_SECTIONS and isinstance(value, dict):
-            section = config.get(key)
-            merged = dict(section) if isinstance(section, dict) else {}
-            merged.update(value)
-            config[key] = merged
-        else:
-            config[key] = copy.deepcopy(value)
+    """The config at `path`, with a `language` of "auto" removed (auto-detect).
+
+    The default config.yaml counts as {} when missing, since nothing seeds
+    it. Raises ConfigError like load_config on a bad file, or a missing one
+    at another path.
+    """
+    if _is_default(path):
+        config = read_store()
+    else:
+        config = load_config(path)
     if config.get("language") == AUTO_LANGUAGE:
         config.pop("language")
     return config
@@ -118,22 +118,27 @@ def get(key: str, section: str | None = None, default=None):
 
 
 def set_override(key: str, value, section: str | None = None) -> None:
-    """Save one choice; None removes it, falling back to config.yaml."""
-    saved = copy.deepcopy(overrides())
-    if section is None:
-        target = saved
-    else:
-        target = saved.get(section)
-        if not isinstance(target, dict):
-            target = {}
-        saved[section] = target
-    if value is None:
-        target.pop(key, None)
-    else:
-        target[key] = value
-    if section is not None and not target:
-        saved.pop(section, None)
-    update_state(**{KEY: saved or None})
+    """Save one choice into the default config.yaml; None deletes the key,
+    so the package default applies. A config.yaml that isn't valid YAML is
+    left alone: the choice is logged and dropped."""
+
+    def change(config: dict) -> None:
+        target = config
+        if section is not None:
+            target = config.get(section)
+            if not isinstance(target, dict):
+                target = {}
+                config[section] = target
+        if value is None:
+            target.pop(key, None)
+        else:
+            target[key] = copy.deepcopy(value)
+
+    try:
+        update(change)
+    except ConfigError as e:
+        log.warning("couldn't save %s: %s", f"{section}.{key}" if section else key, e)
+        return
     _listeners.notify()
 
 

@@ -438,15 +438,14 @@ def _not_cached(monkeypatch):
     monkeypatch.setattr(models, "_is_cached", lambda repo, filename: False)
 
 
-def test_legacy_whisper_becomes_its_twin_as_an_override(monkeypatch, state, config_file):
+def test_legacy_whisper_becomes_its_twin_in_config(monkeypatch, state, config_file):
     from snoozy_scribe import settings_store
 
     _not_cached(monkeypatch)
-    text = config_file({"whisper_model": LEGACY, "dictation": {"whisper_model": LEGACY}})
+    config_file({"whisper_model": LEGACY, "dictation": {"whisper_model": LEGACY}})
     state({"library": [{"repo": LEGACY, "kind": "speech", "whisper": True}]})
     model_library.migrate_legacy_whisper()
-    assert settings_store.overrides() == {"whisper_model": TWIN, "dictation": {"whisper_model": TWIN}}
-    assert paths.DEFAULT_CONFIG_PATH.read_text() == text
+    assert settings_store.read_store() == {"whisper_model": TWIN, "dictation": {"whisper_model": TWIN}}
     assert load_state()["library"] == []
     assert load_state()["legacy_whisper_migrated"] is True
 
@@ -460,14 +459,11 @@ def test_legacy_whisper_migration_runs_once(monkeypatch, state, config_file):
     assert STATE_PATH.read_text() == first
 
 
-def test_legacy_whisper_override_to_something_else_is_left_alone(monkeypatch, state, config_file):
-    from snoozy_scribe import settings_store
-
+def test_legacy_whisper_other_repo_is_left_alone(monkeypatch, state, config_file):
     _not_cached(monkeypatch)
-    config_file({"whisper_model": LEGACY})
-    state({"settings": {"whisper_model": "org/other-whisper"}})
+    text = config_file({"whisper_model": "org/other-whisper"})
     model_library.migrate_legacy_whisper()
-    assert settings_store.overrides() == {"whisper_model": "org/other-whisper"}
+    assert paths.DEFAULT_CONFIG_PATH.read_text() == text
 
 
 def test_legacy_whisper_uncached_gives_the_default(monkeypatch):

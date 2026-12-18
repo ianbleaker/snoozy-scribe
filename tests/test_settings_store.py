@@ -65,3 +65,50 @@ def test_without(store):
     store.write_text(yaml.safe_dump({"language": "de", "dictation": {"cleanup": False, "history_size": 5}}))
     assert settings_store.without("cleanup", "dictation")["dictation"] == {"history_size": 5}
     assert "language" not in settings_store.without("language")
+
+
+def test_effective_config_missing_default_is_empty(store, tmp_path):
+    store.unlink(missing_ok=True)
+    assert settings_store.effective_config() == {}
+    with pytest.raises(ConfigError):
+        settings_store.effective_config(tmp_path / "absent.yaml")
+
+
+def test_effective_config_drops_auto_language(store):
+    store.write_text("language: auto\nkeep_awake: false\n")
+    assert settings_store.effective_config() == {"keep_awake": False}
+
+
+def test_set_override_writes_and_deletes(store):
+    store.write_text("")
+    calls = []
+
+    def listener():
+        calls.append(1)
+
+    settings_store.add_listener(listener)
+    try:
+        settings_store.set_override("cleanup", False, "dictation")
+        assert _read(store) == {"dictation": {"cleanup": False}}
+        settings_store.set_override("cleanup", None, "dictation")
+        assert _read(store) == {}
+    finally:
+        settings_store.remove_listener(listener)
+    assert len(calls) == 2
+
+
+def test_set_override_on_invalid_yaml_logs_and_skips(store, caplog):
+    store.write_text("dictation: [unclosed\n")
+    calls = []
+
+    def listener():
+        calls.append(1)
+
+    settings_store.add_listener(listener)
+    try:
+        settings_store.set_override("keep_awake", False)
+    finally:
+        settings_store.remove_listener(listener)
+    assert store.read_text() == "dictation: [unclosed\n"
+    assert "couldn't save keep_awake" in caplog.text
+    assert calls == []
