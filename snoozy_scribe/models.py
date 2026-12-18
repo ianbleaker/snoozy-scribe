@@ -17,7 +17,7 @@ from pathlib import Path
 
 from snoozy_scribe import paths
 from snoozy_scribe.config import setting
-from snoozy_scribe.local_llm import DEFAULT_DICTATION_CLEANUP_MODEL
+from snoozy_scribe.local_llm import DEFAULT_DICTATION_CLEANUP_MODEL, DEFAULT_TRANSCRIPT_CLEANUP_MODEL
 from snoozy_scribe.settings_store import effective_config_or_empty
 
 log = logging.getLogger(__name__)
@@ -80,6 +80,23 @@ def dictation_models(config: dict) -> tuple[str, str | None]:
         log.warning("dictation.cleanup_model %s can't be used (%s); using %s", cleanup, problem, DEFAULT_DICTATION_CLEANUP_MODEL)
         cleanup = DEFAULT_DICTATION_CLEANUP_MODEL
     return speech, cleanup
+
+
+def transcript_cleanup_model(config: dict) -> str:
+    """Transcript cleanup's text repo: `transcript_cleanup.model`, else
+    local_llm's transcript default. A repo whose cached kind doesn't fit
+    gives the default, with a warning; config isn't rewritten."""
+    from snoozy_scribe.model_library import TEXT
+
+    section = config.get("transcript_cleanup") if isinstance(config.get("transcript_cleanup"), dict) else {}
+    model = section.get("model") or DEFAULT_TRANSCRIPT_CLEANUP_MODEL
+    problem = _cant_use(model, TEXT)
+    if problem is not None:
+        log.warning(
+            "transcript_cleanup.model %s can't be used (%s); using %s", model, problem, DEFAULT_TRANSCRIPT_CLEANUP_MODEL
+        )
+        return DEFAULT_TRANSCRIPT_CLEANUP_MODEL
+    return model
 
 
 def dictation_speech_notice(config: dict) -> str | None:

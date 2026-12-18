@@ -86,6 +86,32 @@ def test_dictation_models_fall_back_on_the_wrong_kind(monkeypatch, caplog):
     assert dictation_models({"dictation": {"whisper_model": "org/parakeet"}})[0] == "org/parakeet"
 
 
+def test_transcript_cleanup_model_unset_is_gemma_default():
+    from snoozy_scribe.local_llm import DEFAULT_TRANSCRIPT_CLEANUP_MODEL
+    from snoozy_scribe.models import transcript_cleanup_model
+
+    assert DEFAULT_TRANSCRIPT_CLEANUP_MODEL == "mlx-community/gemma-4-e4b-it-4bit"
+    assert transcript_cleanup_model({}) == DEFAULT_TRANSCRIPT_CLEANUP_MODEL
+    assert transcript_cleanup_model({"transcript_cleanup": {"model": ""}}) == DEFAULT_TRANSCRIPT_CLEANUP_MODEL
+
+
+def test_transcript_cleanup_model_set_text_repo_is_kept(monkeypatch):
+    from snoozy_scribe.models import transcript_cleanup_model
+
+    _cached_configs(monkeypatch, {"org/chat": {"model_type": "qwen3"}})
+    assert transcript_cleanup_model({"transcript_cleanup": {"model": "org/chat"}}) == "org/chat"
+
+
+def test_transcript_cleanup_model_speech_repo_falls_back(monkeypatch, caplog):
+    from snoozy_scribe.local_llm import DEFAULT_TRANSCRIPT_CLEANUP_MODEL
+    from snoozy_scribe.models import transcript_cleanup_model
+
+    _cached_configs(monkeypatch, {"org/parakeet": {"model_type": "parakeet_tdt"}})
+    config = {"transcript_cleanup": {"model": "org/parakeet"}}
+    assert transcript_cleanup_model(config) == DEFAULT_TRANSCRIPT_CLEANUP_MODEL
+    assert "transcript_cleanup.model org/parakeet can't be used" in caplog.text
+
+
 # server.models sampling defaults (#172): the checkpoint's generation_config.json,
 # the user's per-repo overrides on top.
 

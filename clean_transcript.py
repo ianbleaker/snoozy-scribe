@@ -46,8 +46,8 @@ def main() -> None:
         sys.exit(f"error: {transcript.name} is a derived file; pass the original transcript .md")
 
     # Imported after argument checks.
-    from snoozy_scribe.local_llm import DEFAULT_TRANSCRIPT_CLEANUP_MODEL, LocalLLM
-    from snoozy_scribe.models import resolve_model_path
+    from snoozy_scribe.local_llm import LocalLLM
+    from snoozy_scribe.models import resolve_model_path, transcript_cleanup_model
     from snoozy_scribe.transcript_cleanup import clean_transcript, parse_transcript
 
     try:
@@ -60,8 +60,7 @@ def main() -> None:
         config = effective_config(args.config)
     except ConfigError as e:
         sys.exit(f"error: {e}")
-    settings = config.get("transcript_cleanup") or {}
-    model = settings.get("model", DEFAULT_TRANSCRIPT_CLEANUP_MODEL)
+    model = transcript_cleanup_model(config)
 
     start_time = time.monotonic()
     resolve_model_path(model, on_download=lambda: print(f"Downloading {model}…"))

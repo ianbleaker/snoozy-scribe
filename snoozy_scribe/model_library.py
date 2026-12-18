@@ -361,17 +361,15 @@ def used_by(repo: str) -> list[str]:
     config and the saved choices."""
     from snoozy_scribe import models as local_models
     from snoozy_scribe import settings_store
-    from snoozy_scribe.local_llm import DEFAULT_TRANSCRIPT_CLEANUP_MODEL
     from snoozy_scribe.server import models
 
     config = settings_store.effective_config_or_empty()
-    cleanup = config.get("transcript_cleanup") if isinstance(config.get("transcript_cleanup"), dict) else {}
     labels = []
     if repo in local_models.dictation_models(config):
         labels.append("Dictation")
     if local_models.transcription_model(config) == repo:
         labels.append("Transcription")
-    if (cleanup.get("model") or DEFAULT_TRANSCRIPT_CLEANUP_MODEL) == repo:
+    if local_models.transcript_cleanup_model(config) == repo:
         labels.append("Transcript cleanup")
     if chat_default() == repo:
         labels.append("Chat")
