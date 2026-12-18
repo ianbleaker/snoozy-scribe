@@ -24,6 +24,24 @@ from snoozy_scribe.dictation.state import STATE_PATH  # noqa: E402
 
 
 @pytest.fixture
+def store():
+    """Restore the default config.yaml and the state file after the test.
+    Yields the config path."""
+    config_path = paths.DEFAULT_CONFIG_PATH
+    saved_config = config_path.read_text() if config_path.exists() else None
+    saved_state = STATE_PATH.read_text() if STATE_PATH.exists() else None
+    yield config_path
+    if saved_config is None:
+        config_path.unlink(missing_ok=True)
+    else:
+        config_path.write_text(saved_config)
+    if saved_state is None:
+        STATE_PATH.unlink(missing_ok=True)
+    else:
+        STATE_PATH.write_text(saved_state)
+
+
+@pytest.fixture
 def server():
     """Write the `server` state and config sections; restores both files after."""
     config_path = paths.DEFAULT_CONFIG_PATH

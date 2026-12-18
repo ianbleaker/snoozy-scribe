@@ -18,10 +18,16 @@ file other than the default one is returned as-is.
 
 from __future__ import annotations
 
+import contextlib
 import copy
+import fcntl
 import logging
-from collections.abc import Callable
+import os
+import tempfile
+from collections.abc import Callable, Iterator
 from pathlib import Path
+
+import yaml
 
 from snoozy_scribe import paths
 from snoozy_scribe.config import ConfigError, load_config
@@ -36,6 +42,8 @@ _last_warning: str | None = None
 KEY = "settings"
 MERGED_SECTIONS = ("dictation", "transcript_cleanup", "notifications")
 AUTO_LANGUAGE = "auto"
+# Taken around every read-change-write of the default config.yaml.
+LOCK_PATH = paths.SETTINGS_DIR / ".config.lock"
 
 _listeners = Listeners()
 
@@ -127,6 +135,109 @@ def set_override(key: str, value, section: str | None = None) -> None:
         saved.pop(section, None)
     update_state(**{KEY: saved or None})
     _listeners.notify()
+
+
+@contextlib.contextmanager
+def locked() -> Iterator[None]:
+    """Hold the config.yaml write lock (an flock on LOCK_PATH) for the block.
+
+    Not reentrant: flock locks belong to the open file, so taking it again
+    inside the block, in this process or thread, waits forever.
+    """
+    LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with open(LOCK_PATH, "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+def read_store() -> dict:
+    """The default config.yaml as written, {} when missing. Raises
+    ConfigError when it isn't valid YAML or isn't a mapping."""
+    try:
+        return load_config(paths.DEFAULT_CONFIG_PATH)
+    except ConfigError:
+        if not paths.DEFAULT_CONFIG_PATH.exists():
+            return {}
+        raise
+
+
+def _prune(mapping: dict) -> None:
+    """Drop empty dicts, nested ones included. None values stay: a null can
+    be a choice (server.models.<role>: null means None)."""
+    for key in list(mapping):
+        value = mapping[key]
+        if isinstance(value, dict):
+            _prune(value)
+            if not value:
+                del mapping[key]
+
+
+def write_store(config: dict) -> None:
+    """Replace the default config.yaml with `config` (empty dicts dropped),
+    through a temp file in the same folder. Call it inside locked()."""
+    config = copy.deepcopy(config)
+    _prune(config)
+    path = paths.DEFAULT_CONFIG_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = yaml.safe_dump(config, sort_keys=False, allow_unicode=True) if config else ""
+    try:
+        mode = os.stat(path).st_mode & 0o777
+    except FileNotFoundError:
+        mode = 0o644
+    fd, temp = tempfile.mkstemp(dir=path.parent, prefix=".config.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(temp, mode)
+        os.replace(temp, path)
+    except BaseException:
+        Path(temp).unlink(missing_ok=True)
+        raise
+
+
+def update(change: Callable[[dict], None]) -> None:
+    """Apply `change(config)` to the default config.yaml and write it back.
+
+    Under locked(), the file is re-read first, so an edit made by hand since
+    the last read is kept. Raises ConfigError, writing nothing, when the
+    file on disk isn't valid YAML. `change` must not call update().
+    """
+    with locked():
+        config = read_store()
+        change(config)
+        write_store(config)
+
+
+def _section(config: dict, section: str | None) -> dict | None:
+    if section is None:
+        return config
+    found = config.get(section)
+    return found if isinstance(found, dict) else None
+
+
+def is_set(key: str, section: str | None = None) -> bool:
+    """Whether the default config.yaml sets `key` (in `section`); False when
+    it is missing or bad."""
+    try:
+        found = _section(read_store(), section)
+    except ConfigError:
+        return False
+    return found is not None and key in found
+
+
+def without(key: str, section: str | None = None) -> dict:
+    """The effective config with `key` (in `section`) removed: what a
+    default label shows, since removing the key is what Reset does."""
+    config = effective_config_or_empty()
+    found = _section(config, section)
+    if found is not None:
+        found.pop(key, None)
+    return config
 
 
 def add_listener(fn: Callable[[], None]) -> None:
