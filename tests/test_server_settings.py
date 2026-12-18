@@ -3,6 +3,7 @@ with the stricter config checks for security switches kept."""
 
 import pytest
 
+from snoozy_scribe import paths
 from snoozy_scribe.server import models
 
 
@@ -231,10 +232,11 @@ def test_migration_removes_the_settings_overrides_and_runs_once(server, dictatio
         assert STATE_PATH.read_text() == after != first
 
 
-def test_old_keys_in_config_are_reported(server, caplog, monkeypatch):
-    from snoozy_scribe import settings_store
+def test_old_keys_in_config_are_reported(server, caplog):
+    import yaml
 
-    monkeypatch.setattr(settings_store, "base_config", lambda: {"dictation": {"idle_minutes": 15}, "server": {}})
+    server()
+    paths.DEFAULT_CONFIG_PATH.write_text(yaml.safe_dump({"dictation": {"idle_minutes": 15}, "server": {}}))
     models.warn_ignored_idle_keys()
     assert "config.yaml dictation.idle_minutes is ignored" in caplog.text
     assert "role_idle_minutes" not in caplog.text

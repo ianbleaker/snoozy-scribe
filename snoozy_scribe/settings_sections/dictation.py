@@ -52,27 +52,17 @@ def _dictation_setting(key: str):
     return setting(settings_store.effective_config_or_empty(), key, SECTION)
 
 
-def _has_override(key: str) -> bool:
-    saved = settings_store.overrides().get(SECTION)
-    return isinstance(saved, dict) and key in saved
-
-
-def _base_dictation() -> dict:
-    section = settings_store.base_config().get(SECTION)
-    return section if isinstance(section, dict) else {}
-
-
 def _whisper_default() -> str:
-    """Dictation's speech model with no override: config.yaml's
-    dictation.whisper_model, else Sharing's speech-to-text default."""
-    return local_models.dictation_models(settings_store.base_config())[0]
+    """Dictation's speech model once reset: Sharing's speech-to-text default."""
+    return local_models.dictation_models(settings_store.without("whisper_model", SECTION))[0]
 
 
 def _cleanup_default() -> str:
-    """The cleanup model with no override, shown even while cleanup is off."""
-    base = settings_store.base_config()
-    base["dictation"] = {**_base_dictation(), "cleanup": True}
-    return local_models.dictation_models(base)[1]
+    """The cleanup model once reset, shown even while cleanup is off."""
+    config = settings_store.without("cleanup_model", SECTION)
+    dictation = config.get(SECTION) if isinstance(config.get(SECTION), dict) else {}
+    config[SECTION] = {**dictation, "cleanup": True}
+    return local_models.dictation_models(config)[1]
 
 
 class DictationSection:
@@ -149,7 +139,7 @@ class DictationSection:
             choices=choices,
             current=lambda: _dictation(key) or default(),
             default=default,
-            has_override=lambda: _has_override(key),
+            has_override=lambda: settings_store.is_set(key, SECTION),
             on_pick=lambda repo: settings_store.set_override(key, repo, SECTION),
             on_reset=lambda: settings_store.set_override(key, None, SECTION),
             kind=kind,

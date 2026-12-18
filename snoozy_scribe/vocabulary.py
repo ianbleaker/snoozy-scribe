@@ -479,7 +479,7 @@ def _rename_in_selections(old: str, new: str | None) -> None:
     if old in ticked:
         names = {n for n in ticked if n != old} | ({new} if new else set())
         update_state(vocabularies=sorted(names))
-    saved = settings_store.overrides().get("vocabularies")
+    saved = settings_store.effective_config_or_empty().get("vocabularies")
     if isinstance(saved, list) and old in saved:
         names = {n for n in saved if n != old} | ({new} if new else set())
         settings_store.set_override("vocabularies", sorted(names))
