@@ -2,10 +2,10 @@
 server fills in for chat requests.
 
 Sampling overrides are per repo (#172), in config.yaml's
-`server.sampling_overrides`. The Chat window talks to the gateway, so it needs
-Sharing open to this Mac, with its Chat endpoint on; while it's closed a
-line says so (#222 would lift this). The window's default model is its own
-setting (chat_client.default_model), separate from Sharing's chat role.
+`server.sampling_overrides`. The Chat window runs on Scribe's own engines
+(#235), so it works whatever Sharing is set to. The window's default model
+is its own setting (chat_client.default_model), separate from Sharing's
+chat role.
 Main thread only.
 """
 
@@ -16,23 +16,17 @@ from collections.abc import Callable
 from snoozy_scribe import chat_client, cocoa_ui, model_library
 from snoozy_scribe.model_library import TEXT
 from snoozy_scribe.server import models
-from snoozy_scribe.server.controller import ServerController
 from snoozy_scribe.settings_sections.controls import NumberField
 from snoozy_scribe.settings_sections.model_picker import ModelPickerRow, ModelStatus
 
 SAMPLING_LABELS = {"temperature": "Temperature", "top_p": "Top P", "top_k": "Top K"}
-SERVER_OFF = "The Chat window needs Sharing open to this Mac."
-ENDPOINT_OFF = "The Chat window needs Sharing's Chat endpoint on."
 
 
 class ChatSection:
     title = "Chat"
     symbol = "bubble.left.and.bubble.right"
 
-    def __init__(
-        self, server: ServerController, status: ModelStatus, show_section: Callable[[str], None] | None = None
-    ) -> None:
-        self._server = server
+    def __init__(self, status: ModelStatus, show_section: Callable[[str], None] | None = None) -> None:
         self._status = status
         self._show_section = show_section
         self._targets: list = []
@@ -60,17 +54,11 @@ class ChatSection:
             kind=TEXT,
             reveal_models=lambda: self._show_section and self._show_section("Models"),
         )
-        self._off_label = cocoa_ui.label(SERVER_OFF, size=12, secondary=True)
-        self._open_sharing = cocoa_ui.button(
-            "Open Sharing", lambda _s: self._show_section and self._show_section("Sharing"), self._targets
-        )
-        self._off_row = cocoa_ui.row(self._off_label, self._open_sharing)
         return cocoa_ui.group(
-            [self._picker.view, self._off_row],
+            [self._picker.view],
             heading="Chat window",
             help="The model a new chat starts with; the window's Model menu lists the other downloaded text models. "
-            "Separate from Sharing's chat model, which is for other apps. The window talks to the model server, so "
-            "it needs Sharing open to this Mac, with its Chat endpoint on.",
+            "Separate from Sharing's chat model, which is for other apps. The window works whatever Sharing is set to.",
         )
 
     def _sampling_group(self):
@@ -160,27 +148,18 @@ class ChatSection:
     # --- shown / hidden ------------------------------------------------------
 
     def did_show(self) -> None:
-        self._server.add_listener(self._refresh_server)
         self._status.add_listener(self._refresh_status)
         self._refresh()
         self._status.rescan()
 
     def did_hide(self) -> None:
-        self._server.remove_listener(self._refresh_server)
         self._status.remove_listener(self._refresh_status)
 
     # --- refreshing ----------------------------------------------------------
 
     def _refresh(self) -> None:
-        self._refresh_server()
         self._refresh_status()
 
     def _refresh_status(self) -> None:
         self._picker.refresh()
         self._refresh_sampling()
-
-    def _refresh_server(self) -> None:
-        server_on = self._server.running and chat_client.server_endpoint() is not None
-        endpoint_on = models.endpoint_enabled("chat")
-        self._off_label.setStringValue_(SERVER_OFF if not server_on else ENDPOINT_OFF)
-        cocoa_ui.set_row_hidden(self._off_row, server_on and endpoint_on)

@@ -661,7 +661,7 @@ class DictateApp(rumps.App):
                         show_section=lambda name: self._settings_window.show(name),
                     ),
                     VocabularySection(),
-                    ChatSection(self._server, status, show_section=lambda name: self._settings_window.show(name)),
+                    ChatSection(status, show_section=lambda name: self._settings_window.show(name)),
                     ModelsSection(self._server, status),
                     SharingSection(self._server, status, show_section=lambda name: self._settings_window.show(name)),
                 ],
