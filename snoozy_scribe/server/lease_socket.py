@@ -154,6 +154,8 @@ class LeaseServer:
     def _serve(self, conn: socket.socket) -> None:
         try:
             self._handle(conn)
+        except OSError:
+            pass  # the client left before its reply
         except Exception:
             # Closing gives the client EOF, so it never waits for a reply.
             log.exception("lease socket: connection failed")
