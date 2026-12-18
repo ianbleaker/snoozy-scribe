@@ -59,3 +59,16 @@ def test_long_line_like_deletion_still_accepted():
     results, stats = _apply([(1, "Mason", original)], {1: new})
     assert results == [new]
     assert stats["rewritten"] == 1
+
+
+def test_another_speakers_name_prefix_is_stripped():
+    items = [(1, "Ian", "So, um, where were we?"), (2, "Mason", "Okay.")]
+    results, stats = _apply(items, {2: "Ian: Okay."})
+    assert results == ["So, um, where were we?", "Okay."]
+    assert stats["guard_fallbacks"] == 0
+
+
+def test_prefix_in_the_original_is_kept():
+    items = [(1, "Ian", "Note: we start at six.")]
+    results, _ = _apply(items + [(2, "Note", "Fine.")], {1: "Note: we start at six."})
+    assert results[0] == "Note: we start at six."

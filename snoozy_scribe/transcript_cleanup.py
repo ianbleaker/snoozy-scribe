@@ -171,6 +171,17 @@ def changed_spans(original: str, new: str) -> str:
     return "; ".join(spans)
 
 
+def strip_speaker(new: str, original: str, speakers: set[str]) -> str:
+    """`new` without a leading "<Name>:" echo of any speaker in the chunk
+    (models echo the line's speaker, or a neighbour's when a reply shifts,
+    #199), unless the original itself starts that way."""
+    for speaker in speakers:
+        echo = f"{speaker}:"
+        if new.startswith(echo) and not original.startswith(echo):
+            return new[len(echo) :].lstrip()
+    return new
+
+
 def apply_reply(
     items: list[tuple[int, str, str]],
     reply: dict[int, str | None],
@@ -179,6 +190,7 @@ def apply_reply(
     stats: Counter,
 ) -> list[str | None]:
     """The new text for each item (None = drop), after the per-line guards."""
+    speakers = {speaker for _, speaker, _ in items}
     results: list[str | None] = []
     for local_id, speaker, original in items:
         if local_id not in reply:
@@ -194,11 +206,7 @@ def apply_reply(
                 stats["dropped"] += 1
                 results.append(None)
             continue
-        # The model sometimes echoes the speaker despite the prompt; strip it
-        # so the guards judge only the text.
-        echo = f"{speaker}:"
-        if new.startswith(echo) and not original.startswith(echo):
-            new = new[len(echo) :].lstrip()
+        new = strip_speaker(new, original, speakers)
         if not passes_guards(original, new, min_similarity):
             stats["guard_fallbacks"] += 1
             results.append(original)
