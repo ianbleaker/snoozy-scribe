@@ -623,7 +623,7 @@ class DictateApp(rumps.App):
         if self._chat_window is None:
             from snoozy_scribe.chat_window import ChatWindow
 
-            self._chat_window = ChatWindow(on_open_settings=lambda: self._open_settings_window("Sharing"))
+            self._chat_window = ChatWindow(self._server.pool)
         self._chat_window.show()
 
     def _open_settings_window(self, section: str | None = None, anchor: str | None = None) -> None:
