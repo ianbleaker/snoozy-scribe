@@ -37,7 +37,9 @@ _FILLER = re.compile(r"^(u+m+|u+h+|e+r+m*|h+m+|m+h*m+|a+h+)$", re.IGNORECASE)
 # apostrophes stay.
 _EDGE_PUNCT = re.compile(r"^[^\w]+|[^\w]+$")
 
-STAT_KEYS = ("lines_sent", "dropped", "rewritten", "guard_fallbacks", "drop_refused")
+STAT_KEYS = ("lines_sent", "dropped", "rewritten", "realigned", "guard_fallbacks", "drop_refused")
+# How far a reply line may have shifted from its item and still be realigned.
+REALIGN_OFFSETS = (-1, 1, -2, 2)
 
 
 def parse_transcript(text: str) -> tuple[dict, list[str]]:
@@ -189,31 +191,57 @@ def apply_reply(
     max_drop_words: int,
     stats: Counter,
 ) -> list[str | None]:
-    """The new text for each item (None = drop), after the per-line guards."""
+    """The new text for each item (None = drop), after the per-line guards.
+
+    A reply line that fails the guards against its own item may have shifted
+    (a model giving line N the text of line N+1, #199): it is moved to the
+    one not-yet-matched item within two lines that it passes against, if
+    exactly one does. A DROP is never moved; an item left without a passing
+    reply keeps its original text."""
     speakers = {speaker for _, speaker, _ in items}
-    results: list[str | None] = []
-    for local_id, speaker, original in items:
+    results: list[str | None] = [original for _, _, original in items]
+    settled: set[int] = set()
+    failing: list[tuple[int, str]] = []
+    for index, (local_id, _speaker, original) in enumerate(items):
         if local_id not in reply:
-            results.append(original)
             continue
         new = reply[local_id]
         if new is None:
+            settled.add(index)
             # A question is never content-free, however short (as in merge_tracks).
             if len(_words(original)) > max_drop_words or original.rstrip().endswith("?"):
                 stats["drop_refused"] += 1
-                results.append(original)
             else:
                 stats["dropped"] += 1
-                results.append(None)
+                results[index] = None
             continue
         new = strip_speaker(new, original, speakers)
-        if not passes_guards(original, new, min_similarity):
-            stats["guard_fallbacks"] += 1
-            results.append(original)
+        if passes_guards(original, new, min_similarity):
+            settled.add(index)
+            results[index] = new
+            if new != original:
+                stats["rewritten"] += 1
+        else:
+            failing.append((index, new))
+
+    for index, new in failing:
+        candidates = [
+            target
+            for target in (index + offset for offset in REALIGN_OFFSETS)
+            if 0 <= target < len(items)
+            and target not in settled
+            and passes_guards(items[target][2], new, min_similarity)
+        ]
+        if len(candidates) != 1:
             continue
-        if new != original:
+        target = candidates[0]
+        settled.add(target)
+        results[target] = new
+        stats["realigned"] += 1
+        if new != items[target][2]:
             stats["rewritten"] += 1
-        results.append(new)
+
+    stats["guard_fallbacks"] += sum(1 for index, _ in failing if index not in settled)
     return results
 
 

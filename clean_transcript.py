@@ -82,7 +82,8 @@ def main() -> None:
     print(f"Wrote {result['changes_path']}")
     print(
         f"Lines sent: {result['lines_sent']}, dropped: {result['dropped']}, "
-        f"rewritten: {result['rewritten']}, guard fallbacks: {result['guard_fallbacks']}, "
+        f"rewritten: {result['rewritten']}, realigned: {result['realigned']}, "
+        f"guard fallbacks: {result['guard_fallbacks']}, "
         f"drops refused: {result['drop_refused']} ({elapsed:.0f}s)"
     )
 

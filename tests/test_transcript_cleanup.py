@@ -72,3 +72,45 @@ def test_prefix_in_the_original_is_kept():
     items = [(1, "Ian", "Note: we start at six.")]
     results, _ = _apply(items + [(2, "Note", "Fine.")], {1: "Note: we start at six."})
     assert results[0] == "Note: we start at six."
+
+
+def test_shifted_reply_is_realigned():
+    """The recorded Qwen4 pattern: from reply 2 on, each line carries the next item's text."""
+    items = [
+        (1, "Ian", "Okay, so, um, we head into the tower."),
+        (2, "Mason", "I check the door for traps before anyone touches it."),
+        (3, "Daya", "Uh, I light a torch and look up the stairs."),
+        (4, "Mason", "Um, roll for perception, everyone."),
+        (5, "Ian", "That's, uh, a fourteen."),
+    ]
+    reply = {
+        1: "Okay, so, we head into the tower.",
+        2: "Daya: I light a torch and look up the stairs.",
+        3: "Roll for perception, everyone.",
+        4: "That's a fourteen.",
+    }
+    results, stats = _apply(items, reply)
+    assert results == [
+        "Okay, so, we head into the tower.",
+        "I check the door for traps before anyone touches it.",
+        "I light a torch and look up the stairs.",
+        "Roll for perception, everyone.",
+        "That's a fourteen.",
+    ]
+    assert stats["realigned"] == 3
+    assert stats["rewritten"] == 4
+    assert stats["guard_fallbacks"] == 1
+
+
+def test_drop_is_never_moved():
+    items = [(1, "Ian", "Hmm."), (2, "Mason", "Mm.")]
+    results, stats = _apply(items, {1: "Something else entirely here.", 2: None})
+    assert results == ["Hmm.", None]
+    assert stats["realigned"] == 0 and stats["guard_fallbacks"] == 1
+
+
+def test_ambiguous_shift_is_not_realigned():
+    items = [(1, "Ian", "Yeah."), (2, "Mason", "A long unrelated sentence about maps."), (3, "Daya", "Yeah.")]
+    results, stats = _apply(items, {2: "Yeah."})
+    assert results == ["Yeah.", "A long unrelated sentence about maps.", "Yeah."]
+    assert stats["realigned"] == 0
