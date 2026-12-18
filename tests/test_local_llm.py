@@ -5,11 +5,16 @@ max-tokens estimate."""
 
 from __future__ import annotations
 
+import shutil
+import tempfile
+import time
+
 import httpx
 import pytest
 
 from snoozy_scribe import local_llm
 from snoozy_scribe.local_llm import LocalLLM, max_tokens_for, stats_from_reply
+from snoozy_scribe.server.lease_socket import LeaseServer
 from snoozy_scribe.server.pool import SCRIBE, SCRIBE_CLEANUP
 
 REPLY = {
@@ -133,3 +138,38 @@ def test_max_tokens_for():
     assert max_tokens_for("") == 64
     assert max_tokens_for("a" * 100) == 114
     assert local_llm.REQUEST_TIMEOUT == 60.0
+
+
+def test_shared_posts_to_the_app_lease():
+    """LocalLLM.shared on a running app's lease socket (#238) posts to the
+    lent engine's base_url, and the lease comes back released."""
+    lease = FakeLease()
+
+    class Pending:
+        def wait(self, timeout=120):
+            return lease
+
+    class AppPool:
+        def route(self, model, role, priority):
+            return Pending()
+
+    folder = tempfile.mkdtemp(prefix="ss", dir="/tmp")
+    server = LeaseServer(AppPool(), folder + "/e.sock")
+    assert server.start()
+    sent = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(200, json=REPLY)
+
+    try:
+        with LocalLLM.shared("org/model", path=folder + "/e.sock", transport=httpx.MockTransport(handler)) as llm:
+            assert llm.generate([{"role": "user", "content": "hi"}], max_tokens=8) == "Hello there."
+        assert str(sent[0].url) == "http://engine.test/v1/chat/completions"
+        deadline = time.monotonic() + 2
+        while lease.released == 0 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert lease.loads == [True] and lease.released == 1
+    finally:
+        server.stop()
+        shutil.rmtree(folder, ignore_errors=True)

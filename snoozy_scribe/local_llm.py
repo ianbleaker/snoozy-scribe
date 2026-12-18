@@ -137,6 +137,22 @@ class LocalLLM:
             llm.close()
             pool.shutdown()
 
+    @classmethod
+    @contextlib.contextmanager
+    def shared(cls, model: str, path: Path | None = None, **kwargs) -> Iterator[LocalLLM]:
+        """A client on the running app's engines through its lease socket
+        (#238), else on a private pool whose engine stops on exit. `path`
+        defaults to the app's socket."""
+        from snoozy_scribe.server.lease_socket import SOCKET_PATH, SharedPool
+
+        pool = SharedPool(path or SOCKET_PATH)
+        llm = cls(pool, model, **kwargs)
+        try:
+            yield llm
+        finally:
+            llm.close()
+            pool.shutdown()
+
     def close(self) -> None:
         self._client.close()
 

@@ -46,8 +46,12 @@ def main() -> None:
         sys.exit(f"error: {transcript.name} is a derived file; pass the original transcript .md")
 
     # Imported after argument checks.
+    import httpx
+    from tqdm.contrib.logging import logging_redirect_tqdm
+
     from snoozy_scribe.local_llm import LocalLLM
     from snoozy_scribe.models import resolve_model_path, transcript_cleanup_model
+    from snoozy_scribe.server.pool import EngineStartError, PoolError
     from snoozy_scribe.transcript_cleanup import clean_transcript, parse_transcript
 
     try:
@@ -66,17 +70,23 @@ def main() -> None:
     start_time = time.monotonic()
     resolve_model_path(model, on_download=lambda: print(f"Downloading {model}…"))
     print(f"Loading {model}…")
-    # Its own engine child on a private pool, stopped on exit (#196). A
-    # chunk's reply is longer than a dictation's, so it gets more time.
-    with LocalLLM.standalone(model, timeout=CHUNK_TIMEOUT) as llm:
-        result = clean_transcript(
-            llm,
-            transcript,
-            model,
-            chunk_lines=setting(config, "chunk_lines", "transcript_cleanup"),
-            min_similarity=setting(config, "min_similarity", "transcript_cleanup"),
-            max_drop_words=setting(config, "max_drop_words", "transcript_cleanup"),
-        )
+    # The running app's engine through its lease socket, so the model isn't
+    # loaded twice; else its own engine child on a private pool, stopped on
+    # exit (#238). A chunk's reply is longer than a dictation's, so it gets
+    # more time.
+    try:
+        # Log lines (which engine is used) print above the progress bar.
+        with logging_redirect_tqdm(), LocalLLM.shared(model, timeout=CHUNK_TIMEOUT) as llm:
+            result = clean_transcript(
+                llm,
+                transcript,
+                model,
+                chunk_lines=setting(config, "chunk_lines", "transcript_cleanup"),
+                min_similarity=setting(config, "min_similarity", "transcript_cleanup"),
+                max_drop_words=setting(config, "max_drop_words", "transcript_cleanup"),
+            )
+    except (PoolError, EngineStartError, httpx.HTTPError) as e:
+        sys.exit(f"error: {e}")
     elapsed = time.monotonic() - start_time
 
     print(f"Wrote {result['cleaned_path']}")
