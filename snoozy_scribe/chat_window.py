@@ -365,6 +365,9 @@ class ChatWindow:
         self._add_view(bubble, [label])
         turn = _AssistantTurn(self._targets)
         self._add_view(turn.view, turn.labels())
+        # Full width from the start, so streamed text wraps at the transcript's
+        # width instead of the Thinking heading's (the user bubble hugs its text).
+        turn.view.widthAnchor().constraintEqualToAnchor_(self._turns.widthAnchor()).setActive_(True)
         self._scroll_to_bottom()
         self._serial += 1
         stream = chat_client.ChatStream(self._pool, body)
