@@ -3,7 +3,8 @@
 Owns the engine pool from app launch to quit (#196: Scribe's own cleanup
 engine runs in it whatever the Access setting) and the Gateway, which serves
 other apps from that pool (created on first start, so its web stack isn't
-imported for users who never open the server). Main thread only, except
+imported for users who never open the server), plus the lease socket that
+lends the pool's engines to Scribe's own CLI tools (#238). Main thread only, except
 `stop()`, `shutdown()`, `engines()` and `stop_model()`, which block (engine
 children, disk) and are run on a thread by callers.
 Listeners are called on the main thread after any change.
@@ -48,6 +49,10 @@ class ServerController:
                 (lambda role, started: callAfter(on_model_loading, role, started)) if on_model_loading else None
             ),
         )
+        from snoozy_scribe.server.lease_socket import LeaseServer
+
+        # Lends pool engines to Scribe's own CLI tools (#238), Sharing or not.
+        self._lease_server = LeaseServer(self.pool)
         self._listeners = Listeners()
         # The engines as last read off the main thread (engines()).
         self._engines: list[dict] = []
@@ -114,7 +119,13 @@ class ServerController:
     # --- changing ------------------------------------------------------------
 
     def launch(self) -> None:
-        """At app launch: start if enabled, else clear a crashed run's leftovers."""
+        """At app launch: start the lease socket, then the gateway if
+        enabled, else clear a crashed run's leftovers."""
+        try:
+            self._lease_server.start()
+        except OSError as e:
+            # The CLI tools fall back to a private engine.
+            log.error("lease socket: couldn't start: %s", e)
         if models.enabled():
             self.start()  # the gateway clears stale leftovers first
         else:
@@ -147,9 +158,11 @@ class ServerController:
         callAfter(self._changed)
 
     def shutdown(self) -> None:
-        """At app quit: stop the gateway, then every engine. Blocks."""
+        """At app quit: stop the gateway and the lease socket, then every
+        engine. Blocks."""
         if self._gateway is not None:
             self._gateway.stop()
+        self._lease_server.stop()
         self.pool.shutdown()
 
     def set_enabled(self, enabled: bool) -> None:
