@@ -13,7 +13,6 @@ thread only, except where noted.
 
 from __future__ import annotations
 
-import contextlib
 import logging
 import shutil
 import threading
@@ -291,15 +290,8 @@ class ModelsSection:
         self._refresh_library_row(repo)
         return cocoa_ui.row(cocoa_ui.stack([top, detail], spacing=2), *controls)
 
-    def _kinds(self):
-        """While a scan exists, resolve models from its kinds, so a refresh
-        reads no model files; before the first scan, read them as usual."""
-        if self._status.scan is None:
-            return contextlib.nullcontext()
-        return model_library.scan_kinds(self._status.cached_kinds())
-
     def _refresh_library_row(self, repo: str) -> None:
-        with self._kinds():
+        with self._status.scan_kinds():
             row = self._library_rows.get(repo)
             if row is None:
                 return
@@ -464,7 +456,7 @@ class ModelsSection:
             self._refresh_library_row(repo)
 
     def _refresh_memory(self) -> None:
-        with self._kinds():
+        with self._status.scan_kinds():
             status = self._status
             scan = status.scan
             if scan is None:

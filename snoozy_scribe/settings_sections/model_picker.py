@@ -17,6 +17,7 @@ repo on the Hub (model_library) and refuses one of the wrong kind, and
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import threading
 from collections.abc import Callable
@@ -120,11 +121,19 @@ class ModelStatus:
         """Cached repo -> its model_library.Kind, classified by the last scan."""
         return self.scan["kinds"] if self.scan else {}
 
+    def scan_kinds(self):
+        """While a scan exists, resolve models from its kinds, so callers read
+        no model files; before the first scan, read them as usual."""
+        if self.scan is None:
+            return contextlib.nullcontext()
+        return model_library.scan_kinds(self.cached_kinds())
+
     # --- scanning (worker thread, results on the main thread) -------------------
 
     def rescan(self) -> None:
         self._serial += 1
-        wanted = list(dict.fromkeys(r for fn in self._watchers for r in fn() if r))
+        with self.scan_kinds():  # pickers' defaults check kinds
+            wanted = list(dict.fromkeys(r for fn in self._watchers for r in fn() if r))
         threading.Thread(target=self._scan_worker, args=(self._serial, wanted), name="models-scan", daemon=True).start()
 
     def _scan_worker(self, serial: int, wanted: list[str]) -> None:
