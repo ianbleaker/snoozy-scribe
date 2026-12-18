@@ -16,6 +16,7 @@ refused with a reason.
 
 from __future__ import annotations
 
+import contextvars
 import logging
 from collections.abc import Iterable, Mapping
 from typing import NamedTuple
@@ -101,6 +102,9 @@ ROLE_KINDS = {"stt": SPEECH, "chat": TEXT, "tts": VOICE}
 LIBRARY_KEY = "library"
 MIGRATED_KEY = "library_migrated"
 LEGACY_WHISPER_MIGRATED_KEY = "legacy_whisper_migrated"
+# A Settings scan's {repo: kind} while entries() resolves the wanted models,
+# so kind_of answers from it instead of reading the cache.
+_scan_kinds: contextvars.ContextVar[Mapping[str, Kind] | None] = contextvars.ContextVar("scan_kinds", default=None)
 # Repos in the older MLX Whisper layout, which the engine can't load, and
 # their HF-layout twins (#199).
 LEGACY_TWINS = {"mlx-community/whisper-large-v3-turbo": "mlx-community/whisper-large-v3-turbo-asr-fp16"}
@@ -147,7 +151,8 @@ def entries(cached: Iterable[str] | Mapping[str, Kind] | None = None) -> list[En
         from snoozy_scribe.server.models import cached_repos
 
         cached = [repo.repo_id for repo in cached_repos()]
-    kinds = cached if isinstance(cached, Mapping) else {}
+    scanned = isinstance(cached, Mapping)
+    kinds = cached if scanned else {}
     cached = list(cached)
     stored = {item["repo"]: item for item in _stored()}
     result = []
@@ -163,7 +168,13 @@ def entries(cached: Iterable[str] | Mapping[str, Kind] | None = None) -> list[En
     listed = set(cached)
     result += [_from_item(item) for repo, item in stored.items() if repo not in listed]
     listed |= set(stored)
-    result += [Entry(repo, kind, whisper) for repo, kind, whisper in wanted_models() if repo not in listed]
+    # With a scan's kinds, resolving the features' models reads no files.
+    token = _scan_kinds.set(kinds if scanned else None)
+    try:
+        wanted = wanted_models()
+    finally:
+        _scan_kinds.reset(token)
+    result += [Entry(repo, kind, whisper) for repo, kind, whisper in wanted if repo not in listed]
     return result
 
 
@@ -214,7 +225,9 @@ def _from_item(item: dict, cached: bool = False) -> Entry:
 def kind_of(repo: str) -> Kind | None:
     """`repo`'s kind from its cached config, else from its library entry;
     None when neither tells."""
-    found = inspect_cached(repo)
+    scan = _scan_kinds.get()
+    # In a scan, a repo it doesn't hold isn't cached.
+    found = (scan.get(repo) or Kind(None)) if scan is not None else inspect_cached(repo)
     if found.kind is not None:
         return found
     for item in _stored():

@@ -326,13 +326,18 @@ def test_used_by(monkeypatch, server):
     assert model_library.used_by("org/other") == []
 
 
-def test_entries_use_a_scans_kinds_without_reading_files(monkeypatch, state, no_wanted):
+def test_entries_use_a_scans_kinds_without_reading_files(monkeypatch, state):
     def boom(repo):
         raise AssertionError("read the cache")
 
     monkeypatch.setattr(model_library, "inspect_cached", boom)
     kinds = {"org/whisper": Kind("speech", whisper=True), "org/chat": Kind("text")}
-    assert model_library.choices("speech", "org/default", whisper=True, cached=kinds) == ["org/default", "org/whisper"]
+    # The features' models resolve from the scan too (#199), so stt's default is listed uncached.
+    from snoozy_scribe.server.models import default_model
+
+    assert model_library.choices("speech", "org/default", whisper=True, cached=kinds) == [
+        "org/default", "org/whisper", default_model("stt"),
+    ]
 
 
 def test_models_in_use(monkeypatch, server):
