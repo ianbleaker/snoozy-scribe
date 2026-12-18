@@ -273,3 +273,59 @@ def test_speech_notice_names_an_unusable_choice(monkeypatch):
         "Speech model mlx-community/whisper-large-v3-turbo isn't available, so dictation uses the default; "
         "pick one in Settings › Dictation."
     )
+
+
+# The old seeded cleanup repo in config.yaml counts as unset (#199).
+
+OLD = "mlx-community/Qwen3-4B-Instruct-2507-4bit"
+
+
+def _settings(monkeypatch, base: dict, saved: dict):
+    from snoozy_scribe import settings_store
+
+    monkeypatch.setattr(settings_store, "base_config", lambda: base)
+    monkeypatch.setattr(settings_store, "overrides", lambda: saved)
+
+
+def test_seeded_old_value_in_base_config_gives_default(monkeypatch, caplog):
+    import logging
+
+    from snoozy_scribe.local_llm import DEFAULT_TRANSCRIPT_CLEANUP_MODEL
+    from snoozy_scribe.models import transcript_cleanup_model
+
+    caplog.set_level(logging.INFO)
+    config = {"transcript_cleanup": {"model": OLD}}
+    _settings(monkeypatch, config, {})
+    assert transcript_cleanup_model(config) == DEFAULT_TRANSCRIPT_CLEANUP_MODEL
+    assert "from the seeded config" in caplog.text
+
+
+def test_old_value_picked_in_settings_is_honoured(monkeypatch):
+    from snoozy_scribe.models import transcript_cleanup_model
+
+    _settings(monkeypatch, {"transcript_cleanup": {"model": OLD}}, {"transcript_cleanup": {"model": OLD}})
+    assert transcript_cleanup_model({"transcript_cleanup": {"model": OLD}}) == OLD
+
+
+def test_other_repo_in_base_config_is_kept(monkeypatch):
+    from snoozy_scribe.models import transcript_cleanup_model
+
+    config = {"transcript_cleanup": {"model": "org/other"}}
+    _settings(monkeypatch, config, {})
+    assert transcript_cleanup_model(config) == "org/other"
+
+
+def test_old_value_in_another_config_file_is_honoured(monkeypatch):
+    from snoozy_scribe.models import transcript_cleanup_model
+
+    config = {"transcript_cleanup": {"model": OLD}}
+    _settings(monkeypatch, config, {})
+    assert transcript_cleanup_model(config, default_config=False) == OLD
+
+
+def test_seeded_old_dictation_cleanup_gives_default(monkeypatch):
+    config = {"dictation": {"cleanup_model": OLD}}
+    _settings(monkeypatch, config, {})
+    assert dictation_models(config)[1] == DEFAULT_DICTATION_CLEANUP_MODEL
+    _settings(monkeypatch, config, {"dictation": {"cleanup_model": OLD}})
+    assert dictation_models(config)[1] == OLD

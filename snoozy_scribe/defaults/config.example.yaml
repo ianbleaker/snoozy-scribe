@@ -258,11 +258,13 @@ dictation:
   # regex-cleaned transcript as-is.
   cleanup: true
   # Small instruct model that fixes punctuation, false starts and
-  # self-corrections ("X, no, Y" -> Y) after Whisper. Downloaded into
-  # the model cache. Qwen3-4B-Instruct-2507 took ~0.47 s per sentence on an M-series
-  # Mac and was the only one tested (vs Qwen3-1.7B, Llama-3.2-3B) that
-  # applied self-corrections without answering dictated questions.
-  cleanup_model: mlx-community/Qwen3-4B-Instruct-2507-4bit
+  # self-corrections ("X, no, Y" -> Y) after Whisper. Downloaded into the
+  # model cache. Default: mlx-community/gemma-4-e4b-it-4bit, the same model as
+  # transcript cleanup so only one is needed; it applies self-corrections
+  # without answering dictated questions and uses vocabulary terms better.
+  # Qwen3-4B-Instruct-2507-4bit is ~120 ms faster per dictation. Any text
+  # model can be picked in Settings › Dictation.
+  # cleanup_model: mlx-community/gemma-4-e4b-it-4bit
   # Filler words stripped wherever they appear (whole words, any case), per
   # language code. Separate from filler_words above, which only drops a line
   # that is nothing but fillers: "so" or "you" would wreck sentences if
@@ -297,9 +299,11 @@ dictation:
 # is built in; to change it, copy it to settings/prompts/transcript-cleanup.md
 # under Application Support. See docs/audio-file-transcription.md ("LLM cleanup").
 transcript_cleanup:
-  # Instruct model, downloaded into the model cache. The same model as
-  # dictation's cleanup_model by default, so only one download is needed.
-  model: mlx-community/Qwen3-4B-Instruct-2507-4bit
+  # Instruct model, downloaded into the model cache. Default:
+  # mlx-community/gemma-4-e4b-it-4bit, the same model as dictation's
+  # cleanup_model, so only one download is needed. Smaller models (Qwen3-4B)
+  # left fillers in; any text model can be picked in Settings › Transcription.
+  # model: mlx-community/gemma-4-e4b-it-4bit
   # Transcript lines sent to the model per call, with no overlap or context
   # lines between chunks.
   chunk_lines: 30
