@@ -5,7 +5,9 @@ import subprocess
 import sys
 import time
 
-from snoozy_scribe.sysutil import folder_bytes, format_gb, phys_footprint, pid_alive, stop_process
+import pytest
+
+from snoozy_scribe.sysutil import folder_bytes, format_gb, phys_footprint, pid_alive, prevent_idle_sleep, stop_process
 
 
 def test_format_gb():
@@ -59,3 +61,14 @@ def test_phys_footprint():
     child = subprocess.Popen(["true"])
     child.wait()
     assert phys_footprint(child.pid) is None
+
+
+def _assertions() -> str:
+    return subprocess.run(["pmset", "-g", "assertions"], capture_output=True, text=True, check=True).stdout
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="IOKit power assertions are macOS-only")
+def test_prevent_idle_sleep_holds_and_releases():
+    with prevent_idle_sleep("pytest"):
+        assert "pytest" in _assertions()
+    assert "pytest" not in _assertions()

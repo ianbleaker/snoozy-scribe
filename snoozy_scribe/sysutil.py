@@ -6,11 +6,18 @@ on sys.path.
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import functools
+import logging
 import os
 import subprocess
+from collections.abc import Iterator
 from pathlib import Path
+
+from snoozy_scribe import identity
+
+log = logging.getLogger(__name__)
 
 
 def pid_alive(pid: int) -> bool:
@@ -101,3 +108,84 @@ def format_gb(n: int) -> str:
 def ram_bytes() -> int:
     """This Mac's physical memory."""
     return int(subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True, check=True).stdout)
+
+
+# Idle-sleep assertions (what `caffeinate -i` does), through IOKit. macOS drops
+# an assertion when its process dies, and `pmset -g assertions` lists it under
+# our name. Only idle system sleep is held off: the display may still sleep,
+# and closing the lid or choosing Sleep still sleeps the Mac.
+
+_IDLE_SLEEP_TYPE = b"PreventUserIdleSystemSleep"
+_ASSERTION_LEVEL_ON = 255  # kIOPMAssertionLevelOn
+_CF_STRING_ENCODING_UTF8 = 0x08000100  # kCFStringEncodingUTF8
+
+
+@functools.cache
+def _iokit() -> tuple[ctypes.CDLL, ctypes.CDLL]:
+    cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+    cf.CFStringCreateWithCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
+    cf.CFStringCreateWithCString.restype = ctypes.c_void_p
+    cf.CFRelease.argtypes = [ctypes.c_void_p]
+    cf.CFRelease.restype = None
+    iokit = ctypes.CDLL("/System/Library/Frameworks/IOKit.framework/IOKit")
+    iokit.IOPMAssertionCreateWithName.argtypes = [
+        ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32),
+    ]
+    iokit.IOPMAssertionCreateWithName.restype = ctypes.c_int
+    iokit.IOPMAssertionRelease.argtypes = [ctypes.c_uint32]
+    iokit.IOPMAssertionRelease.restype = ctypes.c_int
+    return cf, iokit
+
+
+def assert_no_idle_sleep(name: str) -> int | None:
+    """Hold off idle system sleep under `name`; returns the assertion id to
+    pass to release_assertion(), or None (logged) when it can't be created."""
+    try:
+        cf, iokit = _iokit()
+        type_ref = cf.CFStringCreateWithCString(None, _IDLE_SLEEP_TYPE, _CF_STRING_ENCODING_UTF8)
+        name_ref = cf.CFStringCreateWithCString(None, name.encode(), _CF_STRING_ENCODING_UTF8)
+        if not type_ref or not name_ref:
+            for ref in (type_ref, name_ref):
+                if ref:
+                    cf.CFRelease(ref)
+            log.warning("couldn't keep the Mac awake: CFString creation failed")
+            return None
+        assertion_id = ctypes.c_uint32(0)
+        try:
+            result = iokit.IOPMAssertionCreateWithName(
+                type_ref, _ASSERTION_LEVEL_ON, name_ref, ctypes.byref(assertion_id)
+            )
+        finally:
+            cf.CFRelease(type_ref)
+            cf.CFRelease(name_ref)
+    except (OSError, AttributeError) as e:
+        log.warning("couldn't keep the Mac awake: %s", e)
+        return None
+    if result != 0:
+        log.warning("couldn't keep the Mac awake: IOPMAssertionCreateWithName returned %#x", result & 0xFFFFFFFF)
+        return None
+    return assertion_id.value
+
+
+def release_assertion(assertion_id: int) -> None:
+    """Release an assertion from assert_no_idle_sleep(); failures are logged."""
+    try:
+        _cf, iokit = _iokit()
+        result = iokit.IOPMAssertionRelease(assertion_id)
+    except (OSError, AttributeError) as e:
+        log.warning("couldn't release the keep-awake assertion: %s", e)
+        return
+    if result != 0:
+        log.warning("couldn't release the keep-awake assertion: IOPMAssertionRelease returned %#x", result & 0xFFFFFFFF)
+
+
+@contextlib.contextmanager
+def prevent_idle_sleep(reason: str) -> Iterator[None]:
+    """Keep the Mac from idle-sleeping inside the block, named
+    "<app>: <reason>". Never raises if the assertion can't be made."""
+    assertion_id = assert_no_idle_sleep(f"{identity.APP_NAME}: {reason}")
+    try:
+        yield
+    finally:
+        if assertion_id is not None:
+            release_assertion(assertion_id)

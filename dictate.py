@@ -27,7 +27,7 @@ from pathlib import Path
 import rumps
 from PyObjCTools.AppHelper import callAfter
 
-from snoozy_scribe import activity, identity, migrations, paths, settings_store
+from snoozy_scribe import activity, identity, keep_awake, migrations, paths, settings_store
 from snoozy_scribe.dictation import updater
 from snoozy_scribe.dictation.appearance import AppearanceSettings
 from snoozy_scribe.dictation.cleanup import CleanupUnavailable, warm_up_messages
@@ -211,6 +211,18 @@ class DictateApp(rumps.App):
         self._glyph = MenuBarGlyph(self._appearance)
         rumps.events.before_start.register(lambda: self._glyph.attach(self._nsapp.nsstatusitem))
         activity.MODELS.add_listener(lambda: callAfter(self._refresh_glyph))
+        # Hold off idle sleep while models work or a remote dictation runs.
+        self._keep_awake = keep_awake.KeepAwake(
+            [activity.MODELS, keep_awake.AWAKE],
+            "transcribing or serving models",
+            enabled=bool(setting(settings_store.effective_config_or_empty(), "keep_awake")),
+        )
+        self._keep_awake.attach()
+        settings_store.add_listener(
+            lambda: self._keep_awake.set_enabled(
+                bool(setting(settings_store.effective_config_or_empty(), "keep_awake"))
+            )
+        )
         self._recorder = Recorder()
         self._vocab = VocabState(notify=lambda m: callAfter(notify, m))
         # Worker thread writes; others only read. "unloaded", "loading" or "ready".
@@ -675,6 +687,7 @@ class DictateApp(rumps.App):
         self._downloader.shutdown()
         # The gateway, then every engine, Scribe's own included.
         self._server.shutdown()
+        self._keep_awake.detach()
 
     @staticmethod
     def _cleanup_choice(config: dict) -> str | None:

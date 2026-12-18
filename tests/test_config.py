@@ -40,6 +40,7 @@ def test_setting_falls_back_to_default():
     assert setting({}, "vad_min_silence_ms") == 800
     assert setting({"dictation": {}}, "history_size", "dictation") == 20
     assert setting({"dictation": None}, "cleanup", "dictation") is True
+    assert setting({}, "keep_awake") is True
 
 
 def test_setting_unknown_key_raises():

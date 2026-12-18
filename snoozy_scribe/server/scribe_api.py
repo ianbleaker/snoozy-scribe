@@ -23,6 +23,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from starlette.datastructures import FormData, UploadFile
 
+from snoozy_scribe import keep_awake
 from snoozy_scribe.server import models, schemas, stats
 from snoozy_scribe.server.errors import BROWSER_MESSAGE, AudioTooLong, BadAudio, BadLanguage, DictationUnavailable, ScribeError
 
@@ -149,6 +150,8 @@ def router(dictate, jobs) -> APIRouter:
         language = (_text(form, "language") or "").lower() or None
         path = await read_input(form, None, remote=is_remote(request))
         uploaded = form.get("path") is None
+        # Not MODELS: a remote clip shouldn't light the menu-bar glyph.
+        keep_awake.AWAKE.begin()
         try:
             client = stats.client_name(request.headers)
             return await asyncio.wrap_future(dictate(path, context, cleanup, language, client))
@@ -163,6 +166,7 @@ def router(dictate, jobs) -> APIRouter:
         except AudioTooLong as e:
             raise ScribeError(413, "audio_too_long", str(e)) from e
         finally:
+            keep_awake.AWAKE.end()
             if uploaded:
                 path.unlink(missing_ok=True)
 
