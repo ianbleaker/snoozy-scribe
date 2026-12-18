@@ -1043,7 +1043,7 @@
     },
     "/scribe/v1/transcriptions": {
       "post": {
-        "description": "Queue a Craig export (zip) or audio file for the full transcription\npipeline. Answers 202 with the job; poll it until `done` or `failed`.\nOmitted fields keep the user's config defaults.",
+        "description": "Queue a Craig export (zip) or audio file for the full transcription\npipeline. Answers 202 with the job; poll it until `done` or `failed`.\nOmitted fields keep the user's settings.",
         "operationId": "submit_transcription_scribe_v1_transcriptions_post",
         "requestBody": {
           "content": {

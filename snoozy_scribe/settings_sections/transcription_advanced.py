@@ -1,10 +1,9 @@
 """Settings › Transcription › Advanced: the tuning knobs, lists and format
 strings, in a disclosure at the bottom of the section, collapsed on build.
 
-Every value is a Settings override (settings_store) over config.yaml, shown
-from config.setting(), so an unset key shows its built-in default. "Reset to
-defaults" removes the overrides for exactly the keys this area's controls
-write. Main thread only.
+Every value is written to config.yaml (settings_store) and shown from
+config.setting(), so an unset key shows its built-in default. "Reset to
+defaults" removes exactly the keys this area's controls write. Main thread only.
 """
 
 from __future__ import annotations

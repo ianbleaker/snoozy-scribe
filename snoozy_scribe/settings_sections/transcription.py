@@ -2,7 +2,7 @@
 floating "Transcribe audio…" button (`floating_action`) that opens the
 Transcribe audio window (snoozy_scribe/transcribe_window.py).
 
-Every choice is a Settings override (settings_store) over config.yaml, which
+Every choice is written to config.yaml (settings_store), which
 transcribe.py, the Transcribe audio window and clean_transcript.py all read,
 so it applies to the CLI too. Tuning keys (VAD, mic bleed, confidence thresholds,
 filler and hallucination lists, format strings) sit in the collapsed Advanced

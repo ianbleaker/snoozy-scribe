@@ -2,9 +2,9 @@
 models, whether the pill shows and Recent Dictations' size.
 
 Hotkeys validate and save through HotkeyBindings. Vocabulary ticks are the
-`vocabularies` list in data/dictation-state.json. Every other choice is a
-Settings override (settings_store) under `dictation`, which the app applies
-live (see DictateApp._settings_changed). Pill colours are in Appearance.
+`vocabularies` list in data/dictation-state.json. Every other choice is
+written to config.yaml (settings_store) under `dictation`, which the app
+applies live (see DictateApp._settings_changed). Pill colours are in Appearance.
 Main thread only.
 """
 

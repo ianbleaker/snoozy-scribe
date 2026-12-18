@@ -119,12 +119,12 @@ def _is_true(value) -> bool:
 
 
 def enabled() -> bool:
-    """Whether the gateway should run: menu choice > config.yaml > off."""
+    """Whether the gateway should run: config.yaml > off."""
     return server_choice("enabled", bool, False)
 
 
 def port() -> int:
-    """The gateway's port: Settings choice > config.yaml > DEFAULT_PORT."""
+    """The gateway's port: config.yaml > DEFAULT_PORT."""
     try:
         return int(server_choice("port", int, DEFAULT_PORT))
     except (TypeError, ValueError):
@@ -141,7 +141,7 @@ def _origins(value, source: str) -> list[str]:
 
 
 def allowed_origins() -> list[str]:
-    """`allowed_origins` (Settings choice > config.yaml > none): exact browser
+    """`allowed_origins` (config.yaml, else none): exact browser
     origins (`http://localhost:3000`) the gateway accepts outside `/scribe/v1`.
     Anything but a list of strings is ignored with a warning. One trailing `/`
     is dropped from each entry."""
@@ -155,7 +155,7 @@ def allowed_origins() -> list[str]:
 
 def lan_port() -> int:
     """The HTTPS port other devices use with LAN access on (#133): `lan_port`
-    (Settings choice > config.yaml), else the port after `port`."""
+    (config.yaml), else the port after `port`."""
     try:
         return int(server_choice("lan_port", int, port() + 1))
     except (TypeError, ValueError):
@@ -163,8 +163,8 @@ def lan_port() -> int:
 
 
 def idle_minutes() -> float:
-    """Idle time before the engine stops: Settings choice > config.yaml >
-    DEFAULT_IDLE_MINUTES. SNOOZY_SERVER_IDLE_MINUTES overrides both (testing)."""
+    """Idle time before the engine stops: config.yaml > DEFAULT_IDLE_MINUTES.
+    SNOOZY_SERVER_IDLE_MINUTES overrides both (testing)."""
     value = os.environ.get("SNOOZY_SERVER_IDLE_MINUTES")
     if value is not None:
         try:
@@ -320,7 +320,7 @@ def warn_ignored_idle_keys() -> None:
 
 
 def allow_over_memory() -> bool:
-    """Whether to load models over MEMORY_LIMIT: Settings choice > config.yaml > no."""
+    """Whether to load models over MEMORY_LIMIT: config.yaml > no."""
     return server_choice("allow_over_memory", bool, False, config_coerce=_is_true)
 
 
@@ -335,7 +335,7 @@ ENDPOINTS = {
 
 
 def endpoint_enabled(name: str) -> bool:
-    """Whether an endpoint answers: Settings choice > config.yaml > on."""
+    """Whether an endpoint answers: config.yaml > on."""
     return server_choice(("endpoints", name), bool, True)
 
 
@@ -353,7 +353,7 @@ def endpoint_disabled_message(name: str) -> str:
 
 
 def lan_access() -> bool:
-    """Whether other devices may reach the gateway: Settings choice > config.yaml > no."""
+    """Whether other devices may reach the gateway: config.yaml > no."""
     return server_choice("lan_access", bool, False, config_coerce=_is_true)
 
 

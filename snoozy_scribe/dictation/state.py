@@ -1,7 +1,8 @@
 """Menu-bar choices that survive restarts, kept in data/dictation-state.json.
 
-Several features share the file (selected vocabularies, hotkey overrides), so
-writes merge into what's there rather than replacing it.
+Several features share the file (selected vocabularies, appearance, the
+model library, the model server's API key), so writes merge into what's
+there rather than replacing it. Settings choices live in config.yaml.
 """
 
 from __future__ import annotations
