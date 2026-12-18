@@ -1,8 +1,8 @@
 """Settings › Chat: the Chat window's settings and the sampling values the
 server fills in for chat requests.
 
-Sampling overrides are per repo (#172), in the `server` dict of
-data/dictation-state.json. The Chat window talks to the gateway, so it needs
+Sampling overrides are per repo (#172), in config.yaml's
+`server.sampling_overrides`. The Chat window talks to the gateway, so it needs
 Sharing open to this Mac, with its Chat endpoint on; while it's closed a
 line says so (#222 would lift this). The window's default model is its own
 setting (chat_client.default_model), separate from Sharing's chat role.
