@@ -44,7 +44,7 @@ from snoozy_scribe.dictation.vocab_state import VocabState
 from snoozy_scribe.server.controller import ServerController
 from snoozy_scribe.server.errors import AudioTooLong, BadAudio, BadLanguage, DictationUnavailable
 from snoozy_scribe.server.download import Downloader
-from snoozy_scribe.server.pool import SCRIBE_CLEANUP, SCRIBE_OWNERS
+from snoozy_scribe.server.pool import SCRIBE_CHAT, SCRIBE_CLEANUP, SCRIBE_OWNERS
 from snoozy_scribe.config import ConfigError, setting
 from snoozy_scribe.settings_store import effective_config
 from snoozy_scribe.vocabulary import (
@@ -432,8 +432,11 @@ class DictateApp(rumps.App):
         owners) started or finished loading. Main thread. Shows a toast for
         the load, or one notification when the overlay is off, if its Loading
         notices switch is on. Loads of one kind share a toast, which ends
-        when the last of them does."""
-        if kind in SCRIBE_OWNERS:
+        when the last of them does. The Chat window's loads (#235) are chat
+        loads, whatever dictation is doing."""
+        if kind == SCRIBE_CHAT:
+            kind = "chat"
+        elif kind in SCRIBE_OWNERS:
             # A Scribe engine (cleanup, speech) loads for the worker item in
             # progress (a dictation, or the wake/unlock preload); with none
             # it's a pin (launch, settings, crash restart) no one waits on
@@ -620,7 +623,7 @@ class DictateApp(rumps.App):
         if self._chat_window is None:
             from snoozy_scribe.chat_window import ChatWindow
 
-            self._chat_window = ChatWindow(on_open_settings=lambda: self._open_settings_window("Sharing"))
+            self._chat_window = ChatWindow(self._server.pool)
         self._chat_window.show()
 
     def _open_settings_window(self, section: str | None = None, anchor: str | None = None) -> None:
@@ -658,7 +661,7 @@ class DictateApp(rumps.App):
                         show_section=lambda name: self._settings_window.show(name),
                     ),
                     VocabularySection(),
-                    ChatSection(self._server, status, show_section=lambda name: self._settings_window.show(name)),
+                    ChatSection(status, show_section=lambda name: self._settings_window.show(name)),
                     ModelsSection(self._server, status),
                     SharingSection(self._server, status, show_section=lambda name: self._settings_window.show(name)),
                 ],

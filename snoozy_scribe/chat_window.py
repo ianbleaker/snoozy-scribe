@@ -2,8 +2,9 @@
 for trying the host's models (like LM Studio's chat tab). Conversation
 features belong in client apps (design/model-server.md, "What moved out").
 
-It talks to the gateway like any other client (chat_client.py): the URL and
-key from server.json, `X-Scribe-Client: Scribe Chat`, no sampling fields. The
+It never goes through the gateway (#235): each reply is a chat_client
+`ChatStream` on the engine pool, as the SCRIBE_CHAT owner, so it works
+whatever Sharing is set to. Settings' per-model sampling applies. The
 history lives in memory for the window's lifetime; nothing is written to
 disk. A reply streams on a worker thread, and every event reaches the views
 through `callAfter`, in order. Main thread only otherwise.
@@ -14,9 +15,8 @@ reply that's streaming.
 
 from __future__ import annotations
 
+import logging
 import threading
-import time
-from collections.abc import Callable
 
 import AppKit
 import Foundation
@@ -32,11 +32,11 @@ TURN_SPACING = 16
 BUBBLE_PADDING = 12
 BUBBLE_RADIUS = 12
 SYSTEM_PROMPT_HEIGHT = 64
-SERVER_OFF = "The model server is off. Turn it on in Settings › Sharing."
-UNREACHABLE = "Couldn't reach the model server."
-MODEL_TOOLTIP = "Another model loads beside the chat role's, if memory allows."
+MODEL_TOOLTIP = "Another model loads beside the others, if memory allows."
 # Within this many points of the bottom counts as "following" the reply.
 FOLLOW_SLACK = 40
+
+log = logging.getLogger(__name__)
 
 
 def _wrapping_label(text: str, size: float = 13, secondary: bool = False):
@@ -128,22 +128,21 @@ class _AssistantTurn:
 
 
 class ChatWindow:
-    """The Chat window. `on_open_settings()` opens Settings › Sharing."""
+    """The Chat window, on `pool` (the app's engine pool)."""
 
-    def __init__(self, on_open_settings: Callable[[], None]) -> None:
-        self._on_open_settings = on_open_settings
+    def __init__(self, pool) -> None:
+        self._pool = pool
         self._targets: list = []
         self._window = None
         # Sent turns ({"role", "content"}) the next request carries.
         self._history: list[dict] = []
         self._labels: list = []
         # The reply streaming now: its serial, turn, the user turn it answers
-        # and the open httpx response (for Stop).
+        # and its ChatStream (for Stop).
         self._serial = 0
         self._turn: _AssistantTurn | None = None
         self._pending_user: dict | None = None
-        self._response = None
-        self._stopping = False
+        self._stream: chat_client.ChatStream | None = None
 
     # --- window ----------------------------------------------------------------
 
@@ -154,7 +153,6 @@ class ChatWindow:
         elif self._window.isMiniaturized():
             self._window.deminiaturize_(None)
         self._refresh_models()
-        self._check_server()
         cocoa_ui.ensure_main_menu(identity.APP_NAME)
         cocoa_ui.window_opened(self)
         AppKit.NSApp.activateIgnoringOtherApps_(True)
@@ -179,7 +177,7 @@ class ChatWindow:
         window.setTitle_("Chat")
         window.setReleasedWhenClosed_(False)
         window.setContentMinSize_(MIN_SIZE)
-        self._delegate = cocoa_ui.Delegate(will_close=self._closed, became_key=self._check_server)
+        self._delegate = cocoa_ui.Delegate(will_close=self._closed)
         window.setDelegate_(self._delegate)
         self._window = window
 
@@ -213,15 +211,6 @@ class ChatWindow:
         self._system.textContainer().setWidthTracksTextView_(True)
         system_scroll = cocoa_ui.scroll_view(self._system, SYSTEM_PROMPT_HEIGHT)
         system = cocoa_ui.disclosure("System prompt", system_scroll, t)
-
-        # Server off: a message and a way to Settings.
-        off_label = _wrapping_label(SERVER_OFF, size=12, secondary=True)
-        self._labels.append(off_label)
-        self._off_row = cocoa_ui.stack(
-            [off_label, cocoa_ui.button("Open Settings", lambda _s: self._on_open_settings(), t)],
-            vertical=False,
-            spacing=8,
-        )
 
         # Transcript: a scrolling, top-down stack of turns.
         self._turns = cocoa_ui.stack([], spacing=TURN_SPACING, fill=True)
@@ -262,7 +251,7 @@ class ChatWindow:
         self._send.setKeyEquivalent_("\r")
         input_row = cocoa_ui.stack([self._input, self._send], vertical=False, spacing=8)
 
-        column = cocoa_ui.stack([toolbar, system, self._off_row, self._scroll, input_row], spacing=12, fill=True)
+        column = cocoa_ui.stack([toolbar, system, self._scroll, input_row], spacing=12, fill=True)
         column.setTranslatesAutoresizingMaskIntoConstraints_(False)
         root = AppKit.NSView.alloc().init()
         root.addSubview_(column)
@@ -295,22 +284,12 @@ class ChatWindow:
         index = self._model.indexOfItemWithRepresentedObject_(chosen) if chosen else -1
         self._model.selectItemAtIndex_(max(index, 0))
 
-    def _check_server(self) -> bool:
-        """Show or hide the server-off row; True when the server is on."""
-        if self._window is None:
-            return False
-        on = chat_client.server_endpoint() is not None
-        self._off_row.setHidden_(on)
-        self._update_send()
-        return on
-
     def _update_send(self) -> None:
         streaming = self._turn is not None
         self._send.setTitle_("Stop" if streaming else "Send")
         # Return sends; it never stops a reply (Stop is a click).
         self._send.setKeyEquivalent_("" if streaming else "\r")
-        # Stop always works; Send needs the server on.
-        self._send.setEnabled_(streaming or self._off_row.isHidden())
+        self._send.setEnabled_(True)
 
     # --- turns -----------------------------------------------------------------
 
@@ -374,12 +353,6 @@ class ChatWindow:
         text = self._input.stringValue().strip()
         if not text:
             return
-        endpoint = chat_client.server_endpoint()
-        if endpoint is None:
-            self._check_server()
-            return
-        self._off_row.setHidden_(True)
-        url, key = endpoint
         user = {"role": "user", "content": text}
         body = chat_client.build_request(
             [*self._history, user],
@@ -394,57 +367,31 @@ class ChatWindow:
         self._add_view(turn.view, turn.labels())
         self._scroll_to_bottom()
         self._serial += 1
-        self._turn, self._pending_user, self._stopping = turn, user, False
+        stream = chat_client.ChatStream(self._pool, body)
+        self._turn, self._pending_user, self._stream = turn, user, stream
         self._update_send()
-        worker = threading.Thread(
-            target=self._stream, args=(self._serial, url, key, body), name="chat-stream", daemon=True
-        )
+        worker = threading.Thread(target=self._run, args=(self._serial, stream), name="chat-stream", daemon=True)
         worker.start()
 
     def _stop(self) -> None:
+        """End the reply now, keeping what streamed. The worker may still be
+        waiting on a load; its late events are dropped."""
         if self._turn is None:
             return
-        self._stopping = True
-        response = self._response
-        if response is not None:
-            try:
-                response.close()
-            except Exception:
-                pass
+        self._stream.stop()
+        self._finished(self._serial, True)
 
-    def _stream(self, serial: int, url: str, key: str | None, body: dict) -> None:
-        """Worker thread: send the request and hand each event to the main thread."""
-        import httpx
-
-        parser = chat_client.StreamParser()
-        started = time.monotonic()
-        ttft = None
+    def _run(self, serial: int, stream: chat_client.ChatStream) -> None:
+        """Worker thread: stream the reply and hand each event to the main thread."""
         try:
-            with httpx.Client(timeout=httpx.Timeout(None, connect=10.0)) as client:
-                with client.stream(
-                    "POST", f"{url}/v1/chat/completions", json=body, headers=chat_client.headers(key)
-                ) as response:
-                    self._response = response
-                    if response.status_code >= 400:
-                        message = chat_client.error_message(response.status_code, response.read())
-                        callAfter(self._failed, serial, message)
-                        return
-                    for chunk in response.iter_bytes():
-                        if self._stopping:
-                            break
-                        for event in parser.feed(chunk):
-                            if ttft is None and event.kind in ("content", "reasoning"):
-                                ttft = time.monotonic() - started
-                            callAfter(self._event, serial, event, ttft)
-                    for event in parser.finish():
-                        callAfter(self._event, serial, event, ttft)
+            outcome = stream.run(lambda event, ttft: callAfter(self._event, serial, event, ttft))
         except Exception:
-            if not self._stopping:
-                callAfter(self._failed, serial, UNREACHABLE)
-                return
-        finally:
-            self._response = None
-        callAfter(self._finished, serial, self._stopping)
+            log.exception("chat: the reply failed")
+            outcome = chat_client.Outcome("error", chat_client.UNREACHABLE)
+        if outcome.status == "error":
+            callAfter(self._failed, serial, outcome.message)
+        else:
+            callAfter(self._finished, serial, outcome.status == "stopped")
 
     # --- events (main thread) --------------------------------------------------
 
@@ -493,11 +440,9 @@ class ChatWindow:
         # The user message stays on screen but isn't sent again.
         turn.show_error(message)
         self._end_turn()
-        self._check_server()
 
     def _end_turn(self) -> None:
-        self._turn = self._pending_user = None
-        self._stopping = False
+        self._turn = self._pending_user = self._stream = None
         self._update_send()
         if self._following():
             self._scroll_to_bottom()

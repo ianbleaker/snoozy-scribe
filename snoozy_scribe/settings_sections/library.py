@@ -26,7 +26,7 @@ from snoozy_scribe import models as local_models
 from snoozy_scribe.dictation.permissions import running_as_bundle
 from snoozy_scribe.server import models
 from snoozy_scribe.server.controller import ServerController
-from snoozy_scribe.server.pool import MAX_ENGINES, SCRIBE_CLEANUP, SCRIBE_STT
+from snoozy_scribe.server.pool import MAX_ENGINES, SCRIBE_CHAT, SCRIBE_CLEANUP, SCRIBE_STT
 from snoozy_scribe.settings_sections.controls import NumberField
 from snoozy_scribe.settings_sections.general import show_in_finder, tilde
 from snoozy_scribe.settings_sections.model_picker import (
@@ -68,8 +68,8 @@ IDLE_CHOICES = [
 ]
 IDLE_DEFAULT = "default"
 
-# An engine row's label for each of Scribe's own models (#196, #204).
-SCRIBE_LABELS = {SCRIBE_CLEANUP: "Dictation cleanup", SCRIBE_STT: "Dictation speech"}
+# An engine row's label for each of Scribe's own models (#196, #204, #235).
+SCRIBE_LABELS = {SCRIBE_CLEANUP: "Dictation cleanup", SCRIBE_STT: "Dictation speech", SCRIBE_CHAT: "Chat window"}
 
 FOLDER_HELP = (
     "Every model the app uses, shared with other MLX tools. Models already downloaded "

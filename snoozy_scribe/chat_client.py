@@ -1,21 +1,30 @@
-"""The Chat window's talk with the model server (#179): finding the gateway,
-building a chat request, reading its streamed reply, and wording errors and
-per-reply stats. Pure apart from reading server.json; the window
-(chat_window.py) does the I/O and the AppKit.
+"""The Chat window's talk with a model engine (#179): building a chat
+request, streaming it to the engine, reading the reply, and wording errors
+and per-reply stats. The window (chat_window.py) does the AppKit.
 
-The window is an ordinary gateway client: it names itself with
-`X-Scribe-Client`, sends the API key when there is one, and sends no
-sampling, so the server's defaults and Settings' per-model overrides apply.
+Since #235 the window never goes through the gateway, so it works whatever
+Sharing is set to. `ChatStream` takes a lease from the engine pool as the
+SCRIBE_CHAT owner, at SCRIBE priority, and posts to the engine itself, as
+dictation does. It does what the gateway did for it: the downloaded check,
+the model's sampling and a seed (`engine_body`), and the serving-stats
+record.
 """
 
 from __future__ import annotations
 
 import json
 import re
+import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from http import HTTPStatus
-from pathlib import Path
+
+import httpx
+
+from snoozy_scribe.server import models, stats
+from snoozy_scribe.server.engine import EngineStartError
+from snoozy_scribe.server.pool import SCRIBE, SCRIBE_CHAT, PoolError
 
 MAX_TOKENS = 4096
 # Stops long thinking before it eats the whole reply (the Unbound Qwen4
@@ -26,31 +35,6 @@ EFFORTS = [("Off", "off"), ("Low", "low"), ("High", "high")]
 DEFAULT_EFFORT = "low"
 
 _EVENT_END = re.compile(rb"\r?\n\r?\n")
-
-
-def server_endpoint(path: Path | None = None) -> tuple[str, str | None] | None:
-    """The gateway's (url, api_key) from server.json, or None when the server
-    is off (no file) or the file can't be read."""
-    if path is None:
-        from snoozy_scribe.server.discovery import DISCOVERY_PATH
-
-        path = DISCOVERY_PATH
-    try:
-        info = json.loads(Path(path).read_text())
-    except (OSError, ValueError):
-        return None
-    if not isinstance(info, dict) or not isinstance(info.get("url"), str) or not info["url"]:
-        return None
-    key = info.get("api_key")
-    return info["url"].rstrip("/"), key if isinstance(key, str) and key else None
-
-
-def headers(api_key: str | None) -> dict[str, str]:
-    """The request headers: the client name, and the key when LAN access is on."""
-    sent = {"X-Scribe-Client": CLIENT_NAME, "Content-Type": "application/json"}
-    if api_key:
-        sent["Authorization"] = f"Bearer {api_key}"
-    return sent
 
 
 def build_request(history: list[dict], system_prompt: str, model: str, effort: str) -> dict:
@@ -72,6 +56,16 @@ def build_request(history: list[dict], system_prompt: str, model: str, effort: s
     if effort != "off":
         body["thinking_budget"] = THINKING_BUDGET
     return body
+
+
+def engine_body(body: dict) -> dict:
+    """`body` as the engine gets it: the model's sampling (Settings' per-model
+    overrides, else the checkpoint's) and a random seed filled in, as the
+    gateway does for other apps. A copy; `body` is unchanged."""
+    sent = dict(body)
+    models.apply_sampling_defaults("chat/completions", sent, models.effective_sampling(sent["model"]))
+    models.apply_seed("chat/completions", sent)
+    return sent
 
 
 @dataclass
@@ -142,7 +136,7 @@ class StreamParser:
 
 
 def error_message(status: int, body: bytes) -> str:
-    """A failed reply in words: the gateway's `error.message`, else the
+    """A failed reply in words: the engine's `error.message`, else the
     HTTP status."""
     try:
         data = json.loads(body)
@@ -161,6 +155,148 @@ def error_message(status: int, body: bytes) -> str:
     except ValueError:
         phrase = "Error"
     return f"The model server answered {status} {phrase}."
+
+
+UNREACHABLE = "Couldn't reach the model engine."
+
+
+@dataclass
+class Outcome:
+    """How a ChatStream run ended: `status` "done", "stopped" or "error"
+    (with `message`), and the reply's last usage, timings and time to
+    first token."""
+
+    status: str
+    message: str | None = None
+    usage: dict | None = None
+    timings: dict | None = None
+    ttft_s: float | None = None
+
+
+class ChatStream:
+    """One chat reply, streamed from a pool engine. run() blocks (a worker
+    thread); stop() may come from any thread, any number of times."""
+
+    def __init__(self, pool, body: dict, transport: httpx.BaseTransport | None = None) -> None:
+        self._pool = pool
+        self._body = body
+        self._transport = transport
+        self._lock = threading.Lock()
+        self._stopped = False
+        self._pending = None
+        self._response: httpx.Response | None = None
+
+    @property
+    def stopped(self) -> bool:
+        return self._stopped
+
+    def stop(self) -> None:
+        """Give the reply up: a queued or loading request leaves the queue,
+        a streaming one closes."""
+        with self._lock:
+            self._stopped = True
+            pending, response = self._pending, self._response
+        if pending is not None:
+            pending.cancel()
+        if response is not None:
+            try:
+                response.close()
+            except Exception:
+                pass
+
+    def run(self, on_event: Callable[[Event, float | None], None]) -> Outcome:
+        """Send the request and call on_event(event, ttft_s) for each parsed
+        event. Returns how it ended; never raises for a model or engine
+        failure."""
+        model = self._body["model"]
+        # From Send, as before: a Keep loaded pin's warm-up counts.
+        started = time.monotonic()
+        if not models.is_downloaded(model):
+            return Outcome("error", f"{model} isn't downloaded. Download it in Settings › Models.")
+        # Keep loaded pins it now (blocking while it warms); the popup's
+        # previous model only loses Chat's ownership (#235).
+        self._pool.keep_for_scribe(SCRIBE_CHAT, model, stop_old=False)
+        if self._stopped:
+            return Outcome("stopped")
+        try:
+            pending = self._pool.route(model, SCRIBE_CHAT, SCRIBE)
+        except PoolError as e:
+            return Outcome("error", e.message)
+        with self._lock:
+            self._pending = pending
+            stopped = self._stopped
+        if stopped:
+            pending.cancel()
+        try:
+            lease = pending.wait()
+        except (PoolError, EngineStartError) as e:
+            return Outcome("stopped") if self._stopped else Outcome("error", e.message)
+        try:
+            return self._stream(lease, model, started, on_event)
+        finally:
+            lease.release()
+
+    def _stream(self, lease, model: str, started: float, on_event) -> Outcome:
+        parser = StreamParser()
+        usage = timings = ttft = None
+        status = None
+        outcome = None
+        try:
+            url = f"{lease.base_url}/v1/chat/completions"
+            with httpx.Client(transport=self._transport, timeout=httpx.Timeout(None, connect=10.0)) as client:
+                with client.stream("POST", url, json=engine_body(self._body)) as response:
+                    status = response.status_code
+                    lease.load_done(status < 400)
+                    with self._lock:
+                        self._response = response
+                        stopped = self._stopped
+                    if stopped:
+                        outcome = Outcome("stopped")
+                    elif status >= 400:
+                        outcome = Outcome("error", error_message(status, response.read()))
+                    else:
+                        for chunk in response.iter_bytes():
+                            if self._stopped:
+                                break
+                            for event in parser.feed(chunk):
+                                if self._stopped:
+                                    break
+                                if ttft is None and event.kind in ("content", "reasoning"):
+                                    ttft = time.monotonic() - started
+                                if event.kind == "usage":
+                                    usage, timings = event.usage, event.timings
+                                on_event(event, ttft)
+                        if not self._stopped:
+                            for event in parser.finish():
+                                if event.kind == "usage":
+                                    usage, timings = event.usage, event.timings
+                                on_event(event, ttft)
+        except Exception:
+            if status is None:
+                lease.load_done(False)
+            if not self._stopped:
+                outcome = Outcome("error", UNREACHABLE)
+        finally:
+            with self._lock:
+                self._response = None
+        if outcome is None:
+            outcome = Outcome("stopped" if self._stopped else "done")
+        outcome.usage, outcome.timings, outcome.ttft_s = usage, timings, ttft
+        if status is not None:
+            record = {
+                "ts": time.time(),
+                "client": CLIENT_NAME,
+                "remote": False,
+                "role": "chat",
+                "model": model,
+                "endpoint": "chat/completions",
+                "status": status,
+                "elapsed_s": round(time.monotonic() - started, 3),
+                **stats.usage_figures(usage, timings),
+                "ttft_s": ttft,
+            }
+            stats.record_safely(record)
+        return outcome
 
 
 def _number(value) -> float | None:

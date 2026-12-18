@@ -102,7 +102,8 @@ class FakePending:
 class FakePool:
     """Stands in for pool.Pool in gateway tests: route() records (model,
     role, priority) and raises `route_error` if set; wait() raises
-    `start_error` if set, else returns a FakeLease on `base_url`."""
+    `start_error` if set, else returns a FakeLease on `base_url`.
+    keep_for_scribe() records (owner, model, stop_old)."""
 
     def __init__(self, base_url="http://engine.test"):
         self.base_url = base_url
@@ -114,6 +115,10 @@ class FakePool:
         self.wait_hook = None
         self.state = "stopped"
         self.rows = []
+        self.kept = []
+
+    def keep_for_scribe(self, owner, model, stop_old=True):
+        self.kept.append((owner, model, stop_old))
 
     def route(self, model, role, priority):
         if self.route_error is not None:
