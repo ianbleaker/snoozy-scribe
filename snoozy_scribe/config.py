@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import copy
+import os
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -88,23 +90,42 @@ class ConfigError(Exception):
     """
 
 
+# str(path) -> (stat key, parsed mapping); see load_config.
+_cache: dict[str, tuple[tuple[int, int, int, int], dict]] = {}
+_cache_lock = threading.Lock()
+
+
 def load_config(path: Path) -> dict:
     """Load a YAML config mapping. An empty file is `{}`.
 
+    Results are cached until the file's stat (mtime, ctime, size, inode)
+    changes, so an edit takes effect on the next call. Each call returns a
+    deep copy, so a caller may mutate it.
+
     Raises ConfigError if the file is missing, isn't valid YAML, or isn't
-    a mapping.
+    a mapping. Errors are never cached.
     """
-    if not path.exists():
-        raise ConfigError(f"config file not found at {path}.")
     try:
-        config = yaml.safe_load(path.read_text())
+        st = os.stat(path)
+    except FileNotFoundError:
+        raise ConfigError(f"config file not found at {path}.") from None
+    key = (st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino)
+    name = str(path)
+    with _cache_lock:
+        hit = _cache.get(name)
+    if hit is not None and hit[0] == key:
+        return copy.deepcopy(hit[1])
+    try:
+        config = yaml.safe_load(Path(path).read_text())
     except yaml.YAMLError as e:
         raise ConfigError(f"{path} is not valid YAML: {e}") from e
     if config is None:
-        return {}
+        config = {}
     if not isinstance(config, dict):
         raise ConfigError(f"{path} must be a mapping of config keys.")
-    return config
+    with _cache_lock:
+        _cache[name] = (key, config)
+    return copy.deepcopy(config)
 
 
 def setting(cfg: dict, key: str, section: str | None = None):
