@@ -692,12 +692,17 @@ class Pool:
         owner: str,
         model: str | None,
         warm_messages: Callable[[], list[dict]] | None = None,
+        *,
+        stop_old: bool = True,
     ) -> None:
         """Record Scribe owner `owner`'s model. A model set to Keep loaded
         (models.model_idle PINNED, #219) is pinned under `owner`, starting it
         now; otherwise it's an ordinary engine, started on first use, under
         its own idle timeout. `model=None` forgets it. A model no Scribe
-        owner uses any more is stopped unless a pin holds it.
+        owner uses any more is stopped unless a pin holds it, or unless
+        `stop_old` is False: then it only loses this owner and its pin, and
+        unloads on its own idle timeout (the Chat window's model popup, #235,
+        so flipping between two models doesn't reload each one).
         `warm_messages` returns what the pin and a crash restart warm with
         (called each time, so a prompt edit applies), so the engine caches
         cleanup's prompt prefix (#201). Blocks (a pin warms the model); a pin
@@ -715,8 +720,8 @@ class Pool:
             if old is not None and old != model:
                 self._drop_owner(old, owner)
             still_used = old in self._scribe.values()
-            stop_old = old is not None and old != model and old not in self._pinned and not still_used
-        if stop_old:
+            stop_now = stop_old and old is not None and old != model and old not in self._pinned and not still_used
+        if stop_now:
             self._stop_if_unpinned(old)
         elif old is not None and old != model:
             self.unpin(old, owner)

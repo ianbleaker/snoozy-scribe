@@ -332,6 +332,20 @@ def test_switching_scribe_model_stops_the_old_one(pool):
     assert list(pool._engines) == ["b"] and pool.pinned() == {"b": CLEANUP}
 
 
+def test_switching_with_stop_old_false_keeps_the_old_engine(pool):
+    keep(pool, CHAT, "a", None, stop_old=False)
+    keep(pool, CHAT, "b", None, stop_old=False)
+    assert sorted(pool._engines) == ["a", "b"]
+    assert CHAT not in pool.owners("a") and pool.pinned() == {"b": CHAT}
+    assert engine(pool, "a").stops == []
+
+
+def test_switching_with_stop_old_default_stops_the_old_engine(pool):
+    keep(pool, CHAT, "a", None)
+    keep(pool, CHAT, "b", None)
+    assert list(pool._engines) == ["b"]
+
+
 def test_scribe_never_to_minutes_unpins(pool):
     keep(pool, CLEANUP, "a", None)
     keep(pool, CLEANUP, "a", 300.0)
