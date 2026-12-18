@@ -156,7 +156,7 @@ def test_checkpoint_read_from_hub_cache_only(tmp_path, monkeypatch):
 
 def test_do_sample_false_skips_checkpoint_but_override_applies(tmp_path, server):
     repo = _checkpoint(tmp_path, {"do_sample": False, "temperature": 1.0})
-    server(state={"sampling_overrides": {repo: {"temperature": 0.6}}})
+    server(config={"sampling_overrides": {repo: {"temperature": 0.6}}})
     assert server_models.checkpoint_sampling(repo) == {}
     assert server_models.effective_sampling(repo) == {"temperature": 0.6}
 
@@ -192,54 +192,47 @@ def test_local_directory_path_is_read(tmp_path):
 
 def test_override_beats_checkpoint_for_one_field_only(tmp_path, server):
     repo = _checkpoint(tmp_path, {"temperature": 1.0, "top_p": 0.95, "top_k": 20})
-    server(state={"sampling_overrides": {repo: {"temperature": 0.7}}})
+    server(config={"sampling_overrides": {repo: {"temperature": 0.7}}})
     assert server_models.effective_sampling(repo) == {"temperature": 0.7, "top_p": 0.95, "top_k": 20}
 
 
 def test_out_of_range_override_dropped(server):
-    server(state={"sampling_overrides": {"org/m": {"temperature": 3, "top_p": 0, "top_k": 2.5, "min_p": 0.1}}})
+    server(config={"sampling_overrides": {"org/m": {"temperature": 3, "top_p": 0, "top_k": 2.5, "min_p": 0.1}}})
     assert server_models.sampling_overrides("org/m") == {}
-    server(state={"sampling_overrides": {"org/m": {"temperature": 0, "top_p": 1, "top_k": 0}}})
+    server(config={"sampling_overrides": {"org/m": {"temperature": 0, "top_p": 1, "top_k": 0}}})
     assert server_models.sampling_overrides("org/m") == {"temperature": 0.0, "top_p": 1.0, "top_k": 0}
-
-
-def test_state_beats_config(server):
-    server(
-        state={"sampling_overrides": {"org/m": {"temperature": 0.6}}},
-        config={"sampling_overrides": {"org/m": {"temperature": 0.9, "top_k": 10}, "org/n": {"top_k": 5}}},
-    )
-    assert server_models.sampling_overrides("org/m") == {"temperature": 0.6}
-    assert server_models.sampling_overrides("org/n") == {"top_k": 5}
 
 
 def test_set_and_clear_override(server):
     server(config={"sampling_overrides": {"org/m": {"top_k": 10}}})
     server_models.set_sampling_override("org/m", "temperature", 0.7)
-    # The config's fields carry over into the new state entry.
     assert server_models.sampling_overrides("org/m") == {"top_k": 10, "temperature": 0.7}
     server_models.set_sampling_override("org/m", "temperature", None)
     assert server_models.sampling_overrides("org/m") == {"top_k": 10}
+    server_models.set_sampling_override("org/m", "top_k", None)
+    assert "sampling_overrides" not in server_models.server_config()
     with pytest.raises(ValueError):
         server_models.set_sampling_override("org/m", "top_p", 0)
 
 
-def test_use_model_defaults_hides_config_overrides(server):
-    server(config={"sampling_overrides": {"org/m": {"top_k": 10}}})
+def test_use_model_defaults_deletes_the_entry(server):
+    server(config={"sampling_overrides": {"org/m": {"top_k": 10}, "org/n": {"top_k": 5}}})
     server_models.set_sampling_override("org/m", "temperature", 0.7)
     server_models.clear_sampling_overrides("org/m")
     assert server_models.sampling_overrides("org/m") == {}
+    assert server_models.server_config()["sampling_overrides"] == {"org/n": {"top_k": 5}}
 
 
 def test_model_idle_round_trips(server):
-    server(state={"enabled": True})
+    server(config={"enabled": True})
     assert server_models.model_idle("org/a") is None
     server_models.set_model_idle("org/a", server_models.PINNED)
     server_models.set_model_idle("org/b", 30)
-    assert server_models.server_state()["model_idle"] == {"org/a": "pinned", "org/b": 30}
+    assert server_models.server_config()["model_idle"] == {"org/a": "pinned", "org/b": 30}
     assert server_models.model_idle("org/a") == server_models.PINNED
     server_models.set_model_idle("org/a", None)
     server_models.set_model_idle("org/b", None)
-    assert "model_idle" not in server_models.server_state()
+    assert "model_idle" not in server_models.server_config()
     with pytest.raises(ValueError):
         server_models.set_model_idle("org/a", "Pinned")
     with pytest.raises(ValueError):
@@ -247,7 +240,7 @@ def test_model_idle_round_trips(server):
 
 
 def test_model_idle_timeout(server, monkeypatch):
-    server(state={"idle_minutes": 7, "model_idle": {"org/n": "never", "org/p": "pinned", "org/m": 30, "org/bad": "pin"}})
+    server(config={"idle_minutes": 7, "model_idle": {"org/n": "never", "org/p": "pinned", "org/m": 30, "org/bad": "pin"}})
     assert server_models.model_idle_timeout("org/n") is None
     assert server_models.model_idle_timeout("org/p") is None
     assert server_models.model_idle_timeout("org/m") == 1800
@@ -273,71 +266,3 @@ def test_speech_notice_names_an_unusable_choice(monkeypatch):
         "Speech model mlx-community/whisper-large-v3-turbo isn't available, so dictation uses the default; "
         "pick one in Settings › Dictation."
     )
-
-
-# The old seeded cleanup repo in config.yaml counts as unset (#199).
-
-OLD = "mlx-community/Qwen3-4B-Instruct-2507-4bit"
-
-
-def _settings(monkeypatch, base: dict, saved: dict):
-    from snoozy_scribe import settings_store
-
-    monkeypatch.setattr(settings_store, "base_config", lambda: base)
-    monkeypatch.setattr(settings_store, "overrides", lambda: saved)
-
-
-def test_seeded_old_value_in_base_config_gives_default(monkeypatch, caplog):
-    import logging
-
-    from snoozy_scribe.local_llm import DEFAULT_TRANSCRIPT_CLEANUP_MODEL
-    from snoozy_scribe.models import transcript_cleanup_model
-
-    caplog.set_level(logging.INFO)
-    config = {"transcript_cleanup": {"model": OLD}}
-    _settings(monkeypatch, config, {})
-    assert transcript_cleanup_model(config) == DEFAULT_TRANSCRIPT_CLEANUP_MODEL
-    assert "from the seeded config" in caplog.text
-
-
-def test_old_value_picked_in_settings_is_honoured(monkeypatch):
-    from snoozy_scribe.models import transcript_cleanup_model
-
-    _settings(monkeypatch, {"transcript_cleanup": {"model": OLD}}, {"transcript_cleanup": {"model": OLD}})
-    assert transcript_cleanup_model({"transcript_cleanup": {"model": OLD}}) == OLD
-
-
-def test_other_repo_in_base_config_is_kept(monkeypatch):
-    from snoozy_scribe.models import transcript_cleanup_model
-
-    config = {"transcript_cleanup": {"model": "org/other"}}
-    _settings(monkeypatch, config, {})
-    assert transcript_cleanup_model(config) == "org/other"
-
-
-def test_old_value_in_another_config_file_is_honoured(monkeypatch):
-    from snoozy_scribe.models import transcript_cleanup_model
-
-    config = {"transcript_cleanup": {"model": OLD}}
-    _settings(monkeypatch, config, {})
-    assert transcript_cleanup_model(config, default_config=False) == OLD
-
-
-def test_seeded_old_dictation_cleanup_gives_default(monkeypatch):
-    config = {"dictation": {"cleanup_model": OLD}}
-    _settings(monkeypatch, config, {})
-    assert dictation_models(config)[1] == DEFAULT_DICTATION_CLEANUP_MODEL
-    _settings(monkeypatch, config, {"dictation": {"cleanup_model": OLD}})
-    assert dictation_models(config)[1] == OLD
-
-
-def test_seeded_base_with_another_override_still_gives_default(monkeypatch):
-    """Settings' "default" label reads the base config while an override is set."""
-    from snoozy_scribe.local_llm import DEFAULT_TRANSCRIPT_CLEANUP_MODEL
-    from snoozy_scribe.models import transcript_cleanup_model
-
-    base = {"dictation": {"cleanup_model": OLD}, "transcript_cleanup": {"model": OLD}}
-    saved = {"dictation": {"cleanup_model": "org/picked"}, "transcript_cleanup": {"model": "org/picked"}}
-    _settings(monkeypatch, base, saved)
-    assert dictation_models(base)[1] == DEFAULT_DICTATION_CLEANUP_MODEL
-    assert transcript_cleanup_model(base) == DEFAULT_TRANSCRIPT_CLEANUP_MODEL

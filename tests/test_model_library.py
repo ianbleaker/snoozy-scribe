@@ -307,16 +307,13 @@ def test_add_errors(monkeypatch, state, error, message):
 
 
 def test_used_by(monkeypatch, server):
-    from snoozy_scribe import settings_store
-
     monkeypatch.setattr(model_library, "inspect_cached", lambda repo: Kind(None, refused=UNKNOWN))
-    config = {
-        "dictation": {"whisper_model": "org/whisper", "cleanup_model": "org/llm"},
-        "whisper_model": "org/whisper",
-        "transcript_cleanup": {"model": "org/llm"},
-    }
-    monkeypatch.setattr(settings_store, "effective_config_or_empty", lambda: config)
-    server(state={"models": {"chat": "org/llm", "stt": "org/whisper", "tts": None}, "endpoints": {"stt": False}})
+    server(
+        config={"models": {"chat": "org/llm", "stt": "org/whisper", "tts": None}, "endpoints": {"stt": False}},
+        dictation={"whisper_model": "org/whisper", "cleanup_model": "org/llm"},
+        whisper_model="org/whisper",
+        transcript_cleanup={"model": "org/llm"},
+    )
     assert model_library.used_by("org/whisper") == ["Dictation", "Transcription"]
     assert model_library.used_by("org/llm") == ["Dictation", "Transcript cleanup", "Sharing"]
     from snoozy_scribe import chat_client
@@ -341,12 +338,14 @@ def test_entries_use_a_scans_kinds_without_reading_files(monkeypatch, state):
 
 
 def test_models_in_use(monkeypatch, server):
-    from snoozy_scribe import chat_client, settings_store
+    from snoozy_scribe import chat_client
 
     monkeypatch.setattr(model_library, "inspect_cached", lambda repo: Kind(None, refused=UNKNOWN))
-    config = {"dictation": {"whisper_model": "org/whisper", "cleanup_model": "org/llm"}, "whisper_model": "org/file"}
-    monkeypatch.setattr(settings_store, "effective_config_or_empty", lambda: config)
-    server(state={"models": {"chat": "org/llm", "stt": "org/server-stt", "tts": None}, "endpoints": {"stt": False}})
+    server(
+        config={"models": {"chat": "org/llm", "stt": "org/server-stt", "tts": None}, "endpoints": {"stt": False}},
+        dictation={"whisper_model": "org/whisper", "cleanup_model": "org/llm"},
+        whisper_model="org/file",
+    )
     chat_client.set_default_model("org/chat-window")
     assert model_library.models_in_use() == ["org/llm", "org/whisper", "org/chat-window"]
 
@@ -438,15 +437,14 @@ def _not_cached(monkeypatch):
     monkeypatch.setattr(models, "_is_cached", lambda repo, filename: False)
 
 
-def test_legacy_whisper_becomes_its_twin_as_an_override(monkeypatch, state, config_file):
+def test_legacy_whisper_becomes_its_twin_in_config(monkeypatch, state, config_file):
     from snoozy_scribe import settings_store
 
     _not_cached(monkeypatch)
-    text = config_file({"whisper_model": LEGACY, "dictation": {"whisper_model": LEGACY}})
+    config_file({"whisper_model": LEGACY, "dictation": {"whisper_model": LEGACY}})
     state({"library": [{"repo": LEGACY, "kind": "speech", "whisper": True}]})
     model_library.migrate_legacy_whisper()
-    assert settings_store.overrides() == {"whisper_model": TWIN, "dictation": {"whisper_model": TWIN}}
-    assert paths.DEFAULT_CONFIG_PATH.read_text() == text
+    assert settings_store.read_store() == {"whisper_model": TWIN, "dictation": {"whisper_model": TWIN}}
     assert load_state()["library"] == []
     assert load_state()["legacy_whisper_migrated"] is True
 
@@ -460,14 +458,11 @@ def test_legacy_whisper_migration_runs_once(monkeypatch, state, config_file):
     assert STATE_PATH.read_text() == first
 
 
-def test_legacy_whisper_override_to_something_else_is_left_alone(monkeypatch, state, config_file):
-    from snoozy_scribe import settings_store
-
+def test_legacy_whisper_other_repo_is_left_alone(monkeypatch, state, config_file):
     _not_cached(monkeypatch)
-    config_file({"whisper_model": LEGACY})
-    state({"settings": {"whisper_model": "org/other-whisper"}})
+    text = config_file({"whisper_model": "org/other-whisper"})
     model_library.migrate_legacy_whisper()
-    assert settings_store.overrides() == {"whisper_model": "org/other-whisper"}
+    assert paths.DEFAULT_CONFIG_PATH.read_text() == text
 
 
 def test_legacy_whisper_uncached_gives_the_default(monkeypatch):

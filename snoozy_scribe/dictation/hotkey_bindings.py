@@ -1,9 +1,10 @@
 """The dictation hotkeys: which binding each role has, and rebinding them.
 
-Bindings come from config.yaml (or the defaults), overridden by choices saved
-under "hotkeys" in data/dictation-state.json. Both the menu-bar app and the
-Settings window's Hotkeys section change them through one `HotkeyBindings`,
-so validation, conflict checks and persistence live here only.
+Bindings come from config.yaml's `dictation.<role>` keys, else the defaults;
+a rebinding is written there. A bad or clashing value falls back to the
+default with a message. Both the menu-bar app and the Settings window's
+Hotkeys section change them through one `HotkeyBindings`, so validation,
+conflict checks and persistence live here only.
 
 Main thread only, except where noted. Listeners are called on the main
 thread after any change, including a capture starting or ending.
@@ -25,15 +26,14 @@ from snoozy_scribe.dictation.hotkeys import (
     format_binding,
     parse_binding,
 )
-from snoozy_scribe.dictation.state import load_state, update_state
+from snoozy_scribe import settings_store
 from snoozy_scribe.listeners import Listeners
 
 log = logging.getLogger(__name__)
 
 DEFAULT_HOLD_KEY = "right_option"
 DEFAULT_TOGGLE_HOTKEY = "ctrl+option+d"
-# Config key -> (label, is the hold key, default). Saved overrides live under
-# "hotkeys" in data/dictation-state.json, keyed the same way.
+# Config key under `dictation:` -> (label, is the hold key, default).
 HOTKEY_ROLES = {
     "hotkey": ("Hold to talk", True, DEFAULT_HOLD_KEY),
     "toggle_hotkey": ("Toggle recording", False, DEFAULT_TOGGLE_HOTKEY),
@@ -42,34 +42,56 @@ HOTKEY_ROLES = {
 CAPTURE_SECONDS = 10
 
 
-def config_hotkeys(config: dict) -> dict[str, Binding | None]:
-    """Bindings from config.yaml (or the defaults). A bad one raises ValueError."""
-    dictation = config.get("dictation") or {}
+def _default(role: str) -> Binding | None:
+    default = HOTKEY_ROLES[role][2]
+    return parse_binding(default) if default else None
+
+
+def config_hotkeys(config: dict, notify: Callable[[str], None] | None = None) -> dict[str, Binding | None]:
+    """Bindings from config.yaml, else the defaults. A bad value, or values
+    that clash, fall back to the defaults: logged, and passed to `notify`."""
+
+    def ignored(text: str) -> None:
+        log.warning("%s", text)
+        if notify is not None:
+            notify(text)
+
+    dictation = config.get("dictation") if isinstance(config.get("dictation"), dict) else {}
     hotkeys = {}
-    for role, (_label, _hold, default) in HOTKEY_ROLES.items():
-        spec = dictation.get(role, default)
-        if not spec and default is not None:
-            raise ValueError(f"dictation.{role} in config.yaml is empty")
-        hotkeys[role] = parse_binding(spec) if spec else None
+    for role, (label, hold, default) in HOTKEY_ROLES.items():
+        if role not in dictation:
+            hotkeys[role] = _default(role)
+            continue
+        spec = dictation[role]
+        if not spec and default is None:  # an optional hotkey, cleared
+            hotkeys[role] = None
+            continue
+        try:
+            binding = parse_binding(spec)
+            problem = binding_problem(binding, hold)
+        except (ValueError, TypeError, AttributeError) as e:
+            problem = str(e)
+        if problem:
+            ignored(f"Ignored the {label} hotkey in config.yaml ({spec}); using the default.")
+            hotkeys[role] = _default(role)
+        else:
+            hotkeys[role] = binding
     problem = hotkey_conflict(hotkeys)
     if problem:
-        raise ValueError(f"dictation hotkeys in config.yaml: {problem}")
+        ignored(f"Ignored the hotkeys in config.yaml ({problem}); using the defaults.")
+        hotkeys = {role: _default(role) for role in HOTKEY_ROLES}
     return hotkeys
 
 
-def hotkey_dictation_enabled(config: dict) -> bool:
-    """Whether the hold and toggle hotkeys dictate: the Settings choice saved
-    as "hotkey_dictation" in data/dictation-state.json, else config.yaml's
+def hotkey_dictation_enabled() -> bool:
+    """Whether the hold and toggle hotkeys dictate: config.yaml's
     dictation.hotkey_dictation, else on. Read fresh, so a change applies live."""
-    state = load_state()
-    if "hotkey_dictation" in state:
-        return bool(state["hotkey_dictation"])
-    return bool((config.get("dictation") or {}).get("hotkey_dictation", True))
+    return bool(settings_store.get("hotkey_dictation", "dictation", True))
 
 
 def set_hotkey_dictation(enabled: bool | None) -> None:
-    """Save the Settings choice; None clears it, so config.yaml applies again."""
-    update_state(hotkey_dictation=enabled)
+    """Save the Settings choice; None deletes it, so the default (on) applies."""
+    settings_store.set_override("hotkey_dictation", enabled, "dictation")
 
 
 def hotkey_conflict(hotkeys: dict[str, Binding | None]) -> str | None:
@@ -90,7 +112,8 @@ class HotkeyBindings:
     `handlers` maps each press role (all but "hotkey") to its callable.
     `can_capture()` returns why a capture can't start now, or None.
     `prompt(text)` shows the "press a key" prompt; `notify(text)` a result.
-    Construction raises ValueError when config.yaml's bindings are bad.
+    Bad or clashing bindings in config.yaml fall back to the defaults, with
+    a message.
     """
 
     def __init__(
@@ -102,7 +125,6 @@ class HotkeyBindings:
         prompt: Callable[[str], None],
         notify: Callable[[str], None],
     ) -> None:
-        self._config = config
         self._tap = tap
         self._handlers = handlers
         self._can_capture = can_capture
@@ -113,8 +135,7 @@ class HotkeyBindings:
         self._serial = 0
         # The role being captured, or None.
         self.capturing_role: str | None = None
-        self._bindings = config_hotkeys(config)
-        self._bindings.update(self._saved())
+        self._bindings = config_hotkeys(config, lambda text: callAfter(self._notify, text))
         self._apply()
 
     # --- reading -------------------------------------------------------------
@@ -171,10 +192,11 @@ class HotkeyBindings:
         self._set(role, None)
 
     def reset(self) -> None:
-        update_state(hotkeys=None)
-        self._bindings = config_hotkeys(self._config)
+        for role in HOTKEY_ROLES:
+            settings_store.set_override(role, None, "dictation")
+        self._bindings = {role: _default(role) for role in HOTKEY_ROLES}
         self._apply()
-        self._notify("Hotkeys reset to config.yaml.")
+        self._notify("Hotkeys reset to defaults.")
         self._changed()
 
     def _captured(self, serial: int, role: str, binding: Binding | None) -> None:
@@ -207,11 +229,9 @@ class HotkeyBindings:
             return
         self._bindings = bindings
         self._apply()
-        saved = load_state().get("hotkeys")
-        saved = saved if isinstance(saved, dict) else {}
-        saved[role] = format_binding(binding) if binding else None
-        update_state(hotkeys=saved)
-        log.info("bound %s to %s", role, saved[role])
+        spec = format_binding(binding) if binding else None
+        settings_store.set_override(role, spec, "dictation")
+        log.info("bound %s to %s", role, spec)
         self._notify(f"{label}: {display_binding(binding)}")
         self._changed()
 
@@ -226,33 +246,3 @@ class HotkeyBindings:
             if self._bindings[role] is not None
         }
         self._tap.set_bindings(self._bindings["hotkey"], presses)
-
-    def _saved(self) -> dict[str, Binding | None]:
-        """Saved overrides. Bad ones are dropped with a message, not fatal."""
-        saved = load_state().get("hotkeys")
-        if not isinstance(saved, dict):
-            return {}
-        overrides = {}
-        for role, spec in saved.items():
-            if role not in HOTKEY_ROLES:
-                continue
-            label, hold, default = HOTKEY_ROLES[role]
-            if spec is None and default is None:  # an optional hotkey, cleared
-                overrides[role] = None
-                continue
-            try:
-                binding = parse_binding(spec)
-                problem = binding_problem(binding, hold)
-            except (ValueError, TypeError, AttributeError) as e:
-                problem = str(e)
-            if problem:
-                log.warning("ignoring saved %s %r: %s", role, spec, problem)
-                callAfter(self._notify, f"Ignored the saved {label} hotkey ({spec}); using config.yaml.")
-                continue
-            overrides[role] = binding
-        problem = hotkey_conflict({**self._bindings, **overrides})
-        if problem:
-            log.warning("ignoring saved hotkeys: %s", problem)
-            callAfter(self._notify, f"Ignored saved hotkeys ({problem}); using config.yaml.")
-            return {}
-        return overrides

@@ -8,10 +8,10 @@ not this Mac" isn't a real state. It maps onto `server.enabled` and
 stops the gateway only: the engines Scribe runs for itself (dictation
 cleanup, #196) keep running and keep their rows.
 
-Choices go to the `server` dict in data/dictation-state.json, always merged
-whole. Cache scans, Hub lookups, remote sizes and deletes run on daemon
-threads and come back through callAfter; only the main thread touches the
-views or writes the state file. Main thread only, except where noted.
+Choices go to config.yaml's `server:` section (models.update_server). Cache
+scans, Hub lookups, remote sizes and deletes run on daemon threads and come
+back through callAfter; only the main thread touches the views or writes
+config.yaml. Main thread only, except where noted.
 """
 
 from __future__ import annotations
@@ -296,7 +296,7 @@ class SharingSection:
         return advanced_area([network], self._reset_advanced, t)
 
     def _set_advanced(self, key: str, value) -> None:
-        models.update_server_state(lambda saved: saved.__setitem__(key, value))
+        models.update_server(lambda saved: saved.__setitem__(key, value))
         self._refresh_advanced()
 
     def _reset_advanced(self) -> None:
@@ -304,7 +304,7 @@ class SharingSection:
             for key in ADVANCED_KEYS:
                 saved.pop(key, None)
 
-        models.update_server_state(change)
+        models.update_server(change)
         self._refresh_advanced()
 
     def _refresh_advanced(self) -> None:
@@ -430,7 +430,7 @@ class SharingSection:
             box.setState_(AppKit.NSControlStateValueOn if models.endpoint_enabled(name) else AppKit.NSControlStateValueOff)
 
     def _has_override(self, role: str) -> bool:
-        saved = models.server_state().get("models")
+        saved = models.server_config().get("models")
         return isinstance(saved, dict) and role in saved
 
     # --- actions -------------------------------------------------------------
@@ -450,7 +450,7 @@ class SharingSection:
             assigned[role] = repo
             saved["models"] = assigned
 
-        models.update_server_state(change)
+        models.update_server(change)
         self._reassigned(role, old)
 
     def _reset(self, role: str) -> None:
@@ -463,5 +463,5 @@ class SharingSection:
                 if not assigned:
                     saved.pop("models")
 
-        models.update_server_state(change)
+        models.update_server(change)
         self._reassigned(role, old)

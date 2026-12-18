@@ -2,7 +2,7 @@
 floating "Transcribe audio…" button (`floating_action`) that opens the
 Transcribe audio window (snoozy_scribe/transcribe_window.py).
 
-Every choice is a Settings override (settings_store) over config.yaml, which
+Every choice is written to config.yaml (settings_store), which
 transcribe.py, the Transcribe audio window and clean_transcript.py all read,
 so it applies to the CLI too. Tuning keys (VAD, mic bleed, confidence thresholds,
 filler and hallucination lists, format strings) sit in the collapsed Advanced
@@ -45,13 +45,6 @@ SHOWN_COLUMN = "shown"
 
 def _tilde(path) -> str:
     return str(path).replace(str(Foundation.NSHomeDirectory()), "~", 1)
-
-
-def _has_override(key: str, section: str | None = None) -> bool:
-    saved = settings_store.overrides()
-    if section is not None:
-        saved = saved.get(section)
-    return isinstance(saved, dict) and key in saved
 
 
 class _SpeakerSource(AppKit.NSObject):
@@ -120,7 +113,7 @@ class TranscriptionSection:
             ),
             current=lambda: local_models.transcription_model(settings_store.effective_config_or_empty()),
             default=self._whisper_default,
-            has_override=lambda: _has_override("whisper_model"),
+            has_override=lambda: settings_store.is_set("whisper_model"),
             on_pick=lambda repo: settings_store.set_override("whisper_model", repo),
             on_reset=lambda: settings_store.set_override("whisper_model", None),
             kind=model_library.SPEECH,
@@ -143,7 +136,7 @@ class TranscriptionSection:
 
     @staticmethod
     def _whisper_default() -> str:
-        return local_models.transcription_model(settings_store.base_config())
+        return local_models.transcription_model(settings_store.without("whisper_model"))
 
     def _vocab_group(self):
         def selected():
@@ -251,7 +244,7 @@ class TranscriptionSection:
             ),
             current=lambda: local_models.transcript_cleanup_model(settings_store.effective_config_or_empty()),
             default=self._cleanup_default,
-            has_override=lambda: _has_override("model", CLEANUP),
+            has_override=lambda: settings_store.is_set("model", CLEANUP),
             on_pick=lambda repo: settings_store.set_override("model", repo, CLEANUP),
             on_reset=lambda: settings_store.set_override("model", None, CLEANUP),
             kind=model_library.TEXT,
@@ -266,7 +259,7 @@ class TranscriptionSection:
 
     @staticmethod
     def _cleanup_default() -> str:
-        return local_models.transcript_cleanup_model(settings_store.base_config())
+        return local_models.transcript_cleanup_model(settings_store.without("model", CLEANUP))
 
     # --- shown / hidden ------------------------------------------------------
 
@@ -284,7 +277,8 @@ class TranscriptionSection:
 
     def _refresh(self) -> None:
         config = settings_store.effective_config_or_empty()
-        language = settings_store.overrides().get("language", config.get("language") or settings_store.AUTO_LANGUAGE)
+        # No language means auto-detect (effective_config drops "auto").
+        language = config.get("language") or settings_store.AUTO_LANGUAGE
         self._language.removeAllItems()
         codes = [code for code, _name in LANGUAGES]
         for code, name in LANGUAGES:
@@ -322,7 +316,8 @@ class TranscriptionSection:
     # --- actions -------------------------------------------------------------
 
     def _language_picked(self) -> None:
-        settings_store.set_override("language", self._language.selectedItem().representedObject())
+        code = self._language.selectedItem().representedObject()
+        settings_store.set_override("language", None if code == settings_store.AUTO_LANGUAGE else code)
 
     def _add_speaker(self) -> None:
         self._speakers.append(["", ""])

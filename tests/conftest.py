@@ -24,16 +24,36 @@ from snoozy_scribe.dictation.state import STATE_PATH  # noqa: E402
 
 
 @pytest.fixture
+def store():
+    """Restore the default config.yaml and the state file after the test.
+    Yields the config path."""
+    config_path = paths.DEFAULT_CONFIG_PATH
+    saved_config = config_path.read_text() if config_path.exists() else None
+    saved_state = STATE_PATH.read_text() if STATE_PATH.exists() else None
+    yield config_path
+    if saved_config is None:
+        config_path.unlink(missing_ok=True)
+    else:
+        config_path.write_text(saved_config)
+    if saved_state is None:
+        STATE_PATH.unlink(missing_ok=True)
+    else:
+        STATE_PATH.write_text(saved_state)
+
+
+@pytest.fixture
 def server():
-    """Write the `server` state and config sections; restores both files after."""
+    """Write config.yaml's `server:` section (plus any other `sections`) and
+    the state's API key; restores both files after."""
     config_path = paths.DEFAULT_CONFIG_PATH
     saved_config = config_path.read_text() if config_path.exists() else None
     saved_state = STATE_PATH.read_text() if STATE_PATH.exists() else None
 
-    def write(state=None, config=None):
+    def write(config=None, api_key=None, **sections):
         STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
-        STATE_PATH.write_text(json.dumps({"server": state} if state is not None else {}))
-        config_path.write_text(yaml.safe_dump({"server": config}) if config is not None else "{}\n")
+        STATE_PATH.write_text(json.dumps({"server": {"api_key": api_key}} if api_key else {}))
+        data = {**sections, **({"server": config} if config is not None else {})}
+        config_path.write_text(yaml.safe_dump(data) if data else "")
 
     yield write
     if saved_config is None:

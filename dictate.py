@@ -33,8 +33,8 @@ from snoozy_scribe.dictation.appearance import AppearanceSettings
 from snoozy_scribe.dictation.cleanup import CleanupUnavailable, warm_up_messages
 from snoozy_scribe.dictation.context import context_line, frontmost_context
 from snoozy_scribe.dictation.clipboard import copy_selection, paste_text, secure_input_active, set_clipboard_text
-from snoozy_scribe.dictation.hotkey_bindings import HotkeyBindings, config_hotkeys, hotkey_dictation_enabled
-from snoozy_scribe.dictation.hotkeys import HotkeyTap, menu_key_equivalent
+from snoozy_scribe.dictation.hotkey_bindings import DEFAULT_HOLD_KEY, HotkeyBindings, hotkey_dictation_enabled
+from snoozy_scribe.dictation.hotkeys import HotkeyTap, menu_key_equivalent, parse_binding
 from snoozy_scribe.dictation.menubar_glyph import MenuBarGlyph
 from snoozy_scribe.dictation.permissions import all_granted, running_as_bundle
 from snoozy_scribe.dictation.recorder import SAMPLE_RATE, Recorder
@@ -301,12 +301,12 @@ class DictateApp(rumps.App):
             # Speech set to Keep loaded: its engine is pinned; build the
             # clients now so the menu-bar glyph says ready from launch.
             self._clips.put(("load", "preload", None))
+        # HotkeyBindings applies config.yaml's bindings before the tap starts.
         self._tap = HotkeyTap(
-            config_hotkeys(config)["hotkey"],
+            parse_binding(DEFAULT_HOLD_KEY),
             on_hold_start=lambda: self._hotkey_event("start", None),
             on_hold_end=lambda valid: self._hotkey_event("stop", valid),
         )
-        # Applies config.yaml's bindings plus saved overrides to the tap.
         self._bindings = HotkeyBindings(
             config,
             self._tap,
@@ -667,7 +667,7 @@ class DictateApp(rumps.App):
         self._settings_window.show(section, anchor)
 
     def _hotkey_dictation_on(self) -> bool:
-        return hotkey_dictation_enabled(self._config)
+        return hotkey_dictation_enabled()
 
     def _hotkey_event(self, kind: str, valid) -> None:
         """Hold and toggle hotkeys -> control thread, unless hotkey dictation
@@ -1175,9 +1175,8 @@ def main() -> None:
         migrations.run()
         config = effective_config()
         app = DictateApp(config)
-    except (ConfigError, ValueError, OSError) as e:
-        # ConfigError: config.yaml is missing or bad.
-        # ValueError: a bad or clashing hotkey string in config.yaml.
+    except (ConfigError, OSError) as e:
+        # ConfigError: config.yaml isn't valid YAML or isn't a mapping.
         # OSError: the Application Support folder couldn't be created or seeded.
         message = f"error: {e}" if isinstance(e, ConfigError) else str(e)
         log.error("%s", message)

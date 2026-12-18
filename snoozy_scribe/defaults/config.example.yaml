@@ -1,11 +1,14 @@
-# snoozy-scribe's optional defaults. Every option here is set in the app's
-# Settings window (rarely used ones under Advanced), and a choice made there
-# overrides this file, so there's no need to edit it. This file lives at
-# ~/Library/Application Support/snoozy-scribe/settings/config.yaml, was
-# created there on first run, and is never written by the app.
+# Reference for snoozy-scribe's config keys, with their defaults. This file
+# is not copied anywhere: set keys in the app's Settings window (rarely used
+# ones under Advanced), or add just the keys you want to change to
+# ~/Library/Application Support/snoozy-scribe/settings/config.yaml. That
+# file holds only what you've set; anything absent uses the default shown
+# here. Settings writes the same file, so a choice made there and a hand
+# edit are one and the same, and "Reset to default" removes the key. The
+# app rewrites the file without its comments.
 #
-# Relative paths in this file resolve against
-# ~/Library/Application Support/snoozy-scribe/, not the current directory.
+# Relative paths resolve against ~/Library/Application Support/snoozy-scribe/,
+# not the current directory.
 
 # Audio file transcription's Whisper model repo (Hugging Face; dictation
 # picks its own in Settings › Dictation). Unset, it's the model server's
@@ -29,9 +32,9 @@
 # becomes "alice42") to the name that should appear in the transcript.
 # Defaults to an empty map if omitted. Unmapped users appear under their raw
 # Discord name, with a warning at startup.
-speaker_map:
-  alice42: Alice
-  someplayer: Some Player
+# speaker_map:
+#   alice42: Alice
+#   someplayer: Some Player
 
 # Vocabularies transcribe.py applies: names are file stems in
 # ~/Library/Application Support/snoozy-scribe/settings/vocabulary/ (any *.md
@@ -54,7 +57,7 @@ speaker_map:
 # hallucinated non-English text throughout. Forcing a known language skips
 # that guess entirely. Optional — omit to auto-detect (Whisper's
 # default). Overridable per-run with `transcribe.py --language <code>`.
-language: en
+# language: en
 
 # Gzip compression ratio above which Whisper retries a region's decode
 # at a higher temperature, treating it as a repetition failure. A segment
@@ -229,9 +232,9 @@ line_format: "[{timestamp}] {speaker}: {text}"
 # Menu-bar dictation (dictate.py). Every key is optional; the values below
 # are the defaults. See docs/settings.md ("Config").
 dictation:
-  # Hotkeys can also be set in Settings… › Dictation by pressing them;
-  # those are saved in data/dictation-state.json under Application Support
-  # and override these.
+  # Hotkeys can also be set in Settings… › Dictation by pressing them,
+  # which writes these keys. A bad or clashing value falls back to the
+  # default with a message.
   #
   # Hold-to-talk key: a modifier (right_option, left_option, right_command,
   # left_command, right_control, left_control, right_shift, left_shift, fn),
@@ -248,7 +251,7 @@ dictation:
   # add_selection_hotkey: ctrl+option+v
   # Whether the hold and toggle hotkeys dictate. false ignores them (Add
   # selected text still works, and other apps can still dictate through the
-  # model server). The switch in Settings… › Dictation overrides this.
+  # model server). Set by the switch in Settings… › Dictation.
   hotkey_dictation: true
   # The speech and cleanup models each run in their own engine process. They
   # load on first use (a dictation hotkey, a dictation from another app
@@ -337,16 +340,16 @@ notifications:
 # chat, speech-to-text and text-to-speech (see docs/model-server.md). Off until
 # you turn it on with Access in Settings › Sharing. Every key below is set
 # in Settings › Sharing (port, LAN port and allowed origins under
-# Advanced); those choices are saved in data/dictation-state.json and override
-# these. Listens on this Mac only unless lan_access is on. Dictation and audio
-# file transcription don't use it.
+# Advanced), which writes these keys; only the API key is kept elsewhere
+# (data/dictation-state.json). Listens on this Mac only unless lan_access
+# is on. Dictation and audio file transcription don't use it.
 server:
   enabled: false
   # Let other devices on the network reach the server, over HTTPS on
   # lan_port with a self-signed certificate, advertised over Bonjour as
   # _snoozy-scribe._tcp. Every request then needs the API key shown in
   # Settings › Sharing (also api_key in server.json), this Mac's own
-  # apps included. Access in Settings overrides this.
+  # apps included. Set by Access in Settings.
   lan_access: false
   # The HTTPS port other devices use (default: port + 1). This Mac's apps
   # keep using plain HTTP on port. A taken port falls back to a free one.
@@ -359,7 +362,7 @@ server:
   # allowed_origins:
   #   - http://localhost:3000
   # Turn individual endpoints off; they answer 403 and their models never
-  # load. All on by default. Settings › Sharing overrides these.
+  # load. All on by default. Set in Settings › Sharing.
   # endpoints:
   #   chat: true
   #   stt: true
@@ -379,10 +382,10 @@ server:
   # by itself.
   # The server refuses to load models adding up to more than 75% of this
   # Mac's memory. true loads them anyway. "Allow loading anyway" in
-  # Settings › Models overrides this.
+  # Settings › Models sets this.
   allow_over_memory: false
   # Which model serves each role clients ask for. Unset uses the default
-  # shown. Choices in Settings › Sharing override these.
+  # shown; null means none. Set in Settings › Sharing.
   # models:
   #   # mlx-community/gemma-4-12B-it-4bit on Macs with less than 32 GB.
   #   chat: mlx-community/gemma-4-26b-a4b-it-4bit
@@ -394,7 +397,7 @@ server:
   # top_k: each model's own generation_config.json values, with these
   # per-model overrides on top (field by field). A client that sends any of
   # the three keeps exactly what it sent. Keyed by repo id or local path.
-  # Settings › Chat › Sampling overrides these, per model.
+  # Set per model in Settings › Chat › Sampling.
   # sampling_overrides:
   #   org/some-chat-model:
   #     temperature: 0.7   # 0 to 2

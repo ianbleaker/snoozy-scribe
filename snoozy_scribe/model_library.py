@@ -443,9 +443,8 @@ def used_by(repo: str) -> list[str]:
 
 def migrate_legacy_whisper() -> None:
     """Once: a `whisper_model` or `dictation.whisper_model` naming a legacy
-    repo becomes its twin, as a Settings override (config.yaml is never
-    written, so "Reset to default" goes back to it); then a legacy repo
-    that isn't cached leaves the library."""
+    repo becomes its twin in config.yaml; then a legacy repo that isn't
+    cached leaves the library."""
     from snoozy_scribe import settings_store
     from snoozy_scribe.dictation.state import load_state, update_state
     from snoozy_scribe.server.models import _is_cached

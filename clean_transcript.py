@@ -12,9 +12,9 @@ import sys
 import time
 from pathlib import Path
 
-from snoozy_scribe import paths
+from snoozy_scribe import config_migration, paths
 from snoozy_scribe.config import ConfigError, setting
-from snoozy_scribe.settings_store import _is_default, effective_config
+from snoozy_scribe.settings_store import effective_config
 from snoozy_scribe.transcript_format import DERIVED_SUFFIXES
 
 # Seconds one chunk's request may take, the engine's start and load included.
@@ -56,11 +56,12 @@ def main() -> None:
         sys.exit(f"error: {transcript.name}: {e}")
 
     paths.ensure_user_dirs()
+    config_migration.migrate_to_sparse()
     try:
         config = effective_config(args.config)
     except ConfigError as e:
         sys.exit(f"error: {e}")
-    model = transcript_cleanup_model(config, default_config=_is_default(args.config))
+    model = transcript_cleanup_model(config)
 
     start_time = time.monotonic()
     resolve_model_path(model, on_download=lambda: print(f"Downloading {model}…"))

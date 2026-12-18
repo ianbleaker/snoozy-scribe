@@ -510,7 +510,7 @@ class ModelsSection:
             cocoa_ui.relaunch()
 
     def _default_idle_changed(self, minutes) -> None:
-        models.update_server_state(lambda saved: saved.__setitem__("idle_minutes", minutes))
+        models.update_server(lambda saved: saved.__setitem__("idle_minutes", minutes))
         self._refresh_idle()
 
     def _idle_picked(self, repo: str, popup) -> None:
@@ -526,7 +526,7 @@ class ModelsSection:
         def change(saved):
             saved["allow_over_memory"] = allowed
 
-        models.update_server_state(change)
+        models.update_server(change)
         self._refresh_memory()
 
     def _download_changed(self) -> None:
