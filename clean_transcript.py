@@ -47,6 +47,7 @@ def main() -> None:
 
     # Imported after argument checks.
     import httpx
+    from tqdm.contrib.logging import logging_redirect_tqdm
 
     from snoozy_scribe.local_llm import LocalLLM
     from snoozy_scribe.models import resolve_model_path, transcript_cleanup_model
@@ -74,7 +75,8 @@ def main() -> None:
     # exit (#238). A chunk's reply is longer than a dictation's, so it gets
     # more time.
     try:
-        with LocalLLM.shared(model, timeout=CHUNK_TIMEOUT) as llm:
+        # Log lines (which engine is used) print above the progress bar.
+        with logging_redirect_tqdm(), LocalLLM.shared(model, timeout=CHUNK_TIMEOUT) as llm:
             result = clean_transcript(
                 llm,
                 transcript,
