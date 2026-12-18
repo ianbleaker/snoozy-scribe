@@ -169,13 +169,13 @@ def read_store() -> dict:
         raise
 
 
-def _prune(mapping: dict) -> None:
+def prune(mapping: dict) -> None:
     """Drop empty dicts, nested ones included. None values stay: a null can
     be a choice (server.models.<role>: null means None)."""
     for key in list(mapping):
         value = mapping[key]
         if isinstance(value, dict):
-            _prune(value)
+            prune(value)
             if not value:
                 del mapping[key]
 
@@ -184,7 +184,7 @@ def write_store(config: dict) -> None:
     """Replace the default config.yaml with `config` (empty dicts dropped),
     through a temp file in the same folder. Call it inside locked()."""
     config = copy.deepcopy(config)
-    _prune(config)
+    prune(config)
     path = paths.DEFAULT_CONFIG_PATH
     path.parent.mkdir(parents=True, exist_ok=True)
     text = yaml.safe_dump(config, sort_keys=False, allow_unicode=True) if config else ""
