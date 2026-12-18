@@ -243,8 +243,8 @@ class ModelsSection:
         header = cocoa_ui.row(heading, self._add_button)
         group = cocoa_ui.group(
             rows,
-            help="Every model in the shared Hugging Face cache, and the ones you added. Each feature picks from "
-            "the models of the kind it needs.",
+            help="Every model in the shared Hugging Face cache, the ones you added, and every model a feature "
+            "uses, downloaded or not. Each feature picks from the models of the kind it needs.",
         )
         view = cocoa_ui.stack([header, self._add_warning[0], group], spacing=6)
         for part in (header, group):
