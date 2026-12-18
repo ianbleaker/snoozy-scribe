@@ -13,6 +13,7 @@ thread only, except where noted.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import shutil
 import threading
@@ -176,8 +177,7 @@ class ModelsSection:
         )
         for slot in self._engine_slots:
             cocoa_ui.set_row_hidden(slot["row"], True)
-        self._refresh_folder()
-        self._refresh_server()
+        # did_show(), which always follows build(), fills the folder and server state.
         return self._column
 
     def _loaded_group(self):
@@ -291,30 +291,38 @@ class ModelsSection:
         self._refresh_library_row(repo)
         return cocoa_ui.row(cocoa_ui.stack([top, detail], spacing=2), *controls)
 
+    def _kinds(self):
+        """While a scan exists, resolve models from its kinds, so a refresh
+        reads no model files; before the first scan, read them as usual."""
+        if self._status.scan is None:
+            return contextlib.nullcontext()
+        return model_library.scan_kinds(self._status.cached_kinds())
+
     def _refresh_library_row(self, repo: str) -> None:
-        row = self._library_rows.get(repo)
-        if row is None:
-            return
-        status = self._status
-        if repo == self._downloader.active_repo:
-            done, total = self._downloader.progress
-            text = f"Downloading {format_gb(done)} of {format_gb(total)}" if total else "Downloading…"
-        else:
-            downloaded = status.downloaded(repo)
-            size = status.size_on_disk(repo) if downloaded else status.remote.get(repo, status.size_on_disk(repo))
-            text = status_line(downloaded, size, model_library.used_by(repo))
-            if row["entry"].refused:
-                text += f" · {row['entry'].refused}"
-            elif not row["entry"].mlx:
-                text += " · not an MLX conversion"
-        error = self._server.pin_error(repo) if models.model_idle(repo) == models.PINNED else None
-        if error:
-            text += f" · Couldn't keep it loaded: {error}"
-        row["detail"].setStringValue_(text)
-        row["detail"].setToolTip_(error)
-        row["detail"].setTextColor_(
-            AppKit.NSColor.systemOrangeColor() if error else AppKit.NSColor.secondaryLabelColor()
-        )
+        with self._kinds():
+            row = self._library_rows.get(repo)
+            if row is None:
+                return
+            status = self._status
+            if repo == self._downloader.active_repo:
+                done, total = self._downloader.progress
+                text = f"Downloading {format_gb(done)} of {format_gb(total)}" if total else "Downloading…"
+            else:
+                downloaded = status.downloaded(repo)
+                size = status.size_on_disk(repo) if downloaded else status.remote.get(repo, status.size_on_disk(repo))
+                text = status_line(downloaded, size, model_library.used_by(repo))
+                if row["entry"].refused:
+                    text += f" · {row['entry'].refused}"
+                elif not row["entry"].mlx:
+                    text += " · not an MLX conversion"
+            error = self._server.pin_error(repo) if models.model_idle(repo) == models.PINNED else None
+            if error:
+                text += f" · Couldn't keep it loaded: {error}"
+            row["detail"].setStringValue_(text)
+            row["detail"].setToolTip_(error)
+            row["detail"].setTextColor_(
+                AppKit.NSColor.systemOrangeColor() if error else AppKit.NSColor.secondaryLabelColor()
+            )
 
     def _legacy_view(self):
         """The old data/models folder: size, Show in Finder and (default path only) Delete."""
@@ -456,35 +464,36 @@ class ModelsSection:
             self._refresh_library_row(repo)
 
     def _refresh_memory(self) -> None:
-        status = self._status
-        scan = status.scan
-        if scan is None:
-            self._memory.setStringValue_("Models in use: measuring…")
-            return
-        total, missing, unknown = 0, False, False
-        for repo in model_library.models_in_use():
-            if status.downloaded(repo):
-                total += status.size_on_disk(repo) or 0
-            elif status.remote.get(repo) is not None:
-                total += status.remote[repo]
-                missing = True
-            else:
-                unknown = True
-        ram = scan["ram"]
-        limit = ram * models.MEMORY_LIMIT
-        text = f"Models in use: {format_gb(total)} of {format_gb(ram)} RAM (limit {format_gb(int(limit))})"
-        if missing:
-            text += ", incl. not downloaded"
-        if unknown:
-            text += ", some size unknown"
-        over = total > limit
-        self._memory.setStringValue_(text)
-        self._memory.setTextColor_(
-            AppKit.NSColor.systemOrangeColor() if over else AppKit.NSColor.secondaryLabelColor()
-        )
-        allowed = models.allow_over_memory()
-        self._allow.setState_(AppKit.NSControlStateValueOn if allowed else AppKit.NSControlStateValueOff)
-        self._allow.setEnabled_(over or allowed)
+        with self._kinds():
+            status = self._status
+            scan = status.scan
+            if scan is None:
+                self._memory.setStringValue_("Models in use: measuring…")
+                return
+            total, missing, unknown = 0, False, False
+            for repo in model_library.models_in_use():
+                if status.downloaded(repo):
+                    total += status.size_on_disk(repo) or 0
+                elif status.remote.get(repo) is not None:
+                    total += status.remote[repo]
+                    missing = True
+                else:
+                    unknown = True
+            ram = scan["ram"]
+            limit = ram * models.MEMORY_LIMIT
+            text = f"Models in use: {format_gb(total)} of {format_gb(ram)} RAM (limit {format_gb(int(limit))})"
+            if missing:
+                text += ", incl. not downloaded"
+            if unknown:
+                text += ", some size unknown"
+            over = total > limit
+            self._memory.setStringValue_(text)
+            self._memory.setTextColor_(
+                AppKit.NSColor.systemOrangeColor() if over else AppKit.NSColor.secondaryLabelColor()
+            )
+            allowed = models.allow_over_memory()
+            self._allow.setState_(AppKit.NSControlStateValueOn if allowed else AppKit.NSControlStateValueOff)
+            self._allow.setEnabled_(over or allowed)
 
     # --- actions -------------------------------------------------------------
 

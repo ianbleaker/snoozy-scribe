@@ -1,5 +1,6 @@
-"""config.DEFAULTS, setting() and load_config errors."""
+"""config.DEFAULTS, setting() and load_config (errors, caching)."""
 
+import os
 from pathlib import Path
 
 import pytest
@@ -73,6 +74,58 @@ def test_load_config_empty_is_empty_mapping(tmp_path):
     path = tmp_path / "empty.yaml"
     path.write_text("")
     assert load_config(path) == {}
+
+
+def test_load_config_parses_once(tmp_path, monkeypatch):
+    path = tmp_path / "config.yaml"
+    path.write_text("a: 1\n")
+    calls = []
+    real = config.yaml.safe_load
+
+    def counting(text):
+        calls.append(text)
+        return real(text)
+
+    monkeypatch.setattr(config.yaml, "safe_load", counting)
+    assert load_config(path) == {"a": 1}
+    assert load_config(path) == {"a": 1}
+    assert len(calls) == 1
+
+
+def test_load_config_returns_a_copy(tmp_path):
+    path = tmp_path / "config.yaml"
+    path.write_text("dictation:\n  cleanup: true\n")
+    first = load_config(path)
+    first["dictation"]["cleanup"] = False
+    first["extra"] = 1
+    assert load_config(path) == {"dictation": {"cleanup": True}}
+
+
+def test_load_config_rereads_after_change(tmp_path):
+    path = tmp_path / "config.yaml"
+    path.write_text("a: 1\n")
+    assert load_config(path) == {"a": 1}
+    path.write_text("a: 2\n")
+    t = path.stat().st_mtime_ns
+    os.utime(path, ns=(t, t + 1_000_000))
+    assert load_config(path) == {"a": 2}
+
+
+def test_load_config_bad_yaml_not_cached(tmp_path):
+    path = tmp_path / "bad.yaml"
+    path.write_text("key: [unclosed\n")
+    for _ in range(2):
+        with pytest.raises(ConfigError, match="not valid YAML"):
+            load_config(path)
+
+
+def test_load_config_missing_after_load(tmp_path):
+    path = tmp_path / "config.yaml"
+    path.write_text("a: 1\n")
+    load_config(path)
+    path.unlink()
+    with pytest.raises(ConfigError, match="not found"):
+        load_config(path)
 
 
 def test_transcription_settings_defaults():

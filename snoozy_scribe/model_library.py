@@ -16,9 +16,10 @@ refused with a reason.
 
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import logging
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from typing import NamedTuple
 
 log = logging.getLogger(__name__)
@@ -102,8 +103,8 @@ ROLE_KINDS = {"stt": SPEECH, "chat": TEXT, "tts": VOICE}
 LIBRARY_KEY = "library"
 MIGRATED_KEY = "library_migrated"
 LEGACY_WHISPER_MIGRATED_KEY = "legacy_whisper_migrated"
-# A Settings scan's {repo: kind} while entries() resolves the wanted models,
-# so kind_of answers from it instead of reading the cache.
+# A Settings scan's {repo: kind} while entries() or a Settings refresh
+# resolves models, so kind_of answers from it instead of reading the cache.
 _scan_kinds: contextvars.ContextVar[Mapping[str, Kind] | None] = contextvars.ContextVar("scan_kinds", default=None)
 # Repos in the older MLX Whisper layout, which the engine can't load, and
 # their HF-layout twins (#199).
@@ -140,6 +141,18 @@ def _write(items: list[dict]) -> None:
     update_state(**{LIBRARY_KEY: items})
 
 
+@contextlib.contextmanager
+def scan_kinds(kinds: Mapping[str, Kind] | None) -> Iterator[None]:
+    """Within the block, kind_of answers from a scan's {repo: kind} (a repo
+    it doesn't hold isn't cached) instead of reading the cache. None: read
+    the cache as usual."""
+    token = _scan_kinds.set(kinds)
+    try:
+        yield
+    finally:
+        _scan_kinds.reset(token)
+
+
 def entries(cached: Iterable[str] | Mapping[str, Kind] | None = None) -> list[Entry]:
     """Every cached repo with its kind, then the added repos that aren't
     cached, then the repos a feature uses that are neither (wanted_models,
@@ -169,11 +182,8 @@ def entries(cached: Iterable[str] | Mapping[str, Kind] | None = None) -> list[En
     result += [_from_item(item) for repo, item in stored.items() if repo not in listed]
     listed |= set(stored)
     # With a scan's kinds, resolving the features' models reads no files.
-    token = _scan_kinds.set(kinds if scanned else None)
-    try:
+    with scan_kinds(kinds if scanned else None):
         wanted = wanted_models()
-    finally:
-        _scan_kinds.reset(token)
     result += [Entry(repo, kind, whisper) for repo, kind, whisper in wanted if repo not in listed]
     return result
 
