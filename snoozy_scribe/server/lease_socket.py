@@ -24,7 +24,8 @@ Protocol v1, newline-delimited JSON (one UTF-8 object per line):
 
 The app always routes at `CLIENT` priority with no role: a live dictation's
 cleanup goes first, and a load the tool starts shows no app toast. Nothing in
-the request can change that.
+the request can change that. The lease is marked borrowed, so turning Sharing
+off mid-run doesn't stop the engine under the tool.
 
 Imports only the standard library and `paths` at module level; the pool is
 imported inside functions, and the gateway never (FastAPI stays out of the
@@ -179,7 +180,7 @@ class LeaseServer:
             _send(conn, {"ok": False, "kind": "bad_request", "message": "Not a valid acquire request."})
             return
         try:
-            lease = self.pool.route(model, None, CLIENT).wait()
+            lease = self.pool.route(model, None, CLIENT, borrowed=True).wait()
         except EngineStartError as e:
             _send(conn, {"ok": False, "kind": "engine_start", "message": e.message})
             return

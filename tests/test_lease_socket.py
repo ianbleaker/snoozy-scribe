@@ -55,8 +55,8 @@ class FakePool:
         self.routed = []
         self.leases = []
 
-    def route(self, model, role, priority):
-        self.routed.append((model, role, priority))
+    def route(self, model, role, priority, borrowed=False):
+        self.routed.append((model, role, priority, borrowed))
         outcome = self.outcome
         if outcome is None:
             outcome = FakeLease()
@@ -127,8 +127,8 @@ def test_acquire_lends_the_engine_at_client_priority(sock_path, serve):
     serve(pool)
     lease = AppPool(sock_path).acquire("org/model", "cleanup", SCRIBE)
     assert lease.base_url == BASE_URL
-    # The app decides: no role, CLIENT, whatever the client asked for.
-    assert pool.routed == [("org/model", None, CLIENT)]
+    # The app decides: no role, CLIENT, borrowed, whatever the client asked for.
+    assert pool.routed == [("org/model", None, CLIENT, True)]
     lease.load_done(True)
     lease.release()
     lease.release()

@@ -297,6 +297,9 @@ class _Entry:
         # Set when the engines evicted to make room for it have exited.
         self.room = threading.Event()
         self.room.set()
+        # Requests queued or running for Scribe's own tools over the lease
+        # socket: they keep the engine when the gateway closes.
+        self.borrowed = 0
 
     @property
     def model(self) -> str:
@@ -332,12 +335,15 @@ class Pending:
     """A request routed to an engine, not yet granted a slot. wait() blocks
     until it runs; cancel() gives the place up. Thread-safe."""
 
-    def __init__(self, pool: Pool, entry: _Entry, ticket: Ticket, role: str | None, created: bool) -> None:
+    def __init__(
+        self, pool: Pool, entry: _Entry, ticket: Ticket, role: str | None, created: bool, borrowed: bool = False
+    ) -> None:
         self.pool = pool
         self.entry = entry
         self.ticket = ticket
         self.role = role
         self.created = created
+        self.borrowed = borrowed
         self._lock = threading.Lock()
         self._done = False
         self._loading = False
@@ -387,6 +393,9 @@ class Pending:
                 return
             self._done = True
         self._end_load(False)
+        if self.borrowed:
+            with self.pool._lock:
+                self.entry.borrowed -= 1
         self.entry.slots.cancel(self.ticket)
         self.entry.engine.end_request()
         if self._load_failed:
@@ -443,10 +452,11 @@ class Pool:
 
     # -- routing ---------------------------------------------------------
 
-    def route(self, model: str, role: str | None, priority: int) -> Pending:
+    def route(self, model: str, role: str | None, priority: int, borrowed: bool = False) -> Pending:
         """Find or admit `model`'s engine and queue a request on it. Never
         blocks on slots or starts. Raises QueueFull, MemoryBusy or
-        MemoryNever."""
+        MemoryNever. `borrowed`: a Scribe tool's request over the lease
+        socket, which keeps the engine through stop_all_but_scribe."""
         estimate = None if model in self._engines else self.estimate(model)
         with self._lock:
             entry, created = self._find_or_admit(model, estimate)
@@ -456,8 +466,10 @@ class Pool:
             except QueueFull:
                 entry.engine.end_request()
                 raise QueueFull(model) from None
+            if borrowed:
+                entry.borrowed += 1
         self._start_idle_watcher()
-        return Pending(self, entry, ticket, role, created)
+        return Pending(self, entry, ticket, role, created, borrowed)
 
     def acquire(self, model: str, role: str | None, priority: int) -> Lease:
         """route() then wait(): blocks until the request may run."""
@@ -780,13 +792,15 @@ class Pool:
             self._stop_entries(entries)
 
     def stop_all_but_scribe(self) -> None:
-        """Stop every engine except Scribe's own models', and forget every
-        role pin (the gateway closed; it re-pins when it opens). Blocks."""
+        """Stop every engine except Scribe's own models' and those a Scribe
+        tool has borrowed over the lease socket (they idle out later), and
+        forget every role pin (the gateway closed; it re-pins when it opens).
+        Blocks."""
         with self._lock:
             for model in list(self._pinned):
                 self._drop_owner(model, None)
             scribe = set(self.scribe_models().values())
-            entries = [e for e in self._engines.values() if e.model not in scribe]
+            entries = [e for e in self._engines.values() if e.model not in scribe and not e.borrowed]
             self._remove(entries)
         if entries:
             self._stop_entries(entries)
