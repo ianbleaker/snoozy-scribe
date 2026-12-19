@@ -547,3 +547,15 @@ def test_recommended_entries_skip_listed_repos(monkeypatch, state):
     assert repos == [QWEN3, "mlx-community/gemma-4-26b-a4b-it-4bit"]
     assert all(e.kind == "text" and not e.cached for e in listed)
     assert not listed[0].vision
+
+
+def test_a_wanted_catalog_pick_keeps_its_vision(monkeypatch, state):
+    from snoozy_scribe import settings_store, sysutil
+
+    _fake_kinds(monkeypatch, {})
+    _no_sharing(monkeypatch)
+    monkeypatch.setattr(sysutil, "ram_bytes", lambda: 64 * 1024**3)
+    monkeypatch.setattr(settings_store, "effective_config_or_empty", lambda: {})
+    listed = {e.repo: e for e in model_library.entries([])}
+    assert listed["nokeepai/Qwen4-35B-A3B-Unbound-MLX-4bit"].vision
+    assert not any(e.vision for e in listed.values() if e.kind == "speech")

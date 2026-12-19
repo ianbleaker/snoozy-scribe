@@ -186,7 +186,12 @@ def entries(cached: Iterable[str] | Mapping[str, Kind] | None = None) -> list[En
     # With a scan's kinds, resolving the features' models reads no files.
     with scan_kinds(kinds if scanned else None):
         wanted = wanted_models()
-    result += [Entry(repo, kind, whisper) for repo, kind, whisper in wanted if repo not in listed]
+    # An uncached repo's vision is unknown, unless the catalog knows it.
+    result += [
+        Entry(repo, kind, whisper, vision=bool((found := model_catalog.pick(repo)) and found.vision))
+        for repo, kind, whisper in wanted
+        if repo not in listed
+    ]
     return result
 
 
