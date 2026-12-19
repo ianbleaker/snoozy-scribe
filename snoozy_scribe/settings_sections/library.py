@@ -3,7 +3,9 @@ where models live.
 
 "On this Mac" is the model library (model_library): every repo in the
 shared Hugging Face cache plus the ones added by id, each with its kind,
-download state and uses (model_library.used_by). The old
+download state and uses (model_library.used_by). "Recommended for this
+Mac" lists the model_catalog picks that fit this Mac and aren't in the
+library yet; downloading one adds it, and it moves up. The old
 data/models folder, still read as a fallback, is listed until deleted.
 Loaded now lists the running engines (#165), one fixed row per possible
 engine, read off the main thread every 5 s while shown. Scans, sizes and
@@ -20,7 +22,7 @@ import threading
 import AppKit
 from PyObjCTools.AppHelper import callAfter
 
-from snoozy_scribe import cocoa_ui, model_library, paths, settings_store
+from snoozy_scribe import cocoa_ui, model_catalog, model_library, paths, settings_store
 from snoozy_scribe import models as local_models
 from snoozy_scribe.dictation.permissions import running_as_bundle
 from snoozy_scribe.server import models
@@ -29,6 +31,7 @@ from snoozy_scribe.server.pool import MAX_ENGINES, SCRIBE_CHAT, SCRIBE_CLEANUP, 
 from snoozy_scribe.settings_sections.controls import NumberField
 from snoozy_scribe.settings_sections.general import show_in_finder, tilde
 from snoozy_scribe.settings_sections.model_picker import (
+    RECOMMENDED_TITLE,
     ModelStatus,
     fill,
     set_warning,
@@ -69,6 +72,11 @@ IDLE_DEFAULT = "default"
 
 # An engine row's label for each of Scribe's own models (#196, #204, #235).
 SCRIBE_LABELS = {SCRIBE_CLEANUP: "Dictation cleanup", SCRIBE_STT: "Dictation speech", SCRIBE_CHAT: "Chat window"}
+
+RECOMMENDED_HELP = (
+    "Curated text models that fit this Mac's memory, for Chat and cleanup. "
+    "Each uses the model's own recommended sampling."
+)
 
 FOLDER_HELP = (
     "Every model the app uses, shared with other MLX tools. Models already downloaded "
@@ -146,6 +154,7 @@ class ModelsSection:
         self._downloader.add_listener(self._download_changed)
         # Repos not in the cache yet still get their Hub size.
         status.watch(lambda: [e.repo for e in model_library.entries(status.cached_kinds()) if not e.cached])
+        status.watch(lambda: [p.repo for p in model_catalog.fits()])
 
     # --- build ---------------------------------------------------------------
 
@@ -166,11 +175,20 @@ class ModelsSection:
         self._folder_help = folder_group.arrangedSubviews()[-1]
 
         self._library_rows: dict[str, dict] = {}
+        self._recommended_rows: dict[str, AppKit.NSTextField] = {}
         self._add_warning = warning_line()
         self._cache_group = self._library_view()
+        self._recommended_group = self._recommended_view()
         self._legacy_group = self._legacy_view()
         self._column = cocoa_ui.stack(
-            [self._cache_group, self._loaded_group(), self._memory_group(), folder_group, self._legacy_group],
+            [
+                self._cache_group,
+                self._recommended_group,
+                self._loaded_group(),
+                self._memory_group(),
+                folder_group,
+                self._legacy_group,
+            ],
             spacing=cocoa_ui.SECTION_SPACING,
             fill=True,
         )
@@ -232,8 +250,9 @@ class ModelsSection:
         if scan is None:
             rows.append(cocoa_ui.row(cocoa_ui.label("Reading the cache…", secondary=True)))
         else:
+            fitting = {p.repo for p in model_catalog.fits()}
             for entry in model_library.entries(self._status.cached_kinds()):
-                rows.append(self._library_row(entry))
+                rows.append(self._library_row(entry, recommended=entry.repo in fitting))
             if not rows:
                 rows.append(cocoa_ui.row(cocoa_ui.label("No models yet.", secondary=True)))
         heading = AppKit.NSTextField.labelWithString_("On this Mac")
@@ -250,25 +269,35 @@ class ModelsSection:
             fill(part, view)
         return view
 
-    def _library_row(self, entry: model_library.Entry):
-        t = self._targets
-        repo = entry.repo
-        status = self._status
-        active = self._downloader.active_repo
+    def _entry_text(self, repo: str, tag_text: str):
+        """A library row's name (the repo as its tooltip) over its tag, and
+        its empty detail line."""
         name = cocoa_ui.label(short(repo))
         name.setLineBreakMode_(AppKit.NSLineBreakByTruncatingMiddle)
         name.setToolTip_(repo)
-        tag = cocoa_ui.label(kind_tag(entry), size=11, secondary=True)
+        tag = cocoa_ui.label(tag_text, size=11, secondary=True)
         top = cocoa_ui.stack([name, tag], vertical=False, spacing=6)
         detail = cocoa_ui.label("", size=12, secondary=True)
         detail.setFont_(AppKit.NSFont.monospacedDigitSystemFontOfSize_weight_(12, AppKit.NSFontWeightRegular))
         detail.setLineBreakMode_(AppKit.NSLineBreakByTruncatingTail)
-        controls = []
-        download = cocoa_ui.button("Download", lambda _s, r=repo: self._download(r), t)
+        return top, detail
+
+    def _download_button(self, fn):
+        download = cocoa_ui.button("Download", fn, self._targets)
         download.setImage_(cocoa_ui.symbol("arrow.down.circle", 13))
         download.setImagePosition_(AppKit.NSImageLeading)
+        download.setEnabled_(self._downloader.active_repo is None)
+        return download
+
+    def _library_row(self, entry: model_library.Entry, recommended: bool = False):
+        t = self._targets
+        repo = entry.repo
+        status = self._status
+        active = self._downloader.active_repo
+        top, detail = self._entry_text(repo, kind_tag(entry) + (" · Recommended" if recommended else ""))
+        controls = []
+        download = self._download_button(lambda _s, r=repo: self._download(r))
         download.setHidden_(status.downloaded(repo) or repo == active)
-        download.setEnabled_(active is None)
         cancel = cocoa_ui.button("Cancel", lambda _s: self._downloader.cancel(), t)
         cancel.setHidden_(repo != active)
         controls += [cancel, download]
@@ -315,6 +344,36 @@ class ModelsSection:
             row["detail"].setTextColor_(
                 AppKit.NSColor.systemOrangeColor() if error else AppKit.NSColor.secondaryLabelColor()
             )
+
+    def _recommended_view(self):
+        """The "Recommended for this Mac" group: the fitting catalog picks not
+        in "On this Mac" (model_library.recommended_entries). An empty,
+        hidden view before the first scan or when there are none."""
+        self._recommended_rows = {}
+        scan = self._status.scan
+        entries = [] if scan is None else model_library.recommended_entries(self._status.cached_kinds())
+        if not entries:
+            view = AppKit.NSView.alloc().init()
+            view.setHidden_(True)
+            return view
+        return cocoa_ui.group(
+            [self._recommended_row(entry) for entry in entries], heading=RECOMMENDED_TITLE, help=RECOMMENDED_HELP
+        )
+
+    def _recommended_row(self, entry: model_library.Entry):
+        repo = entry.repo
+        uses = model_catalog.pick(repo).uses
+        tag = kind_tag(entry) + (" · Chat and cleanup" if model_catalog.CLEANUP in uses else " · Chat")
+        top, detail = self._entry_text(repo, tag)
+        download = self._download_button(lambda _s, r=repo: self._download_pick(r))
+        self._recommended_rows[repo] = detail
+        self._refresh_recommended_row(repo)
+        return cocoa_ui.row(cocoa_ui.stack([top, detail], spacing=2), download)
+
+    def _refresh_recommended_row(self, repo: str) -> None:
+        detail = self._recommended_rows.get(repo)
+        if detail is not None:
+            detail.setStringValue_("Not downloaded · " + size_text(self._status.remote.get(repo)))
 
     def _legacy_view(self):
         """The old data/models folder: size, Show in Finder and (default path only) Delete."""
@@ -371,8 +430,11 @@ class ModelsSection:
             self._last_active = active
             self._listed_scan = self._status.scan
             self._cache_group = self._replace(self._cache_group, self._library_view())
+            self._recommended_group = self._replace(self._recommended_group, self._recommended_view())
         elif active is not None:
             self._refresh_library_row(active)  # download progress
+        for repo in self._recommended_rows:
+            self._refresh_recommended_row(repo)  # Hub sizes as they land
         self._refresh_folder()
         self._refresh_memory()
 
@@ -532,6 +594,13 @@ class ModelsSection:
         if self._downloader.active_repo is None:
             set_warning(*self._add_warning, None)
             self._downloader.start(repo)
+
+    def _download_pick(self, repo: str) -> None:
+        """A Recommended row's Download: add the pick to the library, then
+        download it; the rebuild moves it into "On this Mac"."""
+        if self._downloader.active_repo is None:
+            model_library.remember_pick(repo)
+            self._download(repo)
 
     def _add_model(self) -> None:
         repo = cocoa_ui.text_entry_alert(
