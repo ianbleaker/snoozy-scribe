@@ -485,3 +485,25 @@ def test_scan_kinds_answers_kind_of_without_reading(monkeypatch):
     monkeypatch.setattr(model_library, "inspect_cached", lambda repo: read.append(repo) or Kind("text"))
     assert model_library.kind_of("org/lm") == Kind("text")
     assert read == ["org/lm"]
+
+
+def test_rescan_resolves_watchers_from_the_last_scan(monkeypatch):
+    import threading
+
+    from snoozy_scribe.settings_sections.model_picker import ModelStatus
+
+    class Downloader:
+        def add_listener(self, fn):
+            pass
+
+    def fail(repo):
+        raise AssertionError(f"read {repo}")
+
+    status = ModelStatus(Downloader())
+    status.scan = {"kinds": {"org/lm": Kind("text")}}
+    seen = []
+    status.watch(lambda: [seen.append(model_library.kind_of("org/lm")) or "org/lm"])
+    monkeypatch.setattr(model_library, "inspect_cached", fail)
+    monkeypatch.setattr(threading.Thread, "start", lambda self: None)
+    status.rescan()
+    assert seen == [Kind("text")]
