@@ -105,8 +105,10 @@ def format_gb(n: int) -> str:
 
 
 @functools.cache
+@functools.cache
 def ram_bytes() -> int:
-    """This Mac's physical memory."""
+    """This Mac's physical memory. Cached: it never changes while running,
+    and Settings reads it on every picker refresh (model_catalog)."""
     return int(subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True, check=True).stdout)
 
 
