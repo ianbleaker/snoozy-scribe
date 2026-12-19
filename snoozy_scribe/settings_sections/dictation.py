@@ -14,7 +14,7 @@ from collections.abc import Callable
 
 import AppKit
 
-from snoozy_scribe import cocoa_ui, model_library, settings_store
+from snoozy_scribe import cocoa_ui, model_catalog, model_library, settings_store
 from snoozy_scribe import models as local_models
 from snoozy_scribe.config import per_language, setting
 from snoozy_scribe.dictation.cleanup import open_prompt_override
@@ -130,7 +130,9 @@ class DictationSection:
             help="Terms from the ticked vocabularies correct what Whisper hears. Edit them in Vocabulary.",
         )
 
-    def _model_row(self, label: str, key: str, choices, default, kind: str) -> ModelPickerRow:
+    def _model_row(
+        self, label: str, key: str, choices, default, kind: str, recommended: str | None = None
+    ) -> ModelPickerRow:
         row = ModelPickerRow(
             label,
             self._status,
@@ -143,6 +145,7 @@ class DictationSection:
             on_reset=lambda: settings_store.set_override(key, None, SECTION),
             kind=kind,
             reveal_models=lambda: self._show_section and self._show_section("Models"),
+            recommended=recommended,
         )
         self._pickers.append(row)
         return row
@@ -178,6 +181,7 @@ class DictationSection:
             lambda: model_library.choices(model_library.TEXT, default_cleanup_model(), cached=self._status.cached_kinds()),
             _cleanup_default,
             model_library.TEXT,
+            recommended=model_catalog.CLEANUP,
         )
         return cocoa_ui.group(
             [cocoa_ui.row("Clean up punctuation and self-corrections", self._cleanup), row.view,

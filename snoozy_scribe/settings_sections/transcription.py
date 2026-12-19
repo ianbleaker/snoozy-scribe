@@ -18,7 +18,7 @@ import AppKit
 import Foundation
 import objc
 
-from snoozy_scribe import cocoa_ui, model_library, paths, settings_store
+from snoozy_scribe import cocoa_ui, model_catalog, model_library, paths, settings_store
 from snoozy_scribe import models as local_models
 from snoozy_scribe.config import ConfigError, setting, transcription_settings
 from snoozy_scribe.local_llm import default_cleanup_model
@@ -249,6 +249,7 @@ class TranscriptionSection:
             on_reset=lambda: settings_store.set_override("model", None, CLEANUP),
             kind=model_library.TEXT,
             reveal_models=self._reveal_models,
+            recommended=model_catalog.CLEANUP,
         )
         self._pickers.append(model)
         return cocoa_ui.group(
