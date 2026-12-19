@@ -294,6 +294,27 @@ def test_stop_all_but_scribe_keeps_the_chat_window_model(pool):
     assert pool.scribe_models() == {CHAT: "a"}
 
 
+def test_stop_all_but_scribe_keeps_a_borrowed_engine_until_it_idles(pool):
+    lease = pool.route("t", None, CLIENT, borrowed=True).wait()
+    pool.acquire("u", None, CLIENT).release()
+    pool.stop_all_but_scribe()
+    assert list(pool._engines) == ["t"]
+    assert engine(pool, "t").stops == []
+    lease.release()
+    assert pool._engines["t"].borrowed == 0
+    pool.stop_all_but_scribe()
+    assert list(pool._engines) == []
+
+
+def test_a_queued_borrowed_request_keeps_its_engine(pool):
+    pending = pool.route("t", None, CLIENT, borrowed=True)
+    pool.stop_all_but_scribe()
+    assert list(pool._engines) == ["t"]
+    pending.cancel()
+    pending.cancel()
+    assert pool._engines["t"].borrowed == 0
+
+
 def test_stop_all_but_scribe_drops_a_shared_role_pin(pool):
     pool.pin("a", "chat")
     keep(pool, CLEANUP, "a", None)

@@ -150,7 +150,7 @@ def test_shared_posts_to_the_app_lease():
             return lease
 
     class AppPool:
-        def route(self, model, role, priority):
+        def route(self, model, role, priority, borrowed=False):
             return Pending()
 
     folder = tempfile.mkdtemp(prefix="ss", dir="/tmp")
