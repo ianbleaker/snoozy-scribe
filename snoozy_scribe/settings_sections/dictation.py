@@ -14,7 +14,7 @@ from collections.abc import Callable
 
 import AppKit
 
-from snoozy_scribe import cocoa_ui, model_library, settings_store
+from snoozy_scribe import cocoa_ui, model_catalog, model_library, settings_store
 from snoozy_scribe import models as local_models
 from snoozy_scribe.config import per_language, setting
 from snoozy_scribe.dictation.cleanup import open_prompt_override
@@ -25,7 +25,7 @@ from snoozy_scribe.dictation.hotkey_bindings import (
 )
 from snoozy_scribe.dictation.hotkeys import display_binding
 from snoozy_scribe.dictation.vocab_state import get_selected_vocabularies, set_vocabulary_selected
-from snoozy_scribe.local_llm import DEFAULT_DICTATION_CLEANUP_MODEL
+from snoozy_scribe.local_llm import default_cleanup_model
 from snoozy_scribe.server import models as server_models
 from snoozy_scribe.settings_sections.controls import (
     ListField,
@@ -130,7 +130,9 @@ class DictationSection:
             help="Terms from the ticked vocabularies correct what Whisper hears. Edit them in Vocabulary.",
         )
 
-    def _model_row(self, label: str, key: str, choices, default, kind: str) -> ModelPickerRow:
+    def _model_row(
+        self, label: str, key: str, choices, default, kind: str, recommended: str | None = None
+    ) -> ModelPickerRow:
         row = ModelPickerRow(
             label,
             self._status,
@@ -143,6 +145,7 @@ class DictationSection:
             on_reset=lambda: settings_store.set_override(key, None, SECTION),
             kind=kind,
             reveal_models=lambda: self._show_section and self._show_section("Models"),
+            recommended=recommended,
         )
         self._pickers.append(row)
         return row
@@ -175,9 +178,10 @@ class DictationSection:
         row = self._model_row(
             "Cleanup model",
             "cleanup_model",
-            lambda: model_library.choices(model_library.TEXT, DEFAULT_DICTATION_CLEANUP_MODEL, cached=self._status.cached_kinds()),
+            lambda: model_library.choices(model_library.TEXT, default_cleanup_model(), cached=self._status.cached_kinds()),
             _cleanup_default,
             model_library.TEXT,
+            recommended=model_catalog.CLEANUP,
         )
         return cocoa_ui.group(
             [cocoa_ui.row("Clean up punctuation and self-corrections", self._cleanup), row.view,

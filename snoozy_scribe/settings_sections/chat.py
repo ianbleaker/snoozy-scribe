@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from snoozy_scribe import chat_client, cocoa_ui, model_library
+from snoozy_scribe import chat_client, cocoa_ui, model_catalog, model_library
 from snoozy_scribe.model_library import TEXT
 from snoozy_scribe.server import models
 from snoozy_scribe.settings_sections.controls import NumberField
@@ -53,6 +53,7 @@ class ChatSection:
             on_reset=lambda: chat_client.set_default_model(None),
             kind=TEXT,
             reveal_models=lambda: self._show_section and self._show_section("Models"),
+            recommended=model_catalog.CHAT,
         )
         return cocoa_ui.group(
             [self._picker.view],

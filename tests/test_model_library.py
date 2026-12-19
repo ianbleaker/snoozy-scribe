@@ -361,7 +361,7 @@ def _no_sharing(monkeypatch):
 
 def test_entries_list_every_features_default_uncached(monkeypatch, state):
     from snoozy_scribe import settings_store
-    from snoozy_scribe.local_llm import DEFAULT_DICTATION_CLEANUP_MODEL, DEFAULT_TRANSCRIPT_CLEANUP_MODEL
+    from snoozy_scribe.local_llm import default_cleanup_model
     from snoozy_scribe.server.models import default_model
 
     _fake_kinds(monkeypatch, {})
@@ -370,8 +370,7 @@ def test_entries_list_every_features_default_uncached(monkeypatch, state):
     listed = model_library.entries([])
     assert {e.repo for e in listed} == {
         default_model("stt"),
-        DEFAULT_DICTATION_CLEANUP_MODEL,
-        DEFAULT_TRANSCRIPT_CLEANUP_MODEL,
+        default_cleanup_model(),
         model_library.chat_default(),
     }
     assert not any(e.cached for e in listed)
@@ -507,3 +506,56 @@ def test_rescan_resolves_watchers_from_the_last_scan(monkeypatch):
     monkeypatch.setattr(threading.Thread, "start", lambda self: None)
     status.rescan()
     assert seen == [Kind("text")]
+
+
+# --- catalog picks ------------------------------------------------------------
+
+QWEN3 = "mlx-community/Qwen3-4B-Instruct-2507-4bit"
+E4B = "mlx-community/gemma-4-e4b-it-4bit"
+
+
+def test_remember_pick_stores_the_catalogs_kind(state):
+    model_library.remember_pick(E4B)
+    model_library.remember_pick(E4B)
+    stored = [item for item in model_library._stored() if item["repo"] == E4B]
+    assert len(stored) == 1
+    assert stored[0]["kind"] == "text" and stored[0]["vision"] is True
+
+
+def test_remember_pick_keeps_an_existing_entry(state):
+    model_library.remember(QWEN3, "text", mlx=False)
+    model_library.remember_pick(QWEN3)
+    assert [item["mlx"] for item in model_library._stored() if item["repo"] == QWEN3] == [False]
+
+
+def test_remember_pick_refuses_an_unknown_repo(state):
+    with pytest.raises(ValueError):
+        model_library.remember_pick("org/unknown")
+
+
+def test_recommended_entries_skip_listed_repos(monkeypatch, state):
+    from snoozy_scribe import settings_store, sysutil
+
+    _fake_kinds(monkeypatch, {E4B: Kind("text", vision=True)})
+    _no_sharing(monkeypatch)
+    monkeypatch.setattr(sysutil, "ram_bytes", lambda: 64 * 1024**3)
+    monkeypatch.setattr(settings_store, "effective_config_or_empty", lambda: {})
+    listed = model_library.recommended_entries([E4B])
+    repos = [e.repo for e in listed]
+    # e4b is cached; the Unbound model is the chat default (wanted); Qwen3-4B
+    # is neither, so it's recommended.
+    assert repos == [QWEN3, "mlx-community/gemma-4-26b-a4b-it-4bit"]
+    assert all(e.kind == "text" and not e.cached for e in listed)
+    assert not listed[0].vision
+
+
+def test_a_wanted_catalog_pick_keeps_its_vision(monkeypatch, state):
+    from snoozy_scribe import settings_store, sysutil
+
+    _fake_kinds(monkeypatch, {})
+    _no_sharing(monkeypatch)
+    monkeypatch.setattr(sysutil, "ram_bytes", lambda: 64 * 1024**3)
+    monkeypatch.setattr(settings_store, "effective_config_or_empty", lambda: {})
+    listed = {e.repo: e for e in model_library.entries([])}
+    assert listed["nokeepai/Qwen4-35B-A3B-Unbound-MLX-4bit"].vision
+    assert not any(e.vision for e in listed.values() if e.kind == "speech")

@@ -91,7 +91,7 @@ Send a role as `model` rather than naming a model:
 
 | Role | Used for | Default model |
 | --- | --- | --- |
-| `chat` | `/v1/chat/completions` | `mlx-community/gemma-4-26b-a4b-it-4bit` (`mlx-community/gemma-4-12B-it-4bit` on Macs with less than 32 GB) |
+| `chat` | `/v1/chat/completions` | By the Mac's memory: `mlx-community/Qwen3-4B-Instruct-2507-4bit` below 16 GB, `mlx-community/gemma-4-e4b-it-4bit` for 16–31 GB, `mlx-community/gemma-4-26b-a4b-it-4bit` for 32–63 GB, `nokeepai/Qwen4-35B-A3B-Unbound-MLX-4bit` from 64 GB |
 | `stt` | `/v1/audio/transcriptions` | `mlx-community/whisper-large-v3-turbo-asr-fp16` |
 | `tts` | `/v1/audio/speech` | `mlx-community/Voxtral-4B-TTS-2603-mlx-4bit` |
 

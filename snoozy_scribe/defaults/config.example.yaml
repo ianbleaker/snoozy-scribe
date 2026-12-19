@@ -262,11 +262,12 @@ dictation:
   cleanup: true
   # Small instruct model that fixes punctuation, false starts and
   # self-corrections ("X, no, Y" -> Y) after Whisper. Downloaded into the
-  # model cache. Default: mlx-community/gemma-4-e4b-it-4bit, the same model as
-  # transcript cleanup so only one is needed; it applies self-corrections
-  # without answering dictated questions and uses vocabulary terms better.
-  # Qwen3-4B-Instruct-2507-4bit is ~120 ms faster per dictation. Any text
-  # model can be picked in Settings › Dictation.
+  # model cache. Default, by the Mac's memory: mlx-community/gemma-4-e4b-it-4bit
+  # from 16 GB, mlx-community/Qwen3-4B-Instruct-2507-4bit below; the same model
+  # as transcript cleanup so only one is needed. gemma-4-e4b applies
+  # self-corrections without answering dictated questions and uses vocabulary
+  # terms better; Qwen3-4B is ~120 ms faster per dictation but removes fewer
+  # fillers. Any text model can be picked in Settings › Dictation.
   # cleanup_model: mlx-community/gemma-4-e4b-it-4bit
   # Filler words stripped wherever they appear (whole words, any case), per
   # language code. Separate from filler_words above, which only drops a line
@@ -302,10 +303,11 @@ dictation:
 # is built in; to change it, copy it to settings/prompts/transcript-cleanup.md
 # under Application Support. See docs/audio-file-transcription.md ("LLM cleanup").
 transcript_cleanup:
-  # Instruct model, downloaded into the model cache. Default:
-  # mlx-community/gemma-4-e4b-it-4bit, the same model as dictation's
-  # cleanup_model, so only one download is needed. Smaller models (Qwen3-4B)
-  # left fillers in; any text model can be picked in Settings › Transcription.
+  # Instruct model, downloaded into the model cache. Default, by the Mac's
+  # memory: mlx-community/gemma-4-e4b-it-4bit from 16 GB,
+  # mlx-community/Qwen3-4B-Instruct-2507-4bit below; the same model as
+  # dictation's cleanup_model, so only one download is needed. Qwen3-4B leaves
+  # more fillers in; any text model can be picked in Settings › Transcription.
   # model: mlx-community/gemma-4-e4b-it-4bit
   # Transcript lines sent to the model per call, with no overlap or context
   # lines between chunks.
@@ -387,7 +389,9 @@ server:
   # Which model serves each role clients ask for. Unset uses the default
   # shown; null means none. Set in Settings › Sharing.
   # models:
-  #   # mlx-community/gemma-4-12B-it-4bit on Macs with less than 32 GB.
+  #   # By the Mac's memory: Qwen3-4B-Instruct-2507-4bit below 16 GB,
+  #   # gemma-4-e4b-it-4bit for 16-31 GB, this for 32-63 GB, and
+  #   # nokeepai/Qwen4-35B-A3B-Unbound-MLX-4bit from 64 GB.
   #   chat: mlx-community/gemma-4-26b-a4b-it-4bit
   #   # Must be an -asr- (Hugging Face layout) conversion: the older MLX
   #   # Whisper layout of whisper-large-v3-turbo doesn't load in the server.
