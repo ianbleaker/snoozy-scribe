@@ -361,7 +361,7 @@ def _no_sharing(monkeypatch):
 
 def test_entries_list_every_features_default_uncached(monkeypatch, state):
     from snoozy_scribe import settings_store
-    from snoozy_scribe.local_llm import DEFAULT_DICTATION_CLEANUP_MODEL, DEFAULT_TRANSCRIPT_CLEANUP_MODEL
+    from snoozy_scribe.local_llm import default_cleanup_model
     from snoozy_scribe.server.models import default_model
 
     _fake_kinds(monkeypatch, {})
@@ -370,8 +370,7 @@ def test_entries_list_every_features_default_uncached(monkeypatch, state):
     listed = model_library.entries([])
     assert {e.repo for e in listed} == {
         default_model("stt"),
-        DEFAULT_DICTATION_CLEANUP_MODEL,
-        DEFAULT_TRANSCRIPT_CLEANUP_MODEL,
+        default_cleanup_model(),
         model_library.chat_default(),
     }
     assert not any(e.cached for e in listed)

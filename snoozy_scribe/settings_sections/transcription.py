@@ -21,7 +21,7 @@ import objc
 from snoozy_scribe import cocoa_ui, model_library, paths, settings_store
 from snoozy_scribe import models as local_models
 from snoozy_scribe.config import ConfigError, setting, transcription_settings
-from snoozy_scribe.local_llm import DEFAULT_TRANSCRIPT_CLEANUP_MODEL
+from snoozy_scribe.local_llm import default_cleanup_model
 from snoozy_scribe.server import models as server_models
 from snoozy_scribe.settings_sections.controls import ON, VocabularyChecklist, set_on
 from snoozy_scribe.settings_sections.model_picker import ModelPickerRow, ModelStatus, set_warning, warning_line
@@ -240,7 +240,7 @@ class TranscriptionSection:
             self._status,
             t,
             choices=lambda: model_library.choices(
-                model_library.TEXT, DEFAULT_TRANSCRIPT_CLEANUP_MODEL, cached=self._status.cached_kinds()
+                model_library.TEXT, default_cleanup_model(), cached=self._status.cached_kinds()
             ),
             current=lambda: local_models.transcript_cleanup_model(settings_store.effective_config_or_empty()),
             default=self._cleanup_default,

@@ -1,6 +1,6 @@
 """models.dictation_models: which speech and cleanup repos dictation loads."""
 
-from snoozy_scribe.local_llm import DEFAULT_DICTATION_CLEANUP_MODEL
+from snoozy_scribe.local_llm import default_cleanup_model
 from snoozy_scribe.models import dictation_models, dictation_speech_notice
 from snoozy_scribe.server.models import default_model
 
@@ -16,7 +16,7 @@ def test_top_level_whisper_model_is_ignored():
 
 
 def test_defaults_when_unset():
-    assert dictation_models({}) == (default_model("stt"), DEFAULT_DICTATION_CLEANUP_MODEL)
+    assert dictation_models({}) == (default_model("stt"), default_cleanup_model())
 
 
 def test_cleanup_off_gives_none():
@@ -80,19 +80,21 @@ def test_dictation_models_fall_back_on_the_wrong_kind(monkeypatch, caplog):
         {"org/chat": {"model_type": "qwen3"}, "org/parakeet": {"model_type": "parakeet_tdt"}},
     )
     config = {"dictation": {"whisper_model": "org/chat", "cleanup_model": "org/parakeet"}}
-    assert dictation_models(config) == (default_model("stt"), DEFAULT_DICTATION_CLEANUP_MODEL)
+    assert dictation_models(config) == (default_model("stt"), default_cleanup_model())
     assert "dictation.whisper_model org/chat can't be used" in caplog.text
     # Any speech model is fine for dictation, Whisper or not.
     assert dictation_models({"dictation": {"whisper_model": "org/parakeet"}})[0] == "org/parakeet"
 
 
-def test_transcript_cleanup_model_unset_is_gemma_default():
-    from snoozy_scribe.local_llm import DEFAULT_TRANSCRIPT_CLEANUP_MODEL
+def test_transcript_cleanup_model_unset_is_the_ram_default(monkeypatch):
+    from snoozy_scribe import sysutil
     from snoozy_scribe.models import transcript_cleanup_model
 
-    assert DEFAULT_TRANSCRIPT_CLEANUP_MODEL == "mlx-community/gemma-4-e4b-it-4bit"
-    assert transcript_cleanup_model({}) == DEFAULT_TRANSCRIPT_CLEANUP_MODEL
-    assert transcript_cleanup_model({"transcript_cleanup": {"model": ""}}) == DEFAULT_TRANSCRIPT_CLEANUP_MODEL
+    monkeypatch.setattr(sysutil, "ram_bytes", lambda: 16 * 1024**3)
+    assert transcript_cleanup_model({}) == "mlx-community/gemma-4-e4b-it-4bit"
+    assert transcript_cleanup_model({"transcript_cleanup": {"model": ""}}) == "mlx-community/gemma-4-e4b-it-4bit"
+    monkeypatch.setattr(sysutil, "ram_bytes", lambda: 8 * 1024**3)
+    assert transcript_cleanup_model({}) == "mlx-community/Qwen3-4B-Instruct-2507-4bit"
 
 
 def test_transcript_cleanup_model_set_text_repo_is_kept(monkeypatch):
@@ -103,12 +105,12 @@ def test_transcript_cleanup_model_set_text_repo_is_kept(monkeypatch):
 
 
 def test_transcript_cleanup_model_speech_repo_falls_back(monkeypatch, caplog):
-    from snoozy_scribe.local_llm import DEFAULT_TRANSCRIPT_CLEANUP_MODEL
+    from snoozy_scribe.local_llm import default_cleanup_model
     from snoozy_scribe.models import transcript_cleanup_model
 
     _cached_configs(monkeypatch, {"org/parakeet": {"model_type": "parakeet_tdt"}})
     config = {"transcript_cleanup": {"model": "org/parakeet"}}
-    assert transcript_cleanup_model(config) == DEFAULT_TRANSCRIPT_CLEANUP_MODEL
+    assert transcript_cleanup_model(config) == default_cleanup_model()
     assert "transcript_cleanup.model org/parakeet can't be used" in caplog.text
 
 

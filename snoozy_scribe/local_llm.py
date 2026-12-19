@@ -25,14 +25,16 @@ from pathlib import Path
 
 import httpx
 
-from snoozy_scribe import paths
+from snoozy_scribe import model_catalog, paths
 
-# One model for both cleanups (#199): gemma-4-e4b removes fillers where
-# Qwen3-4B echoed transcript lines unchanged, and it handles dictation
-# vocabulary better; Qwen3-4B is ~120 ms faster per dictation and can still be
-# picked in Settings.
-DEFAULT_DICTATION_CLEANUP_MODEL = "mlx-community/gemma-4-e4b-it-4bit"
-DEFAULT_TRANSCRIPT_CLEANUP_MODEL = "mlx-community/gemma-4-e4b-it-4bit"
+
+def default_cleanup_model() -> str:
+    """One default for both cleanups (#199), by this Mac's RAM from the model
+    catalog: gemma-4-e4b from 16 GB, Qwen3-4B below. gemma-4-e4b removes
+    fillers where Qwen3-4B echoes transcript lines unchanged, and it applies
+    dictation vocabulary better; Qwen3-4B is ~120 ms faster per dictation and
+    fits small Macs. Read at call time, since RAM comes from sysctl."""
+    return model_catalog.default_for(model_catalog.CLEANUP)
 
 # Covers a cold engine start plus the model load.
 REQUEST_TIMEOUT = 60.0

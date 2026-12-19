@@ -23,9 +23,7 @@ import httpx
 
 from snoozy_scribe import paths
 
-# DEFAULT_DICTATION_CLEANUP_MODEL is re-exported for scripts/cleanup_latency.py.
 from snoozy_scribe.local_llm import (
-    DEFAULT_DICTATION_CLEANUP_MODEL,
     LocalLLM,
     _words,
     load_prompt,

@@ -268,7 +268,7 @@ def migrate_model_idle() -> None:
     for dictation's speech model and dictation.cleanup_idle_minutes for its
     cleanup model (else the old default of 15), all read from config.yaml.
     Then the old values are removed."""
-    from snoozy_scribe.local_llm import DEFAULT_DICTATION_CLEANUP_MODEL
+    from snoozy_scribe.local_llm import default_cleanup_model
     from snoozy_scribe.models import dictation_models
 
     if load_state().get(IDLE_MIGRATED_KEY) is True:
@@ -289,7 +289,7 @@ def migrate_model_idle() -> None:
     with_cleanup = {**config, "dictation": {**dictation, "cleanup": True}}
     speech, cleanup = dictation_models(with_cleanup)
     offer(speech, _old_dictation_idle(dictation.get("idle_minutes", OLD_DICTATION_IDLE)))
-    offer(cleanup or DEFAULT_DICTATION_CLEANUP_MODEL, _old_dictation_idle(dictation.get("cleanup_idle_minutes", OLD_DICTATION_IDLE)))
+    offer(cleanup or default_cleanup_model(), _old_dictation_idle(dictation.get("cleanup_idle_minutes", OLD_DICTATION_IDLE)))
 
     def change(saved: dict) -> None:
         settings = saved.get(IDLE_KEY) if isinstance(saved.get(IDLE_KEY), dict) else {}
