@@ -142,6 +142,7 @@ class ModelsSection:
         self._downloader = status.downloader
         self._targets: list = []
         self._listed_scan: dict | None = None
+        self._sizes_seen = 0  # Hub sizes the rows last showed
         self._last_active: str | None = None
         self._legacy_size: int | None = None
         # Running engines (#165): refreshed every 5 s while shown, read off
@@ -433,8 +434,13 @@ class ModelsSection:
             self._recommended_group = self._replace(self._recommended_group, self._recommended_view())
         elif active is not None:
             self._refresh_library_row(active)  # download progress
-        for repo in self._recommended_rows:
-            self._refresh_recommended_row(repo)  # Hub sizes as they land
+        if len(self._status.remote) != self._sizes_seen:
+            # Hub sizes land after the rows are built.
+            self._sizes_seen = len(self._status.remote)
+            for repo in self._library_rows:
+                self._refresh_library_row(repo)
+            for repo in self._recommended_rows:
+                self._refresh_recommended_row(repo)
         self._refresh_folder()
         self._refresh_memory()
 
