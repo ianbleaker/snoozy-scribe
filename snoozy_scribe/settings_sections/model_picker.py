@@ -25,7 +25,7 @@ from collections.abc import Callable
 import AppKit
 from PyObjCTools.AppHelper import callAfter
 
-from snoozy_scribe import cocoa_ui, model_library
+from snoozy_scribe import cocoa_ui, model_catalog, model_library
 from snoozy_scribe import models as local_models
 from snoozy_scribe.listeners import Listeners
 from snoozy_scribe.server import models
@@ -38,6 +38,7 @@ NONE_ITEM = "__none__"
 ADD_ITEM = "__add__"
 MANAGE_ITEM = "__manage__"
 POPUP_WIDTH = 280
+RECOMMENDED_TITLE = "Recommended for this Mac"
 
 
 def size_text(n: int | None) -> str:
@@ -204,6 +205,10 @@ class ModelPickerRow:
     `kind` is the model_library kind the picker needs (Whisper only with
     `whisper`): "Add <kind> model…" adds a repo of that kind to the library
     and picks it. `reveal_models()` shows Settings › Models.
+    `recommended` is a model_catalog use (CHAT or CLEANUP): the menu then
+    lists the catalog picks for that use that fit this Mac under a
+    "Recommended for this Mac" header, each once, after the user's models.
+    Picking one adds it to the library (no download).
     """
 
     def __init__(
@@ -224,6 +229,7 @@ class ModelPickerRow:
         allow_none: bool = False,
         none_text: str = "No model: requests for this role are refused.",
         switch: tuple[Callable[[], bool], Callable[[bool], None]] | None = None,
+        recommended: str | None = None,
     ) -> None:
         self.label = label
         self.status = status
@@ -240,7 +246,8 @@ class ModelPickerRow:
         self._none_text = none_text
         self._error_repo: str | None = None
         self._switch = switch
-        status.watch(lambda: [*self._choices(), self._current() or ""])
+        self._recommended = recommended
+        status.watch(lambda: [*self._choices(), *self._recommended_repos(), self._current() or ""])
 
         self.popup = cocoa_ui.popup([], lambda _s: self._picked(), targets, POPUP_WIDTH)
         self.popup.setTranslatesAutoresizingMaskIntoConstraints_(False)
@@ -294,22 +301,43 @@ class ModelPickerRow:
             return f"{title}  {size_text(self.status.remote[repo])}"
         return title
 
+    def _recommended_repos(self) -> list[str]:
+        return model_catalog.recommended(self._recommended) if self._recommended else []
+
+    def _add_header(self, menu, title: str) -> None:
+        if AppKit.NSMenuItem.respondsToSelector_("sectionHeaderWithTitle:"):
+            menu.addItem_(AppKit.NSMenuItem.sectionHeaderWithTitle_(title))
+            return
+        # Before macOS 14: a plain item, disabled so it can't be picked.
+        self.popup.setAutoenablesItems_(False)
+        header = menu.addItemWithTitle_action_keyEquivalent_(title, None, "")
+        header.setEnabled_(False)
+
     def refresh(self) -> None:
         status = self.status
         scan = status.scan
         active = status.downloader.active_repo
         current = self._current()
         default = self._default()
-        choices = list(dict.fromkeys([*self._choices(), default]))
-        if current and current not in choices:
+        picks = self._recommended_repos()
+        choices = [repo for repo in dict.fromkeys([*self._choices(), default]) if repo not in picks]
+        if current and current not in choices and current not in picks:
             choices.append(current)  # set in config.yaml or by an older version
         popup = self.popup
         popup.removeAllItems()
         menu = popup.menu()
-        for repo in choices:
+
+        def add_repo(repo: str) -> None:
             item = menu.addItemWithTitle_action_keyEquivalent_(self._entry_title(repo, default), None, "")
             item.setRepresentedObject_(repo)
             item.setToolTip_(repo)
+
+        for repo in choices:
+            add_repo(repo)
+        if picks:
+            self._add_header(menu, RECOMMENDED_TITLE)
+            for repo in picks:
+                add_repo(repo)
         menu.addItem_(AppKit.NSMenuItem.separatorItem())
         if self._allow_none:
             none_item = menu.addItemWithTitle_action_keyEquivalent_("None", None, "")
@@ -319,10 +347,11 @@ class ModelPickerRow:
         if self._reveal_models is not None:
             manage = menu.addItemWithTitle_action_keyEquivalent_("Manage in Models…", None, "")
             manage.setRepresentedObject_(MANAGE_ITEM)
+        # By represented object: the recommended header shifts indexes.
         if current:
-            popup.selectItemAtIndex_(choices.index(current))
+            popup.selectItemAtIndex_(popup.indexOfItemWithRepresentedObject_(current))
         elif self._allow_none:
-            popup.selectItemAtIndex_(len(choices) + 1)
+            popup.selectItemAtIndex_(popup.indexOfItemWithRepresentedObject_(NONE_ITEM))
 
         downloading = current is not None and current == active
         downloaded = status.downloaded(current)
@@ -375,6 +404,9 @@ class ModelPickerRow:
             if self._current() is not None:
                 self._on_pick(None)
         elif choice != self._current():
+            if choice in self._recommended_repos():
+                model_library.remember_pick(choice)
+                self.status.rescan()
             self._on_pick(choice)
         self.refresh()
 

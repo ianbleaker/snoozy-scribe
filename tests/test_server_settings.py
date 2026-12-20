@@ -175,7 +175,7 @@ def no_kinds(monkeypatch):
 
 
 def test_migration_keeps_the_strongest_value(server, no_kinds):
-    from snoozy_scribe.local_llm import DEFAULT_DICTATION_CLEANUP_MODEL
+    from snoozy_scribe.local_llm import default_cleanup_model
 
     server(
         config={
@@ -195,15 +195,15 @@ def test_migration_keeps_the_strongest_value(server, no_kinds):
     assert saved["model_idle"] == {"org/llm": "pinned", "org/whisper": 30, "org/voice": "never"}
     assert "role_idle_minutes" not in saved
     assert load_state()["model_idle_migrated"] is True
-    assert DEFAULT_DICTATION_CLEANUP_MODEL not in saved["model_idle"]
+    assert default_cleanup_model() not in saved["model_idle"]
 
 
 def test_migration_counts_the_old_dictation_default(server, no_kinds):
-    from snoozy_scribe.local_llm import DEFAULT_DICTATION_CLEANUP_MODEL
+    from snoozy_scribe.local_llm import default_cleanup_model
 
     server(config={"models": {"stt": "org/whisper"}}, dictation={"whisper_model": "org/whisper"})
     models.migrate_model_idle()
-    assert _server_section()["model_idle"] == {"org/whisper": 15, DEFAULT_DICTATION_CLEANUP_MODEL: 15}
+    assert _server_section()["model_idle"] == {"org/whisper": 15, default_cleanup_model(): 15}
 
 
 def test_migration_removes_the_old_keys_and_runs_once(server, no_kinds):

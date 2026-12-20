@@ -22,7 +22,7 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 
-from snoozy_scribe import settings_store
+from snoozy_scribe import model_catalog, settings_store
 from snoozy_scribe.config import ConfigError
 from snoozy_scribe.dictation.state import load_state, update_state
 from snoozy_scribe.models import cache_complete, cache_dir, repo_folder  # noqa: F401 (re-exported)
@@ -37,8 +37,6 @@ DEFAULT_IDLE_MINUTES = 10
 # The engines' memory limit as a share of RAM (pool admission, #165),
 # unless server.allow_over_memory is true.
 MEMORY_LIMIT = 0.75
-# The larger chat default needs a Mac with at least this much RAM.
-LARGE_CHAT_RAM = 32 * 1024**3
 
 # Voxtral's presets, from mlx_audio/tts/models/voxtral_tts/README.md.
 # mlx_vlm.server has no voices endpoint, so the gateway serves this table.
@@ -270,7 +268,7 @@ def migrate_model_idle() -> None:
     for dictation's speech model and dictation.cleanup_idle_minutes for its
     cleanup model (else the old default of 15), all read from config.yaml.
     Then the old values are removed."""
-    from snoozy_scribe.local_llm import DEFAULT_DICTATION_CLEANUP_MODEL
+    from snoozy_scribe.local_llm import default_cleanup_model
     from snoozy_scribe.models import dictation_models
 
     if load_state().get(IDLE_MIGRATED_KEY) is True:
@@ -291,7 +289,7 @@ def migrate_model_idle() -> None:
     with_cleanup = {**config, "dictation": {**dictation, "cleanup": True}}
     speech, cleanup = dictation_models(with_cleanup)
     offer(speech, _old_dictation_idle(dictation.get("idle_minutes", OLD_DICTATION_IDLE)))
-    offer(cleanup or DEFAULT_DICTATION_CLEANUP_MODEL, _old_dictation_idle(dictation.get("cleanup_idle_minutes", OLD_DICTATION_IDLE)))
+    offer(cleanup or default_cleanup_model(), _old_dictation_idle(dictation.get("cleanup_idle_minutes", OLD_DICTATION_IDLE)))
 
     def change(saved: dict) -> None:
         settings = saved.get(IDLE_KEY) if isinstance(saved.get(IDLE_KEY), dict) else {}
@@ -405,9 +403,7 @@ def _is_cached(repo: str, filename: str) -> bool:
 
 def default_model(role: str) -> str:
     if role == "chat":
-        if ram_bytes() >= LARGE_CHAT_RAM:
-            return "mlx-community/gemma-4-26b-a4b-it-4bit"
-        return "mlx-community/gemma-4-12B-it-4bit"
+        return model_catalog.default_for(model_catalog.CHAT)
     if role == "stt":
         # The HF-layout twin of `whisper-large-v3-turbo`, whose older MLX
         # Whisper layout mlx-audio (and so mlx_vlm.server) can't load.

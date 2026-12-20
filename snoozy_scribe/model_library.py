@@ -22,6 +22,8 @@ import logging
 from collections.abc import Iterable, Iterator, Mapping
 from typing import NamedTuple
 
+from snoozy_scribe import model_catalog
+
 log = logging.getLogger(__name__)
 
 SPEECH = "speech"
@@ -184,7 +186,12 @@ def entries(cached: Iterable[str] | Mapping[str, Kind] | None = None) -> list[En
     # With a scan's kinds, resolving the features' models reads no files.
     with scan_kinds(kinds if scanned else None):
         wanted = wanted_models()
-    result += [Entry(repo, kind, whisper) for repo, kind, whisper in wanted if repo not in listed]
+    # An uncached repo's vision is unknown, unless the catalog knows it.
+    result += [
+        Entry(repo, kind, whisper, vision=bool((found := model_catalog.pick(repo)) and found.vision))
+        for repo, kind, whisper in wanted
+        if repo not in listed
+    ]
     return result
 
 
@@ -262,6 +269,25 @@ def remember(repo: str, kind: str, whisper: bool = False, vision: bool = False, 
     items = [item for item in _stored() if item["repo"] != repo]
     items.append({"repo": repo, "kind": kind, "whisper": whisper, "vision": vision, "mlx": mlx})
     _write(items)
+
+
+def remember_pick(repo: str) -> None:
+    """Add a catalog pick to the library as text, with the catalog's vision
+    flag and no Hub check (the catalog vouches for its kind). An entry
+    already in the library is kept as it is."""
+    found = model_catalog.pick(repo)
+    if found is None:
+        raise ValueError(f"{repo} is not in the model catalog")
+    if any(item["repo"] == repo for item in _stored()):
+        return
+    remember(repo, TEXT, vision=found.vision)
+
+
+def recommended_entries(cached: Iterable[str] | Mapping[str, Kind] | None = None) -> list[Entry]:
+    """The catalog picks that fit this Mac and aren't listed by
+    `entries(cached)`, in catalog order."""
+    listed = {entry.repo for entry in entries(cached)}
+    return [Entry(p.repo, TEXT, vision=p.vision) for p in model_catalog.fits() if p.repo not in listed]
 
 
 def forget(repo: str) -> None:

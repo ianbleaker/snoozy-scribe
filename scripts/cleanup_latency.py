@@ -25,7 +25,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from snoozy_scribe.dictation.cleanup import DEFAULT_DICTATION_CLEANUP_MODEL, Cleaner  # noqa: E402
+from snoozy_scribe.dictation.cleanup import Cleaner  # noqa: E402
+from snoozy_scribe.local_llm import default_cleanup_model  # noqa: E402
 from snoozy_scribe.models import resolve_model_path  # noqa: E402
 from snoozy_scribe.vocabulary import merge_vocabularies, parse_vocabulary, vocabulary_path  # noqa: E402
 
@@ -59,7 +60,7 @@ def median_or_none(values: list):
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--vocab", action="append", default=[], help="vocabulary name (repeatable)")
-    parser.add_argument("--model", default=DEFAULT_DICTATION_CLEANUP_MODEL, help="cleanup model repo (default: %(default)s)")
+    parser.add_argument("--model", default=default_cleanup_model(), help="cleanup model repo (default: %(default)s)")
     parser.add_argument("--input", type=Path, help="file with one raw dictation per line (default: built-in sentences)")
     parser.add_argument("--out", required=True, type=Path, help="JSON-lines file to write every result to")
     args = parser.parse_args()
