@@ -31,7 +31,7 @@ def audio(tmp_path, data=b"RIFF" + b"\x00" * 100):
 
 def test_track_partial_round_trip(tmp_path):
     audio_path = audio(tmp_path)
-    progress = TrackPartial([(0.0, 1.0, "Hello.", 1.1, -0.3)], "en", 2, "Hello.")
+    progress = TrackPartial([(0.0, 1.0, "Hello.", 1.1, -0.3, ())], "en", 2, "Hello.")
     write_track_partial(tmp_path, "alice#0", audio_path, progress, REGIONS)
     assert (tmp_path / "alice_0.json").exists()
     assert load_track_partial(tmp_path, "alice#0", audio_path, REGIONS) == progress

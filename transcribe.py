@@ -670,8 +670,14 @@ def transcribe_audio(
                     apply_vocabulary(text, settings.vocabulary),
                     compression_ratio,
                     avg_logprob,
+                    # Same window shift as the segment, so word times are
+                    # relative to the source recording too.
+                    tuple(
+                        (word_start + window_start, word_end + window_start, word, probability)
+                        for word_start, word_end, word, probability in words
+                    ),
                 )
-                for offset, end, text, compression_ratio, avg_logprob in segments
+                for offset, end, text, compression_ratio, avg_logprob, words in segments
             ]
     transcribe_elapsed = time.monotonic() - transcribe_start
     print(

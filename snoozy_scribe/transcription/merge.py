@@ -264,7 +264,7 @@ def merge_tracks(
         for username, segments in transcripts.items():
             host_intervals[username] = [
                 (start, end)
-                for start, end, text, _, _ in segments
+                for start, end, text, *_ in segments
                 if normalize_phrase(text) not in normalized_backchannels
                 and normalize_phrase(text) != ""
                 and not is_laughter(text)
@@ -279,7 +279,7 @@ def merge_tracks(
         buffer_end: float | None = None
         buffer_text: str | None = None
 
-        for start, end, text, compression_ratio, avg_logprob in segments:
+        for start, end, text, compression_ratio, avg_logprob, words in segments:
             stats["segments_total"] += 1
             stripped = text.strip()
             if hallucination_patterns:

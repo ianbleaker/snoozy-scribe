@@ -12,8 +12,8 @@ BASE = datetime(2000, 1, 1)
 CLEAN = (1.0, -0.2)  # compression ratio, avg logprob well inside the thresholds
 
 
-def seg(start, end, text, compression_ratio=CLEAN[0], avg_logprob=CLEAN[1]):
-    return (start, end, text, compression_ratio, avg_logprob)
+def seg(start, end, text, compression_ratio=CLEAN[0], avg_logprob=CLEAN[1], words=()):
+    return (start, end, text, compression_ratio, avg_logprob, words)
 
 
 def at(seconds):

@@ -231,8 +231,8 @@ def load_track_partial(
             return None
 
         segments = [
-            (start, end, text, compression_ratio, avg_logprob)
-            for start, end, text, compression_ratio, avg_logprob in data["segments"]
+            (start, end, text, compression_ratio, avg_logprob, tuple(tuple(word) for word in words))
+            for start, end, text, compression_ratio, avg_logprob, words in data["segments"]
         ]
         if "regions" not in data:
             return TrackPartial(segments, data["language"], len(speech_regions) // 2, "")

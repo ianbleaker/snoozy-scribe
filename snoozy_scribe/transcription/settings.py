@@ -21,6 +21,9 @@ class DecodeParams:
     compression_ratio_threshold: float
     logprob_threshold: float
     best_of: int | None
+    # Whisper word-level timings; on only when a timed output is requested,
+    # since they add alignment compute and can shift segment boundaries.
+    word_timestamps: bool = False
 
 
 def _parse_hms(value: str) -> float:

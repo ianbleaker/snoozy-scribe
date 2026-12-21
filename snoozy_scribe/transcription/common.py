@@ -33,7 +33,11 @@ class TranscriptionCancelled(Exception):
     """Raised once the user confirms cancellation via the Escape-then-y prompt."""
 
 
-Segment = tuple[float, float, str, float, float]
+# (start, end, word, probability). `word` carries Whisper's leading space.
+Word = tuple[float, float, str, float]
+# (start, end, text, compression_ratio, avg_logprob, words); `words` is empty
+# when the run didn't ask Whisper for word timings.
+Segment = tuple[float, float, str, float, float, tuple[Word, ...]]
 
 
 _TRAILING_PUNCTUATION = re.compile(r"[.,!?;:\s]+$")
