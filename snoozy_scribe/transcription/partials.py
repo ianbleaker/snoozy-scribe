@@ -23,7 +23,8 @@ if TYPE_CHECKING:
 # track) so stale partials from before the change are discarded rather than
 # resumed as-is.
 # v4 (#218): a retry-exhausted decode window is saved as one collapsed segment.
-PARTIAL_SCHEMA_VERSION = 4
+# v5 (#16): segments carry word timings
+PARTIAL_SCHEMA_VERSION = 5
 
 
 def safe_track_filename(username: str) -> str:
@@ -44,6 +45,7 @@ def write_partial_meta(
     compression_ratio_threshold: float,
     logprob_threshold: float,
     best_of: int | None,
+    word_timestamps: bool,
 ) -> None:
     partial_dir.mkdir(parents=True, exist_ok=True)
     meta = {
@@ -56,6 +58,7 @@ def write_partial_meta(
         "compression_ratio_threshold": compression_ratio_threshold,
         "logprob_threshold": logprob_threshold,
         "best_of": best_of,
+        "word_timestamps": word_timestamps,
     }
     (partial_dir / "_meta.json").write_text(json.dumps(meta))
 
@@ -101,6 +104,7 @@ def meta_mismatches(
     compression_ratio_threshold: float,
     logprob_threshold: float,
     best_of: int | None,
+    word_timestamps: bool,
 ) -> list[str]:
     """Describe each way a saved `_meta.json` differs from this run's config.
 
@@ -122,6 +126,7 @@ def meta_mismatches(
         "compression_ratio_threshold": compression_ratio_threshold,
         "logprob_threshold": logprob_threshold,
         "best_of": best_of,
+        "word_timestamps": word_timestamps,
     }
     diffs = [
         f"{key}: saved {meta.get(key)!r}, current {value!r}"

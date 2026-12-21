@@ -414,6 +414,7 @@ def transcribe_audio(
             settings.decode.compression_ratio_threshold,
             settings.decode.logprob_threshold,
             settings.decode.best_of,
+            settings.decode.word_timestamps,
         )
         if mismatches:
             details = "\n".join(f"  - {line}" for line in mismatches)
@@ -578,6 +579,7 @@ def transcribe_audio(
             settings.decode.compression_ratio_threshold,
             settings.decode.logprob_threshold,
             settings.decode.best_of,
+            settings.decode.word_timestamps,
         )
 
     transcribe_start = time.monotonic()

@@ -19,6 +19,7 @@ META_ARGS = dict(
     compression_ratio_threshold=2.4,
     logprob_threshold=-1.0,
     best_of=None,
+    word_timestamps=False,
 )
 REGIONS = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0]
 
@@ -35,6 +36,24 @@ def test_track_partial_round_trip(tmp_path):
     write_track_partial(tmp_path, "alice#0", audio_path, progress, REGIONS)
     assert (tmp_path / "alice_0.json").exists()
     assert load_track_partial(tmp_path, "alice#0", audio_path, REGIONS) == progress
+
+
+def test_track_partial_round_trip_keeps_words(tmp_path):
+    audio_path = audio(tmp_path)
+    words = ((0.0, 0.4, " Hello", 0.9), (0.5, 1.0, " there.", 0.8))
+    progress = TrackPartial([(0.0, 1.0, "Hello there.", 1.1, -0.3, words)], "en", 2, "Hello there.")
+    write_track_partial(tmp_path, "alice", audio_path, progress, REGIONS)
+    loaded = load_track_partial(tmp_path, "alice", audio_path, REGIONS)
+    assert loaded == progress
+    assert loaded.segments[0][5] == words
+
+
+def test_meta_mismatch_when_word_timestamps_turn_on(tmp_path):
+    write_partial_meta(tmp_path, **META_ARGS)
+    meta = load_partial_meta(tmp_path)
+    assert meta_mismatches(meta, **dict(META_ARGS, word_timestamps=True)) == [
+        "word_timestamps: saved False, current True"
+    ]
 
 
 def test_track_partial_stale_when_regions_change(tmp_path, capsys):
