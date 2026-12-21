@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 # track) so stale partials from before the change are discarded rather than
 # resumed as-is.
 # v4 (#218): a retry-exhausted decode window is saved as one collapsed segment.
-# v5 (#16): segments carry word timings
+# v5 (#247): segments carry word timings
 PARTIAL_SCHEMA_VERSION = 5
 
 
