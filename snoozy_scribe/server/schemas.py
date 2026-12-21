@@ -222,6 +222,10 @@ class TranscriptionForm(BaseModel):
     bleed_markers: Literal["show", "hide"] | None = Field(
         default=None, description="Show or hide the mic-bleed markers."
     )
+    output_format: str | None = Field(
+        default=None,
+        description="Extra files to write besides the Markdown: a comma-separated list of `json`, `srt`, `vtt`, or `all`.",
+    )
 
 
 def choices(model: type[BaseModel], name: str) -> tuple[str, ...] | None:

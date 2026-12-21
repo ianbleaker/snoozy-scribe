@@ -1075,6 +1075,10 @@
                     ],
                     "type": "string"
                   },
+                  "output_format": {
+                    "description": "Extra files to write besides the Markdown: a comma-separated list of `json`, `srt`, `vtt`, or `all`.",
+                    "type": "string"
+                  },
                   "path": {
                     "description": "An absolute path to a file on this Mac (`~` is expanded). Only accepted from this Mac.",
                     "type": "string"
