@@ -7,14 +7,16 @@ import unicodedata
 from datetime import datetime, timedelta
 
 from snoozy_scribe.text_filters import strip_hallucination_phrases
-from snoozy_scribe.transcript_format import INAUDIBLE_PLACEHOLDER, LAUGHTER_MARKER
+from snoozy_scribe.transcript_format import BLEED_PREFIX_RE, INAUDIBLE_PLACEHOLDER, LAUGHTER_MARKER
 from snoozy_scribe.transcription.common import (
     COMPRESSION_RATIO_THRESHOLD,
     LOGPROB_THRESHOLD,
+    Segment,
     normalize,
     normalize_phrase,
 )
 from snoozy_scribe.transcription.repetition import collapse_repetition
+from snoozy_scribe.transcription.timed import TimedSegment, align_words
 
 
 # A Unicode replacement character means Whisper's decode produced a byte
@@ -109,7 +111,7 @@ def is_laughter(text: str) -> bool:
 
 def merge_tracks(
     timestamp_base: datetime,
-    transcripts: dict[str, list[tuple[float, float, str, float, float]]],
+    transcripts: dict[str, list[Segment]],
     merge_gap_seconds: float,
     filler_words: list[str],
     compression_ratio_threshold: float = COMPRESSION_RATIO_THRESHOLD,
@@ -126,6 +128,7 @@ def merge_tracks(
     dict[str, int],
     set[str],
     list[tuple[datetime, str, str]],
+    list[TimedSegment],
 ]:
     """Interleave per-track segments into one chronological transcript.
 
@@ -236,11 +239,19 @@ def merge_tracks(
     `laughter_dropped`, `laughter_runs_collapsed`, `repeat_deduped`,
     `flagged_for_review`), for the caller to report and to record in the
     transcript's frontmatter.
+
+    Finally returns `timed_segments`, sorted by start: one `TimedSegment` per
+    Whisper segment that reached `merged` as real speech (never a flagged,
+    laughter or pruned one), under its merged speaker or shared-mic label,
+    with its cleaned text minus any bleed marker and its words re-matched
+    to that text (`align_words`). Unlike `merged`, same-speaker segments
+    stay separate, and times are seconds, not `timestamp_base` datetimes.
     """
     merged: list[tuple[datetime, str, str]] = []
     flagged_lines: list[tuple[datetime, str, str]] = []
     pruned_lines: list[tuple[datetime, str, str]] = []
     shared_labels: set[str] = set()
+    timed_segments: list[TimedSegment] = []
     normalized_filler_words = {normalize(word) for word in filler_words}
     normalized_backchannels = {normalize_phrase(phrase) for phrase in backchannel_phrases or []}
     normalized_backchannels.discard("")
@@ -346,6 +357,15 @@ def merge_tracks(
             if shared_label is not None:
                 shared_labels.add(shared_label)
 
+            def add_timed() -> None:
+                timed_text = BLEED_PREFIX_RE.sub("", stripped)
+                timed_segments.append(
+                    TimedSegment(
+                        start, end, speaker, timed_text, avg_logprob, compression_ratio,
+                        align_words(timed_text, words, start),
+                    )
+                )
+
             if flagged or shared_label is not None:
                 if buffer_text is not None:
                     timestamp = timestamp_base + timedelta(seconds=buffer_start)
@@ -354,6 +374,7 @@ def merge_tracks(
                 timestamp = timestamp_base + timedelta(seconds=start)
                 if not flagged:
                     merged.append((timestamp, speaker, stripped))
+                    add_timed()
                     continue
                 stats["flagged_for_review"] += 1
                 flagged_lines.append((timestamp, speaker, stripped))
@@ -369,6 +390,7 @@ def merge_tracks(
                     timestamp = timestamp_base + timedelta(seconds=buffer_start)
                     merged.append((timestamp, username, buffer_text))
                 buffer_start, buffer_end, buffer_text = start, end, stripped
+            add_timed()
 
         if buffer_text is not None:
             timestamp = timestamp_base + timedelta(seconds=buffer_start)
@@ -400,4 +422,5 @@ def merge_tracks(
     merged.sort(key=lambda entry: entry[0])
     flagged_lines.sort(key=lambda entry: entry[0])
     pruned_lines.sort(key=lambda entry: entry[0])
-    return merged, flagged_lines, stats, shared_labels, pruned_lines
+    timed_segments.sort(key=lambda segment: segment.start)
+    return merged, flagged_lines, stats, shared_labels, pruned_lines, timed_segments

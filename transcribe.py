@@ -702,7 +702,7 @@ def transcribe_audio(
         settings.verbose,
     )
     timestamp_base = _ELAPSED_TIMESTAMP_EPOCH if settings.timestamp_mode == "elapsed" else source.started_at
-    merged, flagged_lines, merge_stats, shared_labels, pruned_lines = merge_tracks(
+    merged, flagged_lines, merge_stats, shared_labels, pruned_lines, timed_segments = merge_tracks(
         timestamp_base,
         transcripts,
         settings.merge_gap_ms / 1000,

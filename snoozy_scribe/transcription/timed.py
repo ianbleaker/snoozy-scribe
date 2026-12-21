@@ -8,11 +8,25 @@ from __future__ import annotations
 import difflib
 import string
 from collections.abc import Sequence
+from typing import NamedTuple
 
 from snoozy_scribe.transcription.common import Word
 
 # Stripped from both ends of a token before comparing, so "okay" matches "Okay.".
 _TOKEN_PUNCTUATION = string.punctuation + "“”‘’«»…–—"
+
+
+class TimedSegment(NamedTuple):
+    """One Whisper segment that reached the transcript as real speech, with
+    its cleaned text and words re-matched to it (see `merge_tracks`)."""
+
+    start: float
+    end: float
+    speaker: str
+    text: str
+    avg_logprob: float
+    compression_ratio: float
+    words: list[Word]
 
 
 def _token_key(token: str) -> str:
