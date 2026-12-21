@@ -10,7 +10,10 @@ from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 
-AUDIO_EXTENSIONS = {".flac", ".wav", ".mp3", ".m4a", ".ogg", ".aac"}
+# Video containers are accepted for their audio only: AVAudioFile reads the
+# audio packets and never decodes the video stream.
+VIDEO_EXTENSIONS = {".mp4", ".mov", ".m4v"}
+AUDIO_EXTENSIONS = {".flac", ".wav", ".mp3", ".m4a", ".ogg", ".aac", *VIDEO_EXTENSIONS}
 
 
 class InputKind(Enum):
