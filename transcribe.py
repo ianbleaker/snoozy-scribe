@@ -72,6 +72,7 @@ from snoozy_scribe.transcription.settings import (
     RunSettings,
     _config_number,
     _parse_hms,
+    parse_output_formats,
     parse_shared_mic,
 )
 from snoozy_scribe.transcription.vad import detect_speech_regions, speech_seconds
@@ -944,6 +945,14 @@ def main() -> None:
         "a slugified version of the title.",
     )
     parser.add_argument(
+        "--output-format",
+        metavar="FORMATS",
+        default=None,
+        help="Extra files to write next to the Markdown, which is always written: "
+        "a comma-separated list of json (timed JSON with word timings), srt and "
+        "vtt (captions), or all. Overrides the config `output_formats` list.",
+    )
+    parser.add_argument(
         "--vocabulary",
         action="append",
         metavar="NAME",
@@ -1208,6 +1217,16 @@ def main() -> None:
         key: _config_number(config, key, setting(config, key))
         for key in ("bleed_level_gap_db", "bleed_min_correlation", "bleed_text_similarity", "bleed_max_offset_s")
     }
+    try:
+        output_formats = parse_output_formats(
+            args.output_format if args.output_format is not None else setting(config, "output_formats")
+        )
+    except ValueError as err:
+        sys.exit(f"error: {err}")
+    caption_rules = {
+        key: _config_number(config, key, setting(config, key))
+        for key in ("caption_max_line_chars", "caption_max_lines", "caption_max_duration_ms", "caption_min_duration_ms")
+    }
     timestamp_mode = shared.timestamp_mode
     if args.elapsed_timestamps is not None:
         timestamp_mode = "elapsed" if args.elapsed_timestamps else "clock"
@@ -1270,6 +1289,7 @@ def main() -> None:
             compression_ratio_threshold=compression_ratio_threshold,
             logprob_threshold=logprob_threshold,
             best_of=best_of,
+            word_timestamps=bool(output_formats),
         ),
         input_dir=input_dir,
         transcript_dir=args.output_dir.expanduser().resolve() if args.output_dir else output_dir,
@@ -1299,6 +1319,8 @@ def main() -> None:
         verbose=args.verbose,
         output_name=args.output_name,
         keep_zip=args.keep_zip,
+        output_formats=output_formats,
+        caption_rules=caption_rules,
     )
 
     if args.input is None:

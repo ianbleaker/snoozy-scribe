@@ -62,6 +62,30 @@ def parse_shared_mic(value: str) -> tuple[str, float, float, str]:
     return username.strip(), start_s, end_s, "/".join(names)
 
 
+TIMED_OUTPUT_FORMATS = ("json", "srt", "vtt")
+
+
+def parse_output_formats(value: str | list[str]) -> tuple[str, ...]:
+    """Parse `--output-format` or config `output_formats` into the timed
+    formats to write, in `json, srt, vtt` order.
+
+    A string is comma-split; `all` means every format; `md` is accepted and
+    ignored, since the Markdown is always written.
+    """
+    entries = value.split(",") if isinstance(value, str) else value
+    wanted: set[str] = set()
+    for entry in entries:
+        name = str(entry).strip().lower()
+        if name == "all":
+            wanted.update(TIMED_OUTPUT_FORMATS)
+        elif name in TIMED_OUTPUT_FORMATS:
+            wanted.add(name)
+        elif name not in ("md", ""):
+            allowed = ", ".join((*TIMED_OUTPUT_FORMATS, "all", "md"))
+            raise ValueError(f"unknown output format {entry!r} (allowed: {allowed})")
+    return tuple(name for name in TIMED_OUTPUT_FORMATS if name in wanted)
+
+
 def _config_number(config: dict, key: str, default: float) -> float:
     """Read a numeric config key, raising a clear error if it isn't a number."""
     value = config.get(key, default)
@@ -106,3 +130,8 @@ class RunSettings:
     verbose: bool
     output_name: str | None
     keep_zip: bool
+    # Timed files to write besides the Markdown (`parse_output_formats`).
+    output_formats: tuple[str, ...]
+    # caption_max_line_chars, caption_max_lines, caption_max_duration_ms,
+    # caption_min_duration_ms.
+    caption_rules: dict[str, int]
