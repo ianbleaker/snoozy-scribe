@@ -33,8 +33,9 @@ class TranscriptionCancelled(Exception):
     """Raised once the user confirms cancellation via the Escape-then-y prompt."""
 
 
-# (start, end, word, probability). `word` carries Whisper's leading space.
-Word = tuple[float, float, str, float]
+# (start, end, word, probability). `word` carries Whisper's leading space;
+# `probability` is None for a word Whisper never timed (see timed.align_words).
+Word = tuple[float, float, str, float | None]
 # (start, end, text, compression_ratio, avg_logprob, words); `words` is empty
 # when the run didn't ask Whisper for word timings.
 Segment = tuple[float, float, str, float, float, tuple[Word, ...]]
