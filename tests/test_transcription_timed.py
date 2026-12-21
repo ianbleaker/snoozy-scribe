@@ -1,8 +1,19 @@
-"""timed: word timings re-matched to cleaned text."""
+"""timed: word timings re-matched to cleaned text, caption cues and writers."""
+
+import json
 
 import pytest
 
-from snoozy_scribe.transcription.timed import TimedSegment, align_words, build_cues
+from snoozy_scribe.transcription.timed import (
+    Cue,
+    TimedSegment,
+    align_words,
+    build_cues,
+    format_timestamp,
+    write_srt,
+    write_timed_json,
+    write_vtt,
+)
 
 
 def words(*items):
@@ -130,3 +141,53 @@ def test_segment_without_words_spreads_tokens():
     [cue] = build_cues([segment], **RULES)
     assert cue.lines == ["Two words."]
     assert cue.start == 2.0
+
+
+def test_format_timestamp():
+    assert format_timestamp(3725.5, ",") == "01:02:05,500"
+    assert format_timestamp(0.0004, ".") == "00:00:00.000"
+    assert format_timestamp(360000.0, ".") == "100:00:00.000"
+
+
+def test_timed_json_shape(tmp_path):
+    words = [(1.23456, 1.5, " Hello", 0.91), (1.5, 2.0001, " there.", None)]
+    segments = [
+        TimedSegment(1.23456, 2.0001, "Alice", "Hello there.", -0.25, 1.1, words),
+        timed("Hi.", 3, 3.5, "Bob"),
+    ]
+    path = tmp_path / "t.json"
+    write_timed_json(path, segments, "en")
+    data = json.loads(path.read_text())
+    assert set(data) == {"text", "language", "segments"}
+    assert data["text"] == "Hello there. Hi."
+    assert data["language"] == "en"
+    first = data["segments"][0]
+    assert set(first) == {"id", "start", "end", "text", "speaker", "avg_logprob", "compression_ratio", "words"}
+    assert (first["id"], first["start"], first["end"], first["speaker"]) == (0, 1.235, 2.0, "Alice")
+    assert set(first["words"][0]) == {"word", "start", "end", "probability", "speaker"}
+    assert first["words"][0] == {"word": " Hello", "start": 1.235, "end": 1.5, "probability": 0.91, "speaker": "Alice"}
+    assert first["words"][1]["probability"] is None
+    for segment in data["segments"]:
+        assert "".join(word["word"] for word in segment["words"]).strip() == segment["text"]
+    assert data["segments"][1]["id"] == 1
+
+
+def test_srt_prefixes_speaker_only_on_change(tmp_path):
+    cues = [Cue(0, 1, "Alice", ["One."]), Cue(1, 2, "Alice", ["Two,", "lines."]), Cue(2, 3, "Bob", ["Three."])]
+    path = tmp_path / "t.srt"
+    write_srt(path, cues)
+    assert path.read_text() == (
+        "1\n00:00:00,000 --> 00:00:01,000\nAlice: One.\n\n"
+        "2\n00:00:01,000 --> 00:00:02,000\nTwo,\nlines.\n\n"
+        "3\n00:00:02,000 --> 00:00:03,000\nBob: Three.\n"
+    )
+
+
+def test_vtt_voice_tags_and_escaping(tmp_path):
+    cues = [Cue(0, 1.5, "Alice", ["a < b & c"]), Cue(2, 3, "Bob", ["Hi."])]
+    path = tmp_path / "t.vtt"
+    write_vtt(path, cues)
+    text = path.read_text()
+    assert text.startswith("WEBVTT\n\n")
+    assert "00:00:00.000 --> 00:00:01.500\n<v Alice>a &lt; b &amp; c\n" in text
+    assert "<v Bob>Hi." in text

@@ -1,4 +1,5 @@
-"""Timed outputs: word timings re-matched to cleaned text.
+"""Timed outputs: word timings re-matched to cleaned text, caption cues, and
+the timed JSON, SRT and WebVTT writers.
 
 Stdlib only, so it can be unit-tested without mlx.
 """
@@ -6,8 +7,10 @@ Stdlib only, so it can be unit-tested without mlx.
 from __future__ import annotations
 
 import difflib
+import json
 import string
 from collections.abc import Sequence
+from pathlib import Path
 from typing import NamedTuple
 
 from snoozy_scribe.transcription.common import Word
@@ -184,3 +187,81 @@ def build_cues(
                 end = min(end, cues[index + 1].start)
             cues[index] = cue._replace(end=max(cue.end, end))
     return cues
+
+
+def format_timestamp(seconds: float, separator: str) -> str:
+    """`HH:MM:SS<separator>mmm`, rounded to whole ms; hours aren't capped at 99.
+    SRT uses `,` and WebVTT `.`."""
+    total_ms = round(seconds * 1000)
+    hours, rest = divmod(total_ms, 3_600_000)
+    minutes, rest = divmod(rest, 60_000)
+    secs, ms = divmod(rest, 1000)
+    return f"{hours:02d}:{minutes:02d}:{secs:02d}{separator}{ms:03d}"
+
+
+def _seconds(value: float) -> float:
+    return round(float(value), 3)
+
+
+def write_timed_json(path: Path, segments: Sequence[TimedSegment], language: str | None) -> None:
+    """Write openai-whisper's JSON transcript shape, with WhisperX's
+    `speaker` on each segment and word. Times are float seconds from the
+    start of the source recording; each `word` keeps its leading space, so
+    a segment's words join back to its `text`."""
+    data = {
+        "text": " ".join(segment.text for segment in segments),
+        "language": language,
+        "segments": [
+            {
+                "id": index,
+                "start": _seconds(segment.start),
+                "end": _seconds(segment.end),
+                "text": segment.text,
+                "speaker": segment.speaker,
+                "avg_logprob": float(segment.avg_logprob),
+                "compression_ratio": float(segment.compression_ratio),
+                "words": [
+                    {
+                        "word": word,
+                        "start": _seconds(start),
+                        "end": _seconds(end),
+                        "probability": None if probability is None else float(probability),
+                        "speaker": segment.speaker,
+                    }
+                    for start, end, word, probability in segment.words
+                ],
+            }
+            for index, segment in enumerate(segments)
+        ],
+    }
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def write_srt(path: Path, cues: Sequence[Cue]) -> None:
+    """Write SubRip captions. SRT has no speaker field, so a cue starts with
+    `Name: ` only when its speaker differs from the previous cue's."""
+    blocks = []
+    previous_speaker: str | None = None
+    for index, cue in enumerate(cues, start=1):
+        lines = list(cue.lines)
+        if cue.speaker != previous_speaker:
+            lines[0] = f"{cue.speaker}: {lines[0]}"
+        previous_speaker = cue.speaker
+        timing = f"{format_timestamp(cue.start, ',')} --> {format_timestamp(cue.end, ',')}"
+        blocks.append("\n".join([str(index), timing, *lines]) + "\n")
+    path.write_text("\n".join(blocks), encoding="utf-8")
+
+
+def _vtt_escape(text: str) -> str:
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def write_vtt(path: Path, cues: Sequence[Cue]) -> None:
+    """Write WebVTT captions, each cue tagged with its speaker's voice
+    (`<v Name>`)."""
+    blocks = ["WEBVTT\n"]
+    for cue in cues:
+        timing = f"{format_timestamp(cue.start, '.')} --> {format_timestamp(cue.end, '.')}"
+        text = "\n".join(_vtt_escape(line) for line in cue.lines)
+        blocks.append(f"{timing}\n<v {_vtt_escape(cue.speaker)}>{text}\n")
+    path.write_text("\n".join(blocks), encoding="utf-8")

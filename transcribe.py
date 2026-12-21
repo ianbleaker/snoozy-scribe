@@ -42,7 +42,7 @@ from snoozy_scribe.settings_store import effective_config
 from snoozy_scribe.models import resolve_model_path, transcription_model
 from snoozy_scribe.transcribe_runner import PROGRESS_EVENT_PREFIX
 from snoozy_scribe.text_filters import compile_hallucination_patterns
-from snoozy_scribe.transcript_format import slugify
+from snoozy_scribe.transcript_format import SRT_SUFFIX, TIMED_JSON_SUFFIX, VTT_SUFFIX, slugify
 from snoozy_scribe.transcription.bleed import dedup_bleed
 from snoozy_scribe.transcription.common import (
     TranscriptionCancelled,
@@ -75,6 +75,7 @@ from snoozy_scribe.transcription.settings import (
     parse_output_formats,
     parse_shared_mic,
 )
+from snoozy_scribe.transcription.timed import TimedSegment, build_cues, write_srt, write_timed_json, write_vtt
 from snoozy_scribe.transcription.vad import detect_speech_regions, speech_seconds
 from snoozy_scribe.transcription.whisper_track import check_model_layout, speech_frames, transcribe_track
 from snoozy_scribe.transcription.writer import write_transcript
@@ -563,6 +564,7 @@ def transcribe_audio(
     print("TRANSCRIBING TRACKS...")
     total_frames = sum(speech_frames(regions) for regions in track_regions.values())
     transcripts = {}
+    track_languages: list[str] = []
     total = len(matched)
     total_segments = 0
 
@@ -658,6 +660,7 @@ def transcribe_audio(
                     )
             track_elapsed = time.monotonic() - track_start
             if detected_language:
+                track_languages.append(detected_language)
                 progress.write(
                     f"    Detected language: "
                     f"{LANGUAGES.get(detected_language, detected_language).title()}"
@@ -756,6 +759,12 @@ def transcribe_audio(
         )
         for timestamp, speaker, text in pruned_lines
     ]
+    resolved_timed = [
+        segment._replace(
+            speaker=segment.speaker if segment.speaker in shared_labels else speaker_name(segment.speaker)
+        )
+        for segment in timed_segments
+    ]
     print()
 
     print("WRITING TRANSCRIPT...")
@@ -772,9 +781,43 @@ def transcribe_audio(
         filename_suffix=filename_suffix,
         output_name=settings.output_name,
     )
+    write_timed_outputs(
+        output_path,
+        resolved_timed,
+        settings.decode.language or (track_languages[0] if track_languages else None),
+        settings,
+    )
     if source.zip_path is not None and not settings.windowed and not settings.keep_zip:
         mark_zip_processed(source.zip_path, settings.input_dir)
     return output_path
+
+
+def write_timed_outputs(
+    output_path: Path, segments: list[TimedSegment], language: str | None, settings: RunSettings
+) -> None:
+    """Write each requested timed format next to the Markdown at `output_path`.
+    A format that wasn't requested leaves any existing file of it alone."""
+    rules = settings.caption_rules
+    cues = None
+    if {"srt", "vtt"} & set(settings.output_formats):
+        cues = build_cues(
+            segments,
+            rules["caption_max_line_chars"],
+            rules["caption_max_lines"],
+            rules["caption_max_duration_ms"] / 1000,
+            rules["caption_min_duration_ms"] / 1000,
+        )
+    for output_format in settings.output_formats:
+        if output_format == "json":
+            path = output_path.with_suffix(TIMED_JSON_SUFFIX)
+            write_timed_json(path, segments, language)
+        elif output_format == "srt":
+            path = output_path.with_suffix(SRT_SUFFIX)
+            write_srt(path, cues)
+        else:
+            path = output_path.with_suffix(VTT_SUFFIX)
+            write_vtt(path, cues)
+        print(f"  Wrote {path.name}")
 
 
 def transcribe_separately(

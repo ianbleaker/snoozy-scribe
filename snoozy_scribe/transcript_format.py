@@ -27,6 +27,10 @@ PRUNED_SUFFIX = ".pruned.md"
 # The LLM cleanup pass writes `<stem>-cleaned.md` and `<stem>-cleaned.changes.md`.
 CLEANED_SUFFIX = "-cleaned.md"
 CHANGES_SUFFIX = ".changes.md"
+# Timed outputs written on request (--output-format).
+TIMED_JSON_SUFFIX = ".json"
+SRT_SUFFIX = ".srt"
+VTT_SUFFIX = ".vtt"
 # Files that are never an original transcript.
 DERIVED_SUFFIXES = (CLEANED_SUFFIX, CHANGES_SUFFIX, PRUNED_SUFFIX, ERRORS_SUFFIX)
 
