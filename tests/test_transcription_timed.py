@@ -2,7 +2,7 @@
 
 import pytest
 
-from snoozy_scribe.transcription.timed import align_words
+from snoozy_scribe.transcription.timed import TimedSegment, align_words, build_cues
 
 
 def words(*items):
@@ -69,3 +69,64 @@ def test_punctuation_only_difference_counts_as_equal():
     result = align_words("Okay.", raw, 2.0)
     assert result == [(2.0, 2.5, " Okay.", 0.9)]
     check_join("Okay.", result)
+
+
+RULES = dict(max_line_chars=42, max_lines=2, max_duration=7.0, min_duration=1.0)
+
+
+def timed(text, start, end, speaker="Alice"):
+    """A TimedSegment whose words are evenly spread over [start, end]."""
+    tokens = text.split()
+    step = (end - start) / len(tokens)
+    word_list = [(start + i * step, start + (i + 1) * step, " " + token, 0.9) for i, token in enumerate(tokens)]
+    return TimedSegment(start, end, speaker, text, -0.2, 1.0, word_list)
+
+
+def test_each_sentence_gets_a_cue():
+    cues = build_cues([timed("One here. Two there? Three now!", 0, 6)], **RULES)
+    assert [cue.lines for cue in cues] == [["One here."], ["Two there?"], ["Three now!"]]
+
+
+def test_long_sentence_fits_two_lines_of_42():
+    text = (
+        "The caravan rolled slowly through the valley while the scouts argued "
+        "about which of the three passes would be safest tonight."
+    )
+    assert len(text) == 125
+    cues = build_cues([timed(text, 0, 6)], **RULES)
+    assert len(cues) == 2
+    for cue in cues:
+        assert len(cue.lines) <= 2
+        assert all(len(line) <= 42 for line in cue.lines)
+    assert " ".join(" ".join(cue.lines) for cue in cues) == text
+
+
+def test_run_on_sentence_is_cut_at_max_duration():
+    cues = build_cues([timed(" ".join(["go"] * 24), 0, 12)], **RULES)
+    assert len(cues) >= 2
+    assert all(cue.end - cue.start <= 7.0 for cue in cues)
+
+
+def test_short_cue_extended_but_not_past_next():
+    cues = build_cues([timed("Yes.", 0, 0.3), timed("No.", 5, 6, "Bob")], **RULES)
+    assert (cues[0].start, cues[0].end) == (0, 1.0)
+    cues = build_cues([timed("Yes.", 0, 0.3), timed("No.", 0.6, 1.6, "Bob")], **RULES)
+    assert (cues[0].start, cues[0].end) == (0, 0.6)
+
+
+def test_comma_break_preferred():
+    text = "If we go left at the fork, we reach the old mill by dawn"
+    [cue] = build_cues([timed(text, 0, 4)], **RULES)
+    assert cue.lines == ["If we go left at the fork,", "we reach the old mill by dawn"]
+
+
+def test_cue_never_mixes_speakers():
+    cues = build_cues([timed("Hello there", 0, 1, "Alice"), timed("hi back", 1.1, 2, "Bob")], **RULES)
+    assert [(cue.speaker, cue.lines) for cue in cues] == [("Alice", ["Hello there"]), ("Bob", ["hi back"])]
+
+
+def test_segment_without_words_spreads_tokens():
+    segment = TimedSegment(2.0, 4.0, "Alice", "Two words.", -0.2, 1.0, [])
+    [cue] = build_cues([segment], **RULES)
+    assert cue.lines == ["Two words."]
+    assert cue.start == 2.0
