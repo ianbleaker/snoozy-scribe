@@ -43,13 +43,14 @@ def build_argv(
     timestamps: str | None = None,
     inaudible: str | None = None,
     bleed_markers: str | None = None,
+    output_format: str | None = None,
     keep_zip: bool = False,
 ) -> list[str]:
     """The transcribe.py command line. An input of None lets transcribe.py
     pick the newest zip in input_dir. `shared_mic` is one or more specs
     separated by `;`. `timestamps` is `elapsed`|`clock`, `inaudible` and
     `bleed_markers` are `show`|`hide`; None adds no flag, leaving the config
-    default. Values aren't validated here: transcribe.py reports bad ones
+    default. `output_format` passes through as `--output-format`. Values aren't validated here: transcribe.py reports bad ones
     as an `error` event."""
     argv = [sys.executable, "-u", str(paths.CODE_DIR / "transcribe.py")]
     if input_path is not None:
@@ -78,6 +79,8 @@ def build_argv(
         argv.append(f"--{inaudible}-inaudible")
     if bleed_markers is not None:
         argv.append(f"--{bleed_markers}-bleed-markers")
+    if output_format:
+        argv += ["--output-format", output_format]
     if keep_zip:
         argv.append("--keep-zip")
     return argv

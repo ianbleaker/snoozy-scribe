@@ -171,7 +171,7 @@ curl "$URL/scribe/v1/dictations" -F file=@clip.wav -F app=Slack -F window=genera
 
 ### Audio file transcription
 
-`POST /scribe/v1/transcriptions` runs a Craig export (zip) or an audio file through the full audio-file-transcription pipeline (`transcribe.py`: speech detection, per-track Whisper, bleed and hallucination filters, merge). That takes minutes to hours, so it is a job: submit, poll, fetch.
+`POST /scribe/v1/transcriptions` runs a Craig export (zip), an audio file or a video file (`.mp4`, `.mov`, `.m4v`; only its first audio track is read, and the video is never decoded) through the full audio-file-transcription pipeline (`transcribe.py`: speech detection, per-track Whisper, bleed and hallucination filters, merge). That takes minutes to hours, so it is a job: submit, poll, fetch.
 
 Fields, besides `file` or `path` (all optional; an omitted one leaves the user's config default):
 
@@ -181,8 +181,9 @@ Fields, besides `file` or `path` (all optional; an omitted one leaves the user's
 - `timestamps`: `elapsed` or `clock`.
 - `inaudible`: `show` or `hide` the inaudible placeholders.
 - `bleed_markers`: `show` or `hide` the mic-bleed markers.
+- `output_format`: extra files to write besides the Markdown, as in the CLI's `--output-format`: a comma-separated list of `json` (timed JSON with word timings), `srt` and `vtt` (captions), or `all`. See [Timed JSON and captions](audio-file-transcription.md#timed-json-and-captions).
 
-The model is always the user's configured `whisper_model`. A Craig zip is never moved into Scribe's `processed/` folder, and transcripts go to a temp folder, not the user's transcripts folder. Bad `start`, `end`, `shared_mic` or `speaker` values fail the job rather than the request.
+The model is always the user's configured `whisper_model`. A Craig zip is never moved into Scribe's `processed/` folder, and transcripts go to a temp folder, not the user's transcripts folder. Bad `start`, `end`, `shared_mic`, `speaker` or `output_format` values fail the job rather than the request, as does a video with no audio track.
 
 POST answers 202 with the job. `GET /scribe/v1/transcriptions/{id}` returns it again, and `DELETE /scribe/v1/transcriptions/{id}` cancels a queued or running job (or discards a finished one) and returns its final state. Both give 404 `job_not_found` for an unknown or expired id.
 
@@ -196,7 +197,7 @@ POST answers 202 with the job. `GET /scribe/v1/transcriptions/{id}` returns it a
 - `status`: `queued`, `running`, `done`, `failed` or `cancelled`.
 - `position`: present only while `queued` (1 = next). One job runs at a time, the rest in submission order.
 - `progress`: the latest progress, or `null` before the first. `phase` `vad` (speech detection) and `transcribe` carry `pct` and `track`; `phase` `step` carries a `label` such as "Extracting zip".
-- `result` (when `done`): `{"transcript": "<the transcript's text>", "files": {"<name>.md": "<text>", …}, "failed": []}`. `files` holds every file the run wrote.
+- `result` (when `done`): `{"transcript": "<the transcript's text>", "files": {"<name>.md": "<text>", …}, "failed": []}`. `files` holds every file the run wrote, including the `.json`, `.srt` and `.vtt` files `output_format` asked for.
 - `error` (when `failed`): `{"message": "…", "traceback": "…" or null}`.
 
 A finished job is kept for an hour after `finished`, then deleted with its files. All jobs are dropped, and a running one stopped, when the server stops. Unlike dictation, transcription jobs also work on the standalone dev server.

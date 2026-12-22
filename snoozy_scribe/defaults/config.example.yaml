@@ -229,6 +229,19 @@ timestamp_mode: "elapsed"
 # "[{timestamp}] {speaker}: {text}" if omitted.
 line_format: "[{timestamp}] {speaker}: {text}"
 
+# Extra files written next to the Markdown transcript, which is always
+# written: "json" (timed JSON with word timings, openai-whisper's shape plus
+# speakers), "srt" and "vtt" (captions). Word timings are only computed when
+# at least one is listed. Overridden by --output-format.
+output_formats: []
+
+# Caption (.srt/.vtt) cue limits: characters per line, lines per cue, and
+# the longest and shortest time a cue stays on screen.
+caption_max_line_chars: 42
+caption_max_lines: 2
+caption_max_duration_ms: 7000
+caption_min_duration_ms: 1000
+
 # Menu-bar dictation (dictate.py). Every key is optional; the values below
 # are the defaults. See docs/settings.md ("Config").
 dictation:

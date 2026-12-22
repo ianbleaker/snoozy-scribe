@@ -7,7 +7,7 @@ import difflib
 import numpy as np
 
 from snoozy_scribe.transcript_format import bleed_marker
-from snoozy_scribe.transcription.common import normalize
+from snoozy_scribe.transcription.common import Segment, normalize
 
 
 # 10ms envelope frames per second, see ENVELOPE_FRAME_SAMPLES.
@@ -161,7 +161,7 @@ def dedup_bleed(
                     f"{user_a}/{user_b} gap={gap:.1f}dB corr={correlation:.2f} -> {decision}"
                 )
 
-    deduped: dict[str, list[tuple[float, float, str, float, float]]] = {}
+    deduped: dict[str, list[Segment]] = {}
     for username, segments in transcripts.items():
         kept = []
         for index, segment in enumerate(segments):
@@ -169,9 +169,9 @@ def dedup_bleed(
                 continue
             louder_name = markers.get((username, index))
             if show_markers and louder_name is not None:
-                start, end, text, compression_ratio, avg_logprob = segment
+                start, end, text, compression_ratio, avg_logprob, words = segment
                 segment = (
-                    start, end, bleed_marker(louder_name) + text, compression_ratio, avg_logprob
+                    start, end, bleed_marker(louder_name) + text, compression_ratio, avg_logprob, words
                 )
             kept.append(segment)
         deduped[username] = kept

@@ -29,6 +29,13 @@ DEFAULTS = {
     "merge_gap_ms": 2000,
     "timestamp_format": "%H:%M:%S",
     "line_format": "[{timestamp}] {speaker}: {text}",
+    # Extra files written next to the Markdown: any of "json", "srt", "vtt".
+    "output_formats": [],
+    # Caption cue limits (mainstream subtitle-guide values).
+    "caption_max_line_chars": 42,
+    "caption_max_lines": 2,
+    "caption_max_duration_ms": 7000,
+    "caption_min_duration_ms": 1000,
     "filler_words": ["so", "you", "um", "uh", "hm", "hmm", "mm", "ah", "eh", "er", "thank you"],
     # Whole-line reactions that add nothing when said over another speaker
     # (see transcription/merge.py merge_tracks()).

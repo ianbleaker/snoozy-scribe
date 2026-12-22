@@ -147,7 +147,9 @@ def transcribe_track(
     checkpoint: Callable[[TrackPartial], None] | None = None,
 ) -> tuple[list[Segment], str | None]:
     """Transcribe one audio track into ((segment_start_offset, segment_end_offset,
-    text, compression_ratio, avg_logprob) tuples, detected language).
+    text, compression_ratio, avg_logprob, words) tuples, detected language).
+    `words` holds `(start, end, word, probability)` offsets when
+    `decode.word_timestamps` is set, else it's empty.
 
     Issues one Whisper `generate()` call per VAD speech region (not one
     batched call for the whole track): Whisper's own `clip_timestamps`
@@ -253,6 +255,7 @@ def transcribe_track(
                 compression_ratio_threshold=decode.compression_ratio_threshold,
                 logprob_threshold=decode.logprob_threshold,
                 temperature=TEMPERATURES,
+                word_timestamps=decode.word_timestamps,
                 **options,
             )
             if language is None:
@@ -271,6 +274,10 @@ def transcribe_track(
                     segment["text"],
                     segment["compression_ratio"],
                     segment["avg_logprob"],
+                    tuple(
+                        (word["start"] + start, word["end"] + start, word["word"], word["probability"])
+                        for word in segment.get("words") or []
+                    ),
                 )
                 for segment in region_segments
             )

@@ -1,9 +1,9 @@
-"""--shared-mic parsing."""
+"""--shared-mic and --output-format parsing."""
 
 import pytest
 
 from snoozy_scribe.transcription.common import TranscriptionError
-from snoozy_scribe.transcription.settings import parse_shared_mic
+from snoozy_scribe.transcription.settings import parse_output_formats, parse_shared_mic
 
 
 def test_parse_shared_mic_with_end():
@@ -30,3 +30,23 @@ def test_parse_shared_mic_errors(value, message):
     with pytest.raises(TranscriptionError) as exc:
         parse_shared_mic(value)
     assert str(exc.value) == message
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        ("json,SRT", ("json", "srt")),
+        ("all", ("json", "srt", "vtt")),
+        ("md", ()),
+        (["vtt", "json"], ("json", "vtt")),
+        (" vtt , json,vtt ", ("json", "vtt")),
+        ([], ()),
+    ],
+)
+def test_parse_output_formats(value, expected):
+    assert parse_output_formats(value) == expected
+
+
+def test_parse_output_formats_rejects_unknown():
+    with pytest.raises(ValueError, match="'pdf'.*json, srt, vtt, all, md"):
+        parse_output_formats("json,pdf")

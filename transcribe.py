@@ -42,7 +42,7 @@ from snoozy_scribe.settings_store import effective_config
 from snoozy_scribe.models import resolve_model_path, transcription_model
 from snoozy_scribe.transcribe_runner import PROGRESS_EVENT_PREFIX
 from snoozy_scribe.text_filters import compile_hallucination_patterns
-from snoozy_scribe.transcript_format import slugify
+from snoozy_scribe.transcript_format import SRT_SUFFIX, TIMED_JSON_SUFFIX, VTT_SUFFIX, slugify
 from snoozy_scribe.transcription.bleed import dedup_bleed
 from snoozy_scribe.transcription.common import (
     TranscriptionCancelled,
@@ -72,8 +72,10 @@ from snoozy_scribe.transcription.settings import (
     RunSettings,
     _config_number,
     _parse_hms,
+    parse_output_formats,
     parse_shared_mic,
 )
+from snoozy_scribe.transcription.timed import TimedSegment, build_cues, write_srt, write_timed_json, write_vtt
 from snoozy_scribe.transcription.vad import detect_speech_regions, speech_seconds
 from snoozy_scribe.transcription.whisper_track import check_model_layout, speech_frames, transcribe_track
 from snoozy_scribe.transcription.writer import write_transcript
@@ -414,6 +416,7 @@ def transcribe_audio(
             settings.decode.compression_ratio_threshold,
             settings.decode.logprob_threshold,
             settings.decode.best_of,
+            settings.decode.word_timestamps,
         )
         if mismatches:
             details = "\n".join(f"  - {line}" for line in mismatches)
@@ -561,6 +564,7 @@ def transcribe_audio(
     print("TRANSCRIBING TRACKS...")
     total_frames = sum(speech_frames(regions) for regions in track_regions.values())
     transcripts = {}
+    track_languages: list[str] = []
     total = len(matched)
     total_segments = 0
 
@@ -578,6 +582,7 @@ def transcribe_audio(
             settings.decode.compression_ratio_threshold,
             settings.decode.logprob_threshold,
             settings.decode.best_of,
+            settings.decode.word_timestamps,
         )
 
     transcribe_start = time.monotonic()
@@ -655,6 +660,7 @@ def transcribe_audio(
                     )
             track_elapsed = time.monotonic() - track_start
             if detected_language:
+                track_languages.append(detected_language)
                 progress.write(
                     f"    Detected language: "
                     f"{LANGUAGES.get(detected_language, detected_language).title()}"
@@ -670,8 +676,14 @@ def transcribe_audio(
                     apply_vocabulary(text, settings.vocabulary),
                     compression_ratio,
                     avg_logprob,
+                    # Same window shift as the segment, so word times are
+                    # relative to the source recording too.
+                    tuple(
+                        (word_start + window_start, word_end + window_start, word, probability)
+                        for word_start, word_end, word, probability in words
+                    ),
                 )
-                for offset, end, text, compression_ratio, avg_logprob in segments
+                for offset, end, text, compression_ratio, avg_logprob, words in segments
             ]
     transcribe_elapsed = time.monotonic() - transcribe_start
     print(
@@ -694,7 +706,7 @@ def transcribe_audio(
         settings.verbose,
     )
     timestamp_base = _ELAPSED_TIMESTAMP_EPOCH if settings.timestamp_mode == "elapsed" else source.started_at
-    merged, flagged_lines, merge_stats, shared_labels, pruned_lines = merge_tracks(
+    merged, flagged_lines, merge_stats, shared_labels, pruned_lines, timed_segments = merge_tracks(
         timestamp_base,
         transcripts,
         settings.merge_gap_ms / 1000,
@@ -747,6 +759,12 @@ def transcribe_audio(
         )
         for timestamp, speaker, text in pruned_lines
     ]
+    resolved_timed = [
+        segment._replace(
+            speaker=segment.speaker if segment.speaker in shared_labels else speaker_name(segment.speaker)
+        )
+        for segment in timed_segments
+    ]
     print()
 
     print("WRITING TRANSCRIPT...")
@@ -763,9 +781,43 @@ def transcribe_audio(
         filename_suffix=filename_suffix,
         output_name=settings.output_name,
     )
+    write_timed_outputs(
+        output_path,
+        resolved_timed,
+        settings.decode.language or (track_languages[0] if track_languages else None),
+        settings,
+    )
     if source.zip_path is not None and not settings.windowed and not settings.keep_zip:
         mark_zip_processed(source.zip_path, settings.input_dir)
     return output_path
+
+
+def write_timed_outputs(
+    output_path: Path, segments: list[TimedSegment], language: str | None, settings: RunSettings
+) -> None:
+    """Write each requested timed format next to the Markdown at `output_path`.
+    A format that wasn't requested leaves any existing file of it alone."""
+    rules = settings.caption_rules
+    cues = None
+    if {"srt", "vtt"} & set(settings.output_formats):
+        cues = build_cues(
+            segments,
+            rules["caption_max_line_chars"],
+            rules["caption_max_lines"],
+            rules["caption_max_duration_ms"] / 1000,
+            rules["caption_min_duration_ms"] / 1000,
+        )
+    for output_format in settings.output_formats:
+        if output_format == "json":
+            path = output_path.with_suffix(TIMED_JSON_SUFFIX)
+            write_timed_json(path, segments, language)
+        elif output_format == "srt":
+            path = output_path.with_suffix(SRT_SUFFIX)
+            write_srt(path, cues)
+        else:
+            path = output_path.with_suffix(VTT_SUFFIX)
+            write_vtt(path, cues)
+        print(f"  Wrote {path.name}")
 
 
 def transcribe_separately(
@@ -934,6 +986,14 @@ def main() -> None:
         "writes foo.md and, if any lines are flagged, foo.errors.md), without "
         "changing the `title` recorded in the frontmatter. Defaults to "
         "a slugified version of the title.",
+    )
+    parser.add_argument(
+        "--output-format",
+        metavar="FORMATS",
+        default=None,
+        help="Extra files to write next to the Markdown, which is always written: "
+        "a comma-separated list of json (timed JSON with word timings), srt and "
+        "vtt (captions), or all. Overrides the config `output_formats` list.",
     )
     parser.add_argument(
         "--vocabulary",
@@ -1200,6 +1260,16 @@ def main() -> None:
         key: _config_number(config, key, setting(config, key))
         for key in ("bleed_level_gap_db", "bleed_min_correlation", "bleed_text_similarity", "bleed_max_offset_s")
     }
+    try:
+        output_formats = parse_output_formats(
+            args.output_format if args.output_format is not None else setting(config, "output_formats")
+        )
+    except ValueError as err:
+        sys.exit(f"error: {err}")
+    caption_rules = {
+        key: _config_number(config, key, setting(config, key))
+        for key in ("caption_max_line_chars", "caption_max_lines", "caption_max_duration_ms", "caption_min_duration_ms")
+    }
     timestamp_mode = shared.timestamp_mode
     if args.elapsed_timestamps is not None:
         timestamp_mode = "elapsed" if args.elapsed_timestamps else "clock"
@@ -1262,6 +1332,7 @@ def main() -> None:
             compression_ratio_threshold=compression_ratio_threshold,
             logprob_threshold=logprob_threshold,
             best_of=best_of,
+            word_timestamps=bool(output_formats),
         ),
         input_dir=input_dir,
         transcript_dir=args.output_dir.expanduser().resolve() if args.output_dir else output_dir,
@@ -1291,6 +1362,8 @@ def main() -> None:
         verbose=args.verbose,
         output_name=args.output_name,
         keep_zip=args.keep_zip,
+        output_formats=output_formats,
+        caption_rules=caption_rules,
     )
 
     if args.input is None:

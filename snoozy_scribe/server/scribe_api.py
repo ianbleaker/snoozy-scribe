@@ -200,7 +200,7 @@ def router(dictate, jobs) -> APIRouter:
         pipeline. Answers 202 with the job; poll it until `done` or `failed`.
         Omitted fields keep the user's settings."""
         form = await request.form()
-        # start/end/shared_mic/speaker pass through: transcribe.py validates
+        # start/end/shared_mic/speaker/output_format pass through: transcribe.py validates
         # them and reports a bad value as a failed job.
         options = {}
         for name in schemas.TranscriptionForm.model_fields:

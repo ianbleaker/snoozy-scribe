@@ -13,7 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
-from snoozy_scribe.audio_input import InputError
+from snoozy_scribe.audio_input import VIDEO_EXTENSIONS, InputError
 
 SAMPLE_RATE = 16000
 
@@ -38,10 +38,24 @@ def uses_ffmpeg(audio_path: Path) -> bool:
     return True
 
 
+def _require_audio_track(audio_path: Path) -> None:
+    """Raise InputError for a video file with no audio track, which
+    AVAudioFile would otherwise reject with an opaque CoreAudio error."""
+    if audio_path.suffix.lower() not in VIDEO_EXTENSIONS:
+        return
+    import AVFoundation
+    import Foundation
+
+    asset = AVFoundation.AVURLAsset.URLAssetWithURL_options_(Foundation.NSURL.fileURLWithPath_(str(audio_path)), None)
+    if not asset.tracksWithMediaType_(AVFoundation.AVMediaTypeAudio):
+        raise InputError(f"{audio_path.name} has no audio track")
+
+
 def av_open(audio_path: Path):
     import AVFoundation
     import Foundation
 
+    _require_audio_track(audio_path)
     url = Foundation.NSURL.fileURLWithPath_(str(audio_path))
     audio_file, error = AVFoundation.AVAudioFile.alloc().initForReading_error_(url, None)
     if audio_file is None:
